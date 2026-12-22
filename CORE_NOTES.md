@@ -1,8 +1,8 @@
-# Core authentication and launch notes — v1.1.0
+# Core authentication and launch notes — v1.2.0
 
-Date: 2026-12-22 (v1.1.0); authentication core first documented 2026-12-21. This describes the Python implementation in `ram_app/core.py`, `ram_app/session_maintenance.py` and their UI/helper consumers. It is **not evidence that a particular affected account has been repaired or that the reported root cause is known**.
+Date: 2026-12-22 (v1.2.0); authentication core first documented 2026-12-21. This describes the Python implementation in `ram_app/core.py`, `ram_app/session_maintenance.py` and their UI/helper consumers. It is **not evidence that a particular affected account has been repaired or that the reported root cause is known**.
 
-**v1.1.0 is the single current source-candidate version.** It adds session health on top of v1.0.0: a local egress fingerprint, failure classification, a bounded read-only re-check before an account is labelled expired, a pause of automatic `/v1` maintenance while the egress differs from the last verified session, and a queued/one-click Re-login that preserves the account entry. v1.0.0 remains the previously reviewed source candidate. It includes five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, explicit Web re-login, Last check labeling, No-default consequential confirmations, reduced local polling intervals, and a strict helper result schema. It also hardens cookie-header scope/ambiguity handling, protected backups and legacy migration, helper transport, redaction contexts, and worker-generation guards. Polling changes are not live Roblox performance measurements, and these code-level fixes do not establish the cause of the three reported `Expired` rows.
+**v1.2.0 is the single current source-candidate version.** It adds session health on top of v1.0.0: a local egress fingerprint, failure classification, a bounded read-only re-check before an account is labelled expired, a pause of automatic `/v1` maintenance while the egress differs from the last verified session, and a queued/one-click Re-login that preserves the account entry. v1.0.0 remains the previously reviewed source candidate. It includes five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, explicit Web re-login, Last check labeling, No-default consequential confirmations, reduced local polling intervals, and a strict helper result schema. It also hardens cookie-header scope/ambiguity handling, protected backups and legacy migration, helper transport, redaction contexts, and worker-generation guards. Polling changes are not live Roblox performance measurements, and these code-level fixes do not establish the cause of the three reported `Expired` rows.
 
 Earlier local working labels and the 3.x references below are internal pre-public history, not public releases; they do not certify or establish compatibility with older internal artifacts. No public release is asserted here. Automatic `/v1` maintenance is **opt-in by default** for new/missing settings; an explicit existing opt-in is preserved.
 
@@ -35,6 +35,27 @@ Maintenance sends an authenticated, empty-body:
 It then validates the exact newest effective credential through the stable identity flow before DPAPI storage or launch use. A final 2xx `/v1` response returning the current value in `.ROBLOSECURITY` can confirm rotation maintenance; a missing final cookie header remains unconfirmed. This is a session-replacing operation, not a read-only probe.
 
 `POST https://auth.roblox.com/v2/session/refresh` remains the distinct Renew/recovery operation. `/v2` still requires a newer final cookie value; same-value renewal remains unconfirmed. Neither flow calls logout-from-all-sessions.
+
+## Smart re-login and launch retries (v1.2.0)
+
+- **Pure decision tables.** `ram_app/workflow.py` owns the queue order, skip reasons, outcome
+  vocabulary and retry policy. The UI keeps only side effects (open a window, launch, toast), which
+  is why these paths are now unit-tested: a queue that stalls or an account that silently drops out
+  used to be invisible to tests.
+- **Outcome accounting.** A login window is classified when it closes by looking at the stored
+  session state (`valid` -> signed in, anything else -> still open). The run reports the count, and
+  a skipped account (already valid, busy, gone) is logged with the reason instead of being opened.
+- **Launch intent.** `pending_launch_ids` is set only when the queue was started by a Launch click
+  and cleared as soon as the queue drains, so a successful sign-in resumes the original goal.
+- **Retry boundary.** Only `worker_error` and `ticket_failed` with no status or 5xx are retried, once.
+  A retry is refused when the result carries `auth_error`, `rejected_cookies`, or a rotated
+  (`cookie_update`) credential: repeating those would either be pointless or might spend the session
+  the user still has. 429 is deliberately excluded.
+- **One prompt per batch.** `_batch_expired_prompts` bounds the mid-launch recovery prompt so a
+  ten-account launch cannot stack ten modals; the remaining accounts are logged for the Re-login
+  action instead.
+- **Dialog identity.** `open_web_login` can return the *other* focused dialog; the queue only
+  continues for a `WebLoginDialog`, otherwise the account is re-queued and the wait is logged.
 
 ## Session health, egress change and re-checks (v1.1.0)
 
@@ -132,7 +153,7 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 
 ## Verification boundary
 
-Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The v1.0.0 working-source acceptance suite contained **203 tests**; v1.1.0 adds pure-logic tests for the fingerprint/tracker/diagnosis/gate/re-check and Tk tests for health recording, maintenance pausing, launch-to-Re-login, the queue and the Session Doctor, so the total must be re-measured by CI (it is not asserted here). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior and launch-before/after-maintenance ordering. Exact duration and log paths are recorded externally.
+Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The v1.0.0 working-source acceptance suite contained **203 tests**; v1.1.0 adds pure-logic tests for the fingerprint/tracker/diagnosis/gate/re-check and Tk tests for health recording, maintenance pausing, launch-to-Re-login, the queue and the Session Doctor; v1.2.0 adds pure-logic tests for queue planning/skip/outcome/retry policy and Tk tests for skip-on-valid, finish-and-launch, per-batch prompting, the pre-flight log line, the banner and clipboard copy, so the total must be re-measured by CI (it is not asserted here). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior and launch-before/after-maintenance ordering. Exact duration and log paths are recorded externally.
 
 They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for working-source checks and boundaries; hash-specific clean-replay/artifact evidence is separate.
 

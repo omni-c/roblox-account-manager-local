@@ -90,6 +90,13 @@ from .session_maintenance import (
 )
 from .theme import THEMES, ThemeManager
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
+from .workflow import (
+    OUTCOME_SIGNED_IN,
+    ReloginQueue,
+    launch_retry_delay,
+    launch_summary,
+    relogin_skip_reason,
+)
 
 
 class App(tk.Tk):
@@ -137,8 +144,9 @@ class App(tk.Tk):
         # Local routing fingerprint: detects VPN/Wi-Fi changes without any
         # third-party request. Cached briefly so repaints stay cheap.
         self.egress = EgressTracker()
-        self.relogin_queue: list[str] = []
-        self.relogin_active = False
+        self.relogin_progress = ReloginQueue()
+        self.pending_launch_ids: set[str] = set()
+        self._batch_expired_prompts = 0
         self._paused_network_log: set[tuple[str, str]] = set()
         self._paused_network_fingerprint = ""
         self._doctor_refresh_after = None
@@ -578,6 +586,14 @@ class App(tk.Tk):
             font=("Segoe UI", 8), anchor="w", justify="left", wraplength=720,
         )
         self.network_banner_visible = False
+        # The banner is the fastest route to the explanation behind it.
+        try:
+            self.network_banner.configure(cursor="hand2")
+            self.network_banner.bind(
+                "<Button-1>", lambda _event: self.open_session_doctor(),
+            )
+        except tk.TclError:
+            pass
         toolbar = tk.Frame(self.accounts_page, bg=c["bg"])
         toolbar.pack(fill="x", padx=12, pady=2)
         self.accounts_toolbar = toolbar
@@ -886,6 +902,15 @@ class App(tk.Tk):
     def _find_account(self, account_id: str) -> dict | None:
         return next((a for a in self.accounts if a["id"] == account_id), None)
 
+    @property
+    def relogin_queue(self) -> list[str]:
+        """Pending ids; the queue object stays the single source of truth."""
+        return self.relogin_progress.queue
+
+    @property
+    def relogin_active(self) -> bool:
+        return self.relogin_progress.current is not None or bool(self.relogin_progress.queue)
+
     def network_fingerprint(self, force: bool = False) -> str:
         """Current local egress fingerprint ("" when the OS cannot answer).
 
@@ -987,6 +1012,8 @@ class App(tk.Tk):
                 "them. Automatic refresh is paused; sign in again after you settle on "
                 "one network."
             ) + (f"   •   code {fingerprint}" if fingerprint else "")
+            + "   •   "
+            + self.tr("Click here for Session Doctor.")
         ) if moved else ""
         try:
             if text:
@@ -2022,6 +2049,13 @@ class App(tk.Tk):
             if not self.multi.active:
                 messagebox.showerror("Multi-instance blocked", self.multi.last_error, parent=self)
                 return
+        self._batch_expired_prompts = 0
+        summary = launch_summary(accounts)
+        if summary["total"]:
+            self.log(
+                f"Launch: {summary['total']} selected — {summary['ready']} ready, "
+                f"{summary['expired']} expired, {summary['unchecked']} unchecked"
+            )
         # A row Roblox already rejected cannot mint a ticket. Asking for a fresh
         # Web login is the only path that works, so offer it instead of a
         # guaranteed failure that looks like a bug.
@@ -2037,10 +2071,12 @@ class App(tk.Tk):
                     + "\n\n"
                     + self.tr("Sign in again now? Alias, description and settings are kept.")
                     + "\n"
-                    + self.tr("A cookie cannot be revived from another network/IP."),
+                    + self.tr("A cookie cannot be revived from another network/IP.")
+                    + "\n\n"
+                    + self.tr("The game launches automatically after you sign in."),
                     default=messagebox.YES, parent=self,
                 ):
-                    self.relogin_expired(expired)
+                    self.relogin_expired(expired, launch_after=True)
                 return
             self.log(f"Skipped {len(expired)} expired session(s): {names}", "warning")
             accounts = [a for a in accounts if a.get("status") != "expired"]
@@ -2179,17 +2215,7 @@ class App(tk.Tk):
                     # The main thread has already DPAPI-saved this exact validated
                     # credential; only now may the ticket flow use it.
                     request = replace(request, cookie=outcome["cookie"])
-                try:
-                    # Không giữ network_lock khi chờ consent: prompt có thể mở tới 120 giây.
-                    # Launch queue tự tuần tự; check/import vẫn dùng lock riêng.
-                    result = perform_launch(
-                        request, self.api, self.launcher,
-                        auto_refresh=job["auto_refresh"], refresh_decider=decider,
-                        multi_controller=self.multi, multi_required=job["multi_required"],
-                        progress=progress,
-                    )
-                except Exception as exc:
-                    result = LaunchResult(False, request.account_id, "worker", safe_exception(exc), "worker_error")
+                result = self._launch_with_retry(request, job, progress, decider)
                 self.post_event(self._on_launch_result, request.account_id, result, generation)
                 if job.get("delay", 0) and not self.launch_queue.empty():
                     self.launch_cancel.wait(job["delay"])
@@ -2202,6 +2228,40 @@ class App(tk.Tk):
                     self.post_event(self._on_cancel_queued, job["request"].account_id, generation)
         finally:
             self.post_event(self._on_launch_worker_done, generation)
+
+    def _launch_with_retry(self, request, job: dict, progress, decider):
+        """Run one launch, retrying a transient failure exactly once.
+
+        Roblox rejections (401/expired, ambiguous cookies, a rotated-but-
+        unvalidated credential) are never retried: a second identical request
+        cannot revive a session and only spends the user's rate limit.
+        """
+        attempt = 1
+        while True:
+            try:
+                # Không giữ network_lock khi chờ consent: prompt có thể mở tới 120 giây.
+                # Launch queue tự tuần tự; check/import vẫn dùng lock riêng.
+                result = perform_launch(
+                    request, self.api, self.launcher,
+                    auto_refresh=job["auto_refresh"], refresh_decider=decider,
+                    multi_controller=self.multi, multi_required=job["multi_required"],
+                    progress=progress,
+                )
+            except Exception as exc:
+                result = LaunchResult(
+                    False, request.account_id, "worker", safe_exception(exc), "worker_error",
+                )
+            delay = launch_retry_delay(result, attempt)
+            if delay is None or self.launch_cancel.is_set():
+                return result
+            progress(
+                "retrying",
+                f"{request.account_name}: transient failure ({result.error_code or result.stage}); "
+                f"retrying in {delay:.0f}s",
+            )
+            if self.launch_cancel.wait(delay):
+                return result
+            attempt += 1
 
     def _worker_refresh_decision(self, account_id: str, name: str, reason: str,
                                  generation: int | None = None) -> bool:
@@ -2337,6 +2397,7 @@ class App(tk.Tk):
                     ValidationResult("expired", result.http_status, None, result.error),
                 )
                 self.toast(self.tr("Session ended — sign in again to continue"), "error")
+                self._offer_relogin_after_failed_launch(account)
             elif result.cookie_validated and result.user and not unsaved_rotation:
                 account["status"] = "valid"
             elif unsaved_rotation:
@@ -2356,6 +2417,36 @@ class App(tk.Tk):
         else:
             self.update_account_row(account_id)
         self._update_cancel_button()
+
+    def _offer_relogin_after_failed_launch(self, account: dict) -> None:
+        """A session can end between the check and the ticket request.
+
+        Offer the only action that works, remember the launch intent, and keep it
+        to one prompt per batch so a multi-account launch cannot turn into a
+        stack of modals.
+        """
+        if self._closing or self.store.read_only:
+            return
+        if self._batch_expired_prompts >= 1:
+            self.log(
+                f"{account_display_name(account)}: session ended during launch — "
+                "use Re-login for the remaining accounts",
+                "warning",
+            )
+            return
+        self._batch_expired_prompts += 1
+        if messagebox.askyesno(
+            "Session ended",
+            self.tr(
+                "Roblox ended the session for {name} while launching.",
+                name=account_display_name(account),
+            ) + "\n\n"
+            + self.tr("Sign in again now? The game launches automatically afterwards.")
+            + "\n"
+            + self.tr("A cookie cannot be revived from another network/IP."),
+            default=messagebox.YES, parent=self,
+        ):
+            self.relogin_expired([account], launch_after=True)
 
     def _on_cancel_queued(self, account_id: str, generation: int | None = None) -> None:
         if generation is not None and generation != self.launch_generation:
@@ -2449,8 +2540,18 @@ class App(tk.Tk):
             if current is dialog:
                 self._dialogs.pop(key, None)
         if self.relogin_active and not self._closing:
-            # Whether the window ended in a successful relink or was cancelled,
-            # the queue continues instead of silently stalling.
+            # Record what this window left behind before moving on: the summary
+            # at the end of the run must reflect reality, not "it opened".
+            account_id = self.relogin_progress.current
+            if account_id is not None:
+                account = self._find_account(account_id)
+                outcome = self.relogin_progress.finish_current(account)
+                if outcome and outcome != OUTCOME_SIGNED_IN:
+                    self.log(
+                        f"{account_display_name(account) if account else account_id}: "
+                        "login window closed without a valid session",
+                        "warning",
+                    )
             self.after(300, self._start_next_relogin)
 
     def open_add_dialog(self, mode: str = "add", account: dict | None = None):
@@ -2469,8 +2570,14 @@ class App(tk.Tk):
     def open_session_doctor(self):
         return self._open_managed_dialog("doctor", SessionDoctorDialog)
 
-    def relogin_expired(self, accounts: list | None = None) -> None:
-        """Queue one isolated Web login per expired account, preserving entries."""
+    def relogin_expired(self, accounts: list | None = None,
+                        launch_after: bool = False) -> None:
+        """Queue one isolated Web login per expired account, preserving entries.
+
+        ``launch_after`` remembers the user's original intent (they clicked
+        Launch): the accounts that sign in successfully are launched once the
+        queue drains, so "Launch → session ended → sign in" finishes the job.
+        """
         pool = [
             account for account in (self.accounts if accounts is None else accounts)
             if account.get("status") == "expired"
@@ -2479,28 +2586,89 @@ class App(tk.Tk):
         if not ids:
             self.toast(self.tr("No expired account needs a new sign-in"))
             return
-        self.relogin_queue = [account_id for account_id in ids
-                              if account_id not in self.relogin_queue]
-        self.relogin_active = True
-        self.log(f"Re-login queue: {len(self.relogin_queue)} account(s)")
+        added = self.relogin_progress.enqueue(ids)
+        if launch_after:
+            self.pending_launch_ids.update(ids)
+        elif added == 0 and self.relogin_progress.current is not None:
+            return  # already working through exactly these accounts
+        self.log(f"Re-login queue: {len(self.relogin_queue)} account(s) waiting")
         self._start_next_relogin()
 
     def _start_next_relogin(self) -> None:
         if self._closing:
-            self.relogin_active = False
             return
-        while self.relogin_queue:
-            account_id = self.relogin_queue.pop(0)
+        while True:
+            account_id = self.relogin_progress.take_next(
+                self._find_account, self.busy_stages,
+            )
+            if account_id is None:
+                break
             account = self._find_account(account_id)
-            if not account or account_id in self.busy_stages:
+            reason = relogin_skip_reason(account, self.busy_stages)
+            if reason:  # the row changed between take and open
+                self.relogin_progress.finish_current(account)
+                self.log(f"Re-login skipped {account_id}: {reason}", "warning")
                 continue
             dialog = self.open_web_login("relink", account, auto_open=True)
-            if dialog is not None:
+            # open_web_login can return the *other* open dialog (it focuses it
+            # instead of stacking windows); only a real login window counts.
+            if isinstance(dialog, WebLoginDialog):
                 return
-            # A dialog was already open; try again after it closes.
-            self.relogin_queue.insert(0, account_id)
+            self.relogin_progress.queue.insert(0, account_id)
+            self.relogin_progress.current = None
+            self.log("Re-login waits for the open dialog to close", "warning")
             return
-        self.relogin_active = False
+        self._finish_relogin()
+
+    def _finish_relogin(self) -> None:
+        """Report the run honestly, then honour a pending launch intent."""
+        summary = self.relogin_progress.summary()
+        self.relogin_progress = ReloginQueue()
+        ready = [
+            account for account in self.accounts
+            if account["id"] in self.pending_launch_ids
+            and account.get("status") == "valid"
+        ]
+        pending = self.pending_launch_ids
+        self.pending_launch_ids = set()
+        still_expired = [account for account in self.accounts if account.get("status") == "expired"]
+        if summary["finished"]:
+            self.log(
+                f"Re-login finished: {summary['signed_in']} signed in, "
+                f"{summary['open']} not signed in, {summary['skipped']} skipped "
+                f"(of {summary['total']} queued)"
+            )
+            if summary["signed_in"] and not summary["open"] and not summary["skipped"]:
+                self.toast(
+                    self.tr("Signed in again: {count} account(s)", count=summary["signed_in"]),
+                    "success",
+                )
+            elif summary["signed_in"]:
+                self.toast(
+                    self.tr(
+                        "Signed in {signed} of {total} — the rest still need a sign-in",
+                        signed=summary["signed_in"], total=summary["total"],
+                    ),
+                    "warning",
+                )
+            else:
+                self.toast(self.tr("No account was signed in again"), "warning")
+        if still_expired:
+            self.log(
+                f"{len(still_expired)} session(s) are still expired; Session Doctor "
+                "explains why and offers another attempt",
+                "warning",
+            )
+        if ready:
+            names = ", ".join(account_display_name(account) for account in ready[:3])
+            if len(ready) > 3:
+                names += f" +{len(ready) - 3}"
+            self.log(f"Signed in — launching now for: {names}")
+            self.launch_accounts(ready)
+        elif pending:
+            self.log(
+                "No account signed in, so the queued launch was not attempted", "warning",
+            )
 
     def open_import_dialog(self):
         return self._open_managed_dialog("import", ImportDialog)

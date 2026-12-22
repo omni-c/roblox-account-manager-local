@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.1.0') {
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.2.0') {
             Write-Error "Expected 1.1.0, got: $version"
             exit 1
           }

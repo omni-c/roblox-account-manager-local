@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.1.0
+# Roblox Account Manager (RAM) v1.2.0
 
-**Current source candidate — v1.1.0 — adding Session Health (session diagnosis, egress-change detection, queued Re-login) on top of the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current source candidate — v1.2.0 — adding smart Re-login and smart Launch on top of the v1.1.0 Session Health work and the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,8 +10,10 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.1.0
+## What is included in v1.2.0
 
+- **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
+- **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
 - Account backups use an explicit protected snapshot or are skipped for an invalid main file. Legacy cookie/metadata is migrated to DPAPI, unknown account fields round-trip, and a recovered legacy backup is re-encrypted before use. A valid main that cannot be protected opens read-only rather than restoring an older backup.
@@ -48,18 +50,18 @@ RAM distinguishes three states:
 
 The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verification, or Roblox security-control bypass functionality. Users in Vietnam should consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
 
-## “Session expired” after switching VPN or network (v1.1.0)
+## “Session expired” after switching VPN or network (v1.1.0+)
 
 Roblox binds a login session to the IP address that created it. Turning a VPN or proxy off/on, switching Wi-Fi/hotspot, or a new ISP address changes that IP, and Roblox can end the session on the next request (usually `401` from `users.roblox.com/v1/users/authenticated`). Once Roblox has ended a session, **no client can revive it** — `/v1` refresh and `/v2` renewal included. Signing in again on the network you will keep using is the only fix.
 
-RAM v1.1.0 therefore does not promise the impossible. It does three concrete things:
+RAM does not promise the impossible. It does six concrete things:
 
 - **It stops provoking the revocation.** RAM stores a short hash of the local egress address (no third-party IP service, no raw address). When the egress changed, *automatic* `/v1` refresh is paused, because a session-replacing POST from the new address is exactly what can finish off a session Roblox is about to revoke. A banner above the list and a **Network changed** row note say so.
-- **The doctor keeps itself current.** Results refresh the Session Doctor automatically, and **Export report** writes a cookie-free diagnosis you can attach to a bug report.
-- **It says so at startup.** If the network moved since the last verified session (or sessions are already expired), the Activity log reports it once with a short network code.
-- **Batch checks ask first.** After an egress change, checking more than one account prompts with a default **No**, because probing many sessions from the new address is what can end them together.
 - **It does not cry “Expired” by mistake.** If an account was validated recently, or its egress just moved, a `401` is re-probed up to twice with read-only `GET`s before the row is labelled. Network errors, 429/5xx and CSRF challenges remain `unknown`.
-- **It signs you back in with one click.** Expired rows show **Re-login**; **Re-login expired** queues every expired account, opening one isolated WebView2 login at a time while keeping the account entry, alias, description and BrowserTrackerID. **Session Doctor** explains each account's state, the evidence, and the next step.
+- **It signs you back in with one click, and reports honestly.** Expired rows show **Re-login**; **Re-login expired** queues every expired account, opening one isolated WebView2 login at a time while keeping the account entry, alias, description and BrowserTrackerID. Accounts that became valid are skipped, and the run ends with "signed in 2 of 3" instead of a silent stop. **Session Doctor** explains each account's state, the evidence, and the next step.
+- **It finishes what you started.** When the queue began because you pressed Launch, the accounts that signed in successfully are launched once it drains. If the session dies between the check and the ticket, RAM offers the same fix and launches afterwards.
+- **Launch does not shoot itself in the foot.** One automatic retry for transient failures only; a Roblox rejection (401, ambiguous cookie, rotated-but-unvalidated credential, 429) is never repeated. Checking several accounts right after an egress change asks first (default **No**), because probing many sessions from a new address can end them together.
+- **It explains itself.** Startup reports a moved network with a short network code, the doctor refreshes as results arrive, and **Export report** / **Copy report** produce a cookie-free diagnosis you can share.
 
 Recommended routine: pick one stable network for Roblox, sign in there (preferably through RAM's Web login so no browser keeps a competing copy), never use the same cookie in two places at once, and when you must move networks, use **Session Doctor → Re-login all expired**.
 
@@ -74,7 +76,7 @@ The fingerprint is read from the local routing table only (a UDP `connect()` sen
 
 ## Install and first run
 
-**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.1.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**Download the EXE and its `.sha256` from the same release page and compare hashes before running it. Any executable supplied outside a release is unverified and is not Windows/Roblox-certified by this document.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
@@ -82,7 +84,7 @@ The fingerprint is read from the local routing table only (a UDP `connect()` sen
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.0 or v1.1.0.
+Releases are produced by `.github/workflows/release.yml`, which builds on `windows-latest`, runs the same gates as CI, compares the built EXE's `--version` with the source version, and publishes the EXE, the SHA-256 sidecar, a Windows ZIP and a source archive. Follow the [release checklist](docs/RELEASE_CHECKLIST.md), run PowerShell `Get-FileHash` on the exact downloaded file, and compare it before running. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as a current version.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -129,12 +131,12 @@ python main.py --version
 python main.py
 ```
 
-To build the Windows onefile executable, run `build_exe.bat`. It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
+To build the Windows onefile executable locally, run `build_exe.bat` (releases use `.github/workflows/release.yml` instead). It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
 
 Expected version:
 
 ```text
-1.1.0
+1.2.0
 ```
 
 On Linux with a virtual display, the local source checks are:

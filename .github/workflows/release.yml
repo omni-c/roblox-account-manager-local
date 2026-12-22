@@ -1,0 +1,102 @@
+name: Release (Windows EXE + source)
+
+# Builds the Windows x64 executable on a real Windows runner, hashes it, and
+# publishes it together with the matching source archive. Nothing here runs on
+# Linux/macOS: PyInstaller cannot cross-compile a Windows binary.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (must match ram_app/core.py, e.g. 1.2.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12 (x64)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pyinstaller
+
+      - name: Build Windows executable
+        run: python -m PyInstaller --clean --noconfirm RobloxAccountManager.spec
+
+      - name: Verify the built executable reports the source version
+        shell: pwsh
+        run: |
+          $source = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
+          $binary = (& .\dist\RobloxAccountManager.exe --version).Trim()
+          Write-Host "source=$source binary=$binary"
+          if ($binary -ne $source) { throw "Built EXE reports '$binary' but the source is '$source'" }
+
+      - name: Gates (compile, lint, full test suite)
+        run: |
+          python -m compileall -q main.py web_login_helper.py ram_app tests
+          python -m ruff check .
+          python -m unittest discover -s tests
+
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
+          New-Item -ItemType Directory -Force dist\release | Out-Null
+          Copy-Item dist\RobloxAccountManager.exe dist\release\
+          Copy-Item README.md, README.vi.md, CHANGELOG.md, VERIFICATION.md, CORE_NOTES.md, SECURITY.md, RELEASE_NOTES.md dist\release\
+          Compress-Archive -Path dist\release\* -DestinationPath "dist\RAM-$version-windows-x64.zip" -Force
+          $hash = (Get-FileHash .\dist\RobloxAccountManager.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  RobloxAccountManager.exe" | Set-Content -Path "dist\RAM-$version-windows-x64.exe.sha256" -Encoding ascii
+          git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD
+          Get-ChildItem dist\*.zip, dist\*.sha256, dist\*.exe | Select-Object Name, Length
+
+      - name: Upload build artifacts (kept even if a gate fails)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ram-windows-build
+          path: |
+            dist/RobloxAccountManager.exe
+            dist/RAM-*-windows-x64.zip
+            dist/RAM-*-source.zip
+            dist/RAM-*-windows-x64.exe.sha256
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
+          $tag = "v$version"
+          gh release create $tag `
+            --title "Roblox Account Manager v$version" `
+            --notes-file RELEASE_NOTES.md `
+            "dist\RobloxAccountManager.exe" `
+            "dist\RAM-$version-windows-x64.exe.sha256" `
+            "dist\RAM-$version-windows-x64.zip" `
+            "dist\RAM-$version-source.zip"

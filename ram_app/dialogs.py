@@ -558,6 +558,9 @@ class SessionDoctorDialog(Dialog):
         self.button(
             footer, "Export report", self.export_report, "ghost", True,
         ).pack(side="left", padx=(6, 0))
+        self.button(
+            footer, "Copy report", self.copy_report, "ghost", True,
+        ).pack(side="left", padx=(6, 0))
         self.button(footer, "Close", self.close, "secondary", True).pack(side="right")
         self.relogin_all_btn = self.button(
             footer, "Re-login all expired", self._relogin_all, "primary", True,
@@ -725,13 +728,31 @@ class SessionDoctorDialog(Dialog):
             "Checking every account… results appear here automatically.",
         ))
 
-    def export_report(self) -> None:
-        """Write a diagnosis report that is safe to share (no cookies/secrets)."""
+    def _report_text(self) -> tuple[str, int]:
         try:
             fingerprint = self.app.network_fingerprint()
         except Exception:
             fingerprint = ""
         accounts = list(getattr(self.app, "accounts", []))
+        return build_report(accounts, fingerprint=fingerprint, version=VERSION), len(accounts)
+
+    def copy_report(self) -> None:
+        """Put the same cookie-free report on the clipboard (for chat/issues)."""
+        text, count = self._report_text()
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(text)
+        except tk.TclError as exc:
+            self.result_var.set(redact_text(f"Clipboard unavailable: {exc}", 200))
+            return
+        self.result_var.set(
+            self.tr("Copied the diagnosis report for {count} account(s) to the clipboard.",
+                    count=count)
+        )
+
+    def export_report(self) -> None:
+        """Write a diagnosis report that is safe to share (no cookies/secrets)."""
+        text, count = self._report_text()
         default_name = f"session-diagnosis-{datetime.now().strftime('%Y%m%d-%H%M')}.txt"
         path = filedialog.asksaveasfilename(
             parent=self,
@@ -742,7 +763,6 @@ class SessionDoctorDialog(Dialog):
         )
         if not path:
             return
-        text = build_report(accounts, fingerprint=fingerprint, version=VERSION)
         try:
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text)
@@ -755,7 +775,7 @@ class SessionDoctorDialog(Dialog):
         self.result_var.set(self.tr("Saved diagnosis report: {path}", path=path))
         try:
             self.app.log(
-                f"Session diagnosis report saved ({len(accounts)} account(s), no cookies)"
+                f"Session diagnosis report saved ({count} account(s), no cookies)"
             )
         except Exception:  # noqa: S110 - logging must never break the export
             pass

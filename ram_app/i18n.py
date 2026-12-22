@@ -602,6 +602,25 @@ SESSION_TRANSLATIONS = {
             "lúc này có thể làm các phiên đó kết thúc; khi đó mỗi tài khoản cần Đăng nhập lại."
         ),
         "Check them anyway?": "Vẫn kiểm tra chứ?",
+        "Click here for Session Doctor.": "Bấm vào đây để mở Bác sĩ phiên.",
+        "Copy report": "Sao chép báo cáo",
+        "Copied the diagnosis report for {count} account(s) to the clipboard.": (
+            "Đã sao chép báo cáo chẩn đoán của {count} tài khoản vào clipboard."
+        ),
+        "Signed in again: {count} account(s)": "Đã đăng nhập lại: {count} tài khoản",
+        "Signed in {signed} of {total} — the rest still need a sign-in": (
+            "Đã đăng nhập {signed}/{total} — số còn lại vẫn cần đăng nhập"
+        ),
+        "No account was signed in again": "Chưa tài khoản nào đăng nhập lại thành công",
+        "Roblox ended the session for {name} while launching.": (
+            "Roblox đã kết thúc phiên của {name} trong lúc mở game."
+        ),
+        "Sign in again now? The game launches automatically afterwards.": (
+            "Đăng nhập lại ngay? Game sẽ tự mở sau khi đăng nhập xong."
+        ),
+        "The game launches automatically after you sign in.": (
+            "Game sẽ tự mở sau khi bạn đăng nhập."
+        ),
         "Export report": "Xuất báo cáo",
         "Export diagnosis report": "Xuất báo cáo chẩn đoán",
         "Text file": "Tệp văn bản",

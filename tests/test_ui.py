@@ -1078,11 +1078,14 @@ class UiIntegrationTests(unittest.TestCase):
         second = self.add_account("Second")
         first["status"] = "expired"
         second["status"] = "expired"
+        from ram_app.dialogs import WebLoginDialog
+
         opened = []
 
         def fake_open(mode, account, auto_open=False):
             opened.append((mode, account["id"], auto_open))
-            return mock.Mock()
+            # The queue only continues for a real login window (isinstance check).
+            return mock.Mock(spec=WebLoginDialog)
 
         with mock.patch.object(self.app, "open_web_login", side_effect=fake_open):
             self.app.relogin_expired([first, second])
@@ -1165,6 +1168,110 @@ class UiIntegrationTests(unittest.TestCase):
                 dialog.export_report()
             ask.assert_called_once()
             self.assertEqual(dialog.result_var.get(), "")
+        finally:
+            dialog.close()
+
+    def test_relogin_queue_skips_a_session_that_became_valid(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        self.app.relogin_progress.enqueue([account["id"]])
+        with (
+            mock.patch.object(self.app, "open_web_login") as open_login,
+            mock.patch.object(self.app, "toast"),
+        ):
+            self.app._start_next_relogin()
+        open_login.assert_not_called()
+        self.assertFalse(self.app.relogin_queue)
+        self.assertEqual(
+            self.app.relogin_progress.outcomes.get(account["id"]), "skipped",
+        )
+
+    def test_relogin_finish_launches_the_accounts_that_signed_in(self):
+        signed = self.add_account("Signed")
+        stuck = self.add_account("Stuck")
+        signed["status"] = "valid"
+        stuck["status"] = "expired"
+        self.app.relogin_progress.enqueue([signed["id"], stuck["id"]])
+        self.app.relogin_progress.total = 2
+        self.app.relogin_progress.outcomes = {
+            signed["id"]: "signed_in", stuck["id"]: "open",
+        }
+        self.app.pending_launch_ids = {signed["id"], stuck["id"]}
+        with (
+            mock.patch.object(self.app, "launch_accounts") as launch,
+            mock.patch.object(self.app, "toast") as toast,
+        ):
+            self.app._finish_relogin()
+        launch.assert_called_once()
+        self.assertEqual([row["id"] for row in launch.call_args.args[0]], [signed["id"]])
+        self.assertIn("Signed in", toast.call_args.args[0])
+        self.assertFalse(self.app.pending_launch_ids)
+        self.assertFalse(self.app.relogin_queue)
+
+    def test_relogin_finish_without_a_signed_in_account_does_not_launch(self):
+        account = self.add_account()
+        account["status"] = "expired"
+        self.app.pending_launch_ids = {account["id"]}
+        self.app.relogin_progress.total = 1
+        self.app.relogin_progress.outcomes = {account["id"]: "open"}
+        with mock.patch.object(self.app, "launch_accounts") as launch:
+            self.app._finish_relogin()
+        launch.assert_not_called()
+
+    def test_dialog_close_records_the_relogin_outcome(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        self.app.relogin_progress.enqueue([account["id"]])
+        self.app.relogin_progress.take_next(self.app._find_account)
+        self.app._dialog_closed(mock.Mock())
+        self.assertEqual(
+            self.app.relogin_progress.outcomes.get(account["id"]), "signed_in",
+        )
+
+    def test_expired_during_launch_offers_relogin_once_per_batch(self):
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        self.app.busy_stages[account["id"]] = "launching"
+        result = LaunchResult(
+            False, account["id"], "ticket", "session ended", "relogin_required",
+            auth_error=True, http_status=401, rejected_cookies=(COOKIE_OLD,),
+        )
+        with (
+            mock.patch("ram_app.ui.messagebox.askyesno", return_value=True) as ask,
+            mock.patch.object(self.app, "relogin_expired") as relogin,
+        ):
+            self.app._on_launch_result(account["id"], result)
+            self.app._on_launch_result(account["id"], result)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(relogin.call_count, 1)
+        self.assertTrue(relogin.call_args.kwargs.get("launch_after"))
+        self.assertEqual(account["status"], "expired")
+
+    def test_launch_summary_and_relogin_queue_are_logged(self):
+        account = self.add_account()
+        account["status"] = "expired"
+        self.app.place_var.set("12345")
+        with (
+            mock.patch.object(self.app, "log") as log,
+            mock.patch("ram_app.ui.messagebox.askyesno", return_value=False),
+        ):
+            self.app.launch_accounts([account])
+        messages = " ".join(str(call.args[0]) for call in log.call_args_list)
+        self.assertIn("Launch: 1 selected", messages)
+
+    def test_network_banner_opens_the_session_doctor(self):
+        self.assertIn("<Button-1>", self.app.network_banner.bind())
+
+    def test_copy_report_uses_the_clipboard(self):
+        from ram_app.dialogs import SessionDoctorDialog
+
+        account = self.add_account()
+        account["status"] = "expired"
+        dialog = SessionDoctorDialog(self.app)
+        try:
+            with mock.patch.object(self.app, "network_fingerprint", return_value="egress-x"):
+                dialog.copy_report()
+            self.assertIn("clipboard", dialog.result_var.get())
         finally:
             dialog.close()
 

@@ -2,8 +2,40 @@
 
 ## Publication boundary
 
-- **v1.1.0 is the current source-candidate version** (v1.0.0 is the previous source candidate). Earlier local working labels and internal 3.x candidates are not public releases. This file does not assert that a public release or publication has occurred.
+- **v1.2.0 is the current source-candidate version** (v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.0 — smart re-login, smart launch, release pipeline (2026-12-22)
+
+### Added
+
+- **`ram_app/workflow.py`** — the re-login queue and launch-retry decisions as pure, unit-tested logic instead of Tk callbacks.
+- **Honest re-login reporting:** every login window's outcome is recorded (`signed_in` / `open` / `skipped`) and the run ends with counts ("signed in 2 of 3, 1 still needs a sign-in") plus a warning listing how many sessions remain expired.
+- **Queue hygiene:** an account that became valid (or is busy) is skipped with a logged reason instead of opening a pointless window; a dialog that is already open no longer counts as a login window.
+- **Launch-after-login:** when the queue was started by a Launch click, the accounts that signed in successfully are launched automatically once it drains.
+- **Smart launch retry:** one automatic retry with a short backoff for transient failures only (`worker_error`, `ticket_failed` with no HTTP status or 5xx). Roblox rejections, ambiguous cookies, rotated-but-unvalidated credentials, 429 and 4xx are never retried.
+- **Expired mid-launch recovery:** if the session ends between the check and the ticket request, the app offers Re-login (once per batch) and remembers the launch intent.
+- **Pre-flight summary** in Activity before anything is queued: selected / ready / expired / unchecked.
+- **Session Doctor:** *Copy report* (same cookie-free text as the export), a clickable network banner, and the short network code in the banner and network line.
+- **Release pipeline:** `.github/workflows/release.yml` builds `RobloxAccountManager.exe` on `windows-latest`, runs the CI gates, verifies the built binary's `--version` against the source, and publishes the EXE, its SHA-256 sidecar, a Windows ZIP and a source archive.
+
+### Changed
+
+- The egress fingerprint is re-read (bypassing the short cache) at login, check, launch and maintenance start, so a session is never pinned to a stale route.
+- `Translator.tr` formats the fallback template, so a string without a catalog entry can no longer render literal `{count}`/`{path}` text in English or any untranslated language.
+- `ram_app/i18n.py` imports without Tk so the catalog/formatting logic is testable headlessly.
+- `build_exe.bat` now gates on version `1.2.0` (it still checked `1.0.0`).
+
+### Fixed
+
+- Session Doctor notes ("nothing to show", "showing the first N of M") were packed into the dialog body and stacked a duplicate on every repaint; they now belong to the rebuilt list frame.
+- A resume of the re-login queue after a *non-login* dialog returned truthy could book a window that never opened; only a `WebLoginDialog` counts now.
+- `RobloxAccountManager.spec` carries `ram_app.workflow` as a hidden import.
+
+### Verification boundary
+
+- New pure-logic tests cover queue planning, skip reasons, outcomes/summary, and the retry policy (including every case that must **not** be retried). Tk tests cover skip-on-valid, finish-and-launch, outcome recording, the once-per-batch expiry prompt, the pre-flight log line, the clickable banner and clipboard copy.
+- The release workflow builds a Windows binary in CI; that build is repeated-gate evidence, not a live Roblox/DPAPI/WebView2 certification, and no game join is attempted.
 
 ## v1.1.0 — session health and network-bound sessions (2026-12-22)
 

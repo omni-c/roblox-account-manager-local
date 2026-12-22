@@ -1,8 +1,14 @@
-# Verification — v1.1.0 current source candidate (2026-12-22)
+# Verification — v1.2.0 current source candidate (2026-12-22)
 
 ## Status and publication boundary
 
-This document describes the **current `1.1.0` source candidate**.
+This document describes the **current `1.2.0` source candidate**.
+
+## v1.2.0 delta (unverified on real Roblox)
+
+- New `ram_app/workflow.py` with headless tests for queue planning/order, skip reasons, outcome classification and summary counts, plus the launch retry policy — including every case that must **not** be retried (401, ambiguous, rotated credential, rejected cookies, 429, 4xx, non-retryable codes).
+- Tk tests (CI only) cover: skipping an account that became valid, finishing the queue and launching the accounts that signed in, refusing to launch when none signed in, recording an outcome when a window closes, one expiry prompt per batch, the pre-flight summary log line, the clickable banner and clipboard copy.
+- `.github/workflows/release.yml` builds the Windows EXE and repeats the gates on `windows-latest`; it has not been executed yet, so the first tagged run is the actual evidence for the binary.
 
 ## v1.1.0 delta (unverified on real Roblox)
 
@@ -45,7 +51,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.1.0
+1.2.0
 ```
 
 ## What the 203 tests cover
@@ -69,7 +75,7 @@ These are synthetic fake-HTTP/fake-launcher/fake-window/Tk tests. They do not co
 - Source/docs/CI/build text is reviewed while generated outputs are excluded. No private key, AWS access-key pattern, real-looking cookie value, local account-data file, forbidden artifact, or symlink may be present. Test credentials must be explicitly synthetic.
 - Production review checks for `eval`/`exec`, `shell=True`, disabled TLS verification, and Python theme evaluation. Reviewed subprocess calls must use fixed argument arrays without a shell.
 - Static local import-closure review must reach all local application/helper modules. `RobloxAccountManager.spec` explicitly includes i18n/customization/settings modules and collects WebView2, Python.NET/clr_loader, and EdgeChromium assets. Static review is not EXE archive inspection.
-- `build_exe.bat` and CI require version `1.1.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
+- `build_exe.bat` and CI require version `1.2.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
 - Recursive PyInstaller archive inspection, exact notices/licenses comparison, PE/unsigned-status checks, and `--version` on the exact delivered EXE are separate artifact gates recorded externally.
 
 ## Verification limitations

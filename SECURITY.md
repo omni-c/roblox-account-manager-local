@@ -8,7 +8,7 @@
 
 ## Supported versions
 
-Public versioning starts at **1.0.0**, the first GitHub public source candidate; **1.1.0** is the current source candidate. Internal 3.x candidates are historical pre-public material, not supported public releases.
+Public versioning starts at **1.0.0**, the first GitHub public source candidate; **1.2.0** is the current source candidate. Internal 3.x candidates are historical pre-public material, not supported public releases.
 
 Only the latest reviewed public source tag and its explicitly identified candidate are eligible for security fixes. Older executables/ZIPs are not automatically supported or safe to redistribute.
 

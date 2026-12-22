@@ -5,7 +5,7 @@ A tag or executable is not “release verified” merely because it builds.
 ## First public GitHub repository
 
 - Publish the **complete reviewed source tree or source ZIP**, not a diff against an internal baseline. A diff only applies to an exactly matching base tree; do not apply it to an empty repository.
-- `1.1.0` is the current source candidate; `1.0.0` was the first public source version. Internal 3.x versions are pre-public history, not earlier GitHub releases.
+- `1.2.0` is the current source candidate; `1.1.0` and `1.0.0` are previous source versions. Internal 3.x versions are pre-public history, not earlier GitHub releases.
 - Review the complete source and secret scan before pushing. Never include local account data, browser profiles, cookies, tokens, logs, screenshots, old executables, or internal build directories.
 - Do not attach or tag an EXE as verified until its exact hash, archive, commands, and real Windows/Roblox checks are complete.
 
@@ -44,6 +44,18 @@ python3 main.py --version
 - [ ] Test WebView2/.NET login, DPAPI across reboot/user boundaries, mutex/cookie locks, launch/cancel, and process cleanup on disposable accounts.
 - [ ] Test `/v1` maintenance only with informed consent on a disposable session; record sanitized side effects and verify opt-out stops new periodic and queued calls. Separately document that an already in-flight request may finish and its validated result may still be saved.
 - [ ] Do not claim a live authentication fix without sanitized affected-account evidence and real Roblox results.
+
+## Automated release (EXE + source)
+
+`.github/workflows/release.yml` builds the Windows artifact on a real runner, so a tagged release
+always contains the EXE, its SHA-256 sidecar, a Windows ZIP and the matching source archive.
+
+- [ ] Every local gate above passes on the exact commit to be tagged.
+- [ ] `ram_app/core.py` `VERSION`, `.github/workflows/ci.yml`, `build_exe.bat`, `README.md`, `README.vi.md` and `RELEASE_NOTES.md` all name the same version.
+- [ ] Push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) or run the workflow manually with `workflow_dispatch`.
+- [ ] Confirm the workflow's `--version` comparison step passed (it compares the built EXE against the source version).
+- [ ] Download the published EXE, run `Get-FileHash ... -Algorithm SHA256`, and compare with the published `.sha256` before announcing.
+- [ ] Only then describe the build as "built by CI"; still do not describe it as Windows/Roblox-certified.
 
 ## Publish
 
