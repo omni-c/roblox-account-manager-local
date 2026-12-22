@@ -20,6 +20,21 @@ maintainer. The hash in the release is the authoritative artifact identity: veri
 Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
 public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
 
+## v1.4.1 release evidence (measured, 2026-12-22)
+
+| Item | Value |
+| --- | --- |
+| Source commit | `Give the round-card test a window it can actually paint into` (tagged `v1.4.1`) |
+| CI run (push) | `51108183346` — compile, Ruff, version `1.4.1`, full suite (357 tests, real Tk), secret scan: success |
+| Release run (tag) | `51108555817` — build, `--version` gate, gates, packaging, publish: success |
+| `RobloxAccountManager.exe` | 22,449,236 bytes |
+| `RAM-1.4.1-windows-x64.zip` | 22,224,737 bytes |
+| `RAM-1.4.1-windows-x64.exe.sha256` | 92 bytes |
+| `RAM-1.4.1-source.zip` | 318,257 bytes |
+
+`v1.4.0` remains published only as a reference: its release notes now start with a
+warning that its cards raise a Tk callback error and that v1.4.1 supersedes it.
+
 ## v1.4.0 release evidence (measured, 2026-12-22)
 
 | Item | Value |
