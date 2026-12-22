@@ -80,7 +80,11 @@ class BrowserLoginManager:
             if payload.get("ok") is True:
                 encrypted = payload.get("cookie_enc")
                 # Không bao giờ tin field plaintext/unexpected từ file kết quả.
-                if not isinstance(encrypted, str) or not encrypted or "cookie" in payload:
+                if (not isinstance(encrypted, str) or not encrypted
+                        or not encrypted.startswith("dpapi:")
+                        or set(payload) != {"ok", "cookie_enc"}):
+                    # Legacy plaintext/base64 is accepted only by AccountStore's
+                    # explicit migration path, never across this process boundary.
                     raise ValueError("A successful result must contain only a valid DPAPI cookie")
                 cookie = normalize_cookie(self.crypto.decrypt(encrypted))
                 return {"ok": True, "cookie": cookie}

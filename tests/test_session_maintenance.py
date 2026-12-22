@@ -40,7 +40,9 @@ class SequenceAPI(RobloxAPI):
         })
         if not self.responses:
             raise AssertionError(f"unexpected request: {method} {url}")
-        return self.responses.pop(0)
+        result = self.responses.pop(0)
+        result.url = url  # Match production HttpResult scope/provenance context.
+        return result
 
 
 class FakeCrypto:
@@ -169,6 +171,24 @@ class RotationMaintenanceTests(unittest.TestCase):
         self.assertFalse(result.auth_error)
         self.assertFalse(result.maintained)
         self.assertIn("timeout", result.error)
+
+    def test_ambiguous_refresh_stops_before_identity_probe_or_candidate_use(self):
+        maintenance = self.require_maintenance()
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        api = SequenceAPI([http(200, [
+            ("Set-Cookie", new), ("Set-Cookie", delete),
+        ])])
+
+        result = maintenance.maintain_session(api, COOKIE_OLD)
+
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.auth_error)
+        self.assertFalse(result.maintained)
+        self.assertFalse(result.validated)
+        self.assertIsNone(result.cookie)
+        self.assertIn("ambiguous", result.error)
+        self.assertEqual(len(api.calls), 1)
 
     def test_maintenance_401_requires_authoritative_identity_probe(self):
         maintenance = self.require_maintenance()

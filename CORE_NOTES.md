@@ -2,9 +2,9 @@
 
 Date: 2026-12-21. This describes the Python implementation in `ram_app/core.py`, `ram_app/session_maintenance.py` and their UI/helper consumers. It is **not evidence that a particular affected account has been repaired or that the reported root cause is known**.
 
-Public versioning starts at **1.0.0**, the first GitHub public source candidate. References to 3.x below are internal pre-public history, not public GitHub releases; the version reset does not certify or establish compatibility with older internal artifacts.
+**v1.0.0 is the single current source-candidate version.** It includes five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, explicit Web re-login, Last check labeling, No-default consequential confirmations, reduced local polling intervals, and a strict helper result schema. It also hardens cookie-header scope/ambiguity handling, protected backups and legacy migration, helper transport, redaction contexts, and worker-generation guards. Polling changes are not live Roblox performance measurements, and these code-level fixes do not establish the cause of the three reported `Expired` rows.
 
-v1.0.0 adds five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, and public-release documentation. These UI changes do not alter the authentication boundaries below. Automatic `/v1` maintenance is now **opt-in by default** for new/missing settings; an explicit existing opt-in is preserved.
+Earlier local working labels and the 3.x references below are internal pre-public history, not public releases; they do not certify or establish compatibility with older internal artifacts. No public release is asserted here. Automatic `/v1` maintenance is **opt-in by default** for new/missing settings; an explicit existing opt-in is preserved.
 
 ## Scope and preserved boundaries
 
@@ -13,7 +13,8 @@ v1.0.0 adds five-language UI catalogs, validated data-only themes/PNG customizat
 - Credentialed HTTP requests use exact HTTPS API hosts (`roblox.com`, `www.roblox.com`, `auth.roblox.com`, `users.roblox.com`, and `thumbnails.roblox.com`). Legacy `assetgame.roblox.com` and arbitrary parent-domain suffixes are not credentialed allowlist entries. Anonymous avatar/CDN downloads retain separate explicit suffix rules.
 - Direct Windows launch remains `RobloxPlayerBeta.exe --app -t <ticket> -j <joinURL>`. It was not rewritten to a full URI.
 - `ROBLOX_singletonMutex`, the separate app mutex, launch queue/cancel behavior, and the optional `RobloxCookies.dat` share-mode lock remain separate mechanisms.
-- Logs, exception text and refresh prompts redact cookies, authentication tickets, CSRF tokens and client assertions. New maintenance errors pass through the same redaction boundary.
+- Logs, exception text and refresh prompts redact cookies, authentication tickets, CSRF tokens and client assertions. Named cookie fields are covered in headers and quoted/unquoted JSON contexts, including `cookie`, `cookie_enc` and `cookie_meta_enc`; known warning-prefix, `GgIQAQ.` and long hexadecimal forms are also covered. **Limit:** an arbitrary future cookie format in unrestricted free prose cannot be identified reliably, so redaction never replaces manual review before sharing an export.
+- AccountStore alone may decrypt legacy plaintext/base64 credential fields for migration. Web helper success results must use the current `dpapi:` envelope; `b64:`, `dev-only:` and raw values are rejected at that process boundary.
 
 ## Automatic rotation maintenance
 
@@ -40,7 +41,7 @@ It then validates the exact newest effective credential through the stable ident
 | Observation | Meaning in this app |
 | --- | --- |
 | `401` from `https://users.roblox.com/v1/users/authenticated` | Authoritative rejection for the exact credential used by that response, subject to rotation handling below. |
-| Explicit session-cookie deletion, `Max-Age <= 0`, or past `Expires` | Authoritative invalidation evidence for the affected credential; stop retry/fallback and preserve exact provenance. |
+| Unambiguous, applicable session-cookie deletion, `Max-Age <= 0`, or past `Expires` | Authoritative invalidation evidence for the affected credential; stop retry/fallback and preserve exact provenance. Conflicting headers instead remain inconclusive. |
 | 401/auth-looking response from assertion, ticket or refresh | A hint only. Probe Users with the newest candidate before changing account state or renewing. |
 | Users probe network error, non-401 response, redirect, 429/5xx | Inconclusive; do not mark expired and do not refresh solely because of it. |
 | CSRF/`Token Validation Failed`/explicit Roblox challenge | Inconclusive unless separate authoritative identity evidence proves rejection/invalidation. |
@@ -55,7 +56,10 @@ A rejection of a replacement does **not** prove that an older, unprobed cookie s
 - `request_cookie`: credential used for that particular response;
 - `response_rotated_cookie`: replacement issued by that response only;
 - `cookie_update`/`rotated_cookie`: newest usable rotation carried across retries;
-- `cookie_expiry_update`/`rotated_cookie_expires_at`: expiry attached to that same carried rotation, not an older cookie.
+- `cookie_expiry_update`/`rotated_cookie_expires_at`: expiry attached to that same carried rotation, not an older cookie;
+- `response_cookie_ambiguous`/`ApiResult.cookie_ambiguous`/`ValidationResult.cookie_ambiguous`: conflicting or malformed applicable cookie evidence is inconclusive, not deletion or proof of expiry. Both result fields are appended after the legacy positional fields.
+
+For session `Set-Cookie`, RAM evaluates Domain/host-only/Path against the HTTPS request URL. Unrelated domains and paths that do not path-match are ignored. Identical duplicates in one scope are accepted; different values, rotation versus deletion, duplicate Domain/Path/Max-Age/Expires attributes, malformed applicable values/expiry, combined comma-separated credentials, or multiple applicable scopes are ambiguous in **both header orders**. Ambiguity stops retry, stable-validation rotation chasing, assertion/ticket fallback, launch, maintenance, manual renewal and replacement-save decisions. It never becomes `cookie_invalidated=True` and carries no usable replacement candidate. This is deliberately conservative because RAM stores one credential value rather than a complete browser cookie jar; it is not a blanket first- or last-header-wins rule.
 
 `ValidationResult.validated_cookie` records the credential used by the successful identity response. `validate_cookie_stable` follows final-response rotations for at most four rounds. A Users 200 validates the credential sent on that request, not a newer value in its own `Set-Cookie`; exhausting the rotation bound returns `unknown`, not `valid`.
 
@@ -69,6 +73,12 @@ Expiry is accepted only when its provenance matches the candidate. Malformed rep
 - Same-cookie network/429/5xx results can retain last-known identity/state. Confirmed expiration of the exact stored credential remains distinct.
 - DPAPI/save failure restores the prior account snapshot where applicable and never marks a replacement valid. An already-requested launch event is not rolled back merely because a later cookie protection step fails.
 
+## Protected storage and backup policy
+
+- `_atomic_write_bytes()` never chooses backup bytes itself. AccountStore explicitly supplies a normalized/protected snapshot and a separate write/skip decision; `None` never means “copy the previous raw file.”
+- A valid previous account list is normalized and both `cookie_enc` and `cookie_meta_enc` are migrated before it becomes `.bak`. Unknown account fields are retained. A protection error on a valid main aborts the save before either file changes.
+- Malformed JSON, a non-list main, or an invalid account entry is not copied over a known-good backup. Recovery preserves corrupt-main evidence. A legacy main or a legacy backup used for recovery is atomically re-encrypted before its accounts are returned. If a readable, valid main cannot be protected/migrated, storage opens read-only and never substitutes an older backup or labels that valid main as corrupt. An unused older backup is replaced by a protected snapshot on the next successful save.
+
 ## Launch sequence
 
 When maintenance is not due/disabled, the existing ticket-first sequence is preserved:
@@ -76,7 +86,7 @@ When maintenance is not due/disabled, the existing ticket-first sequence is pres
 1. Acquire/verify the required multi-instance controller before network activity.
 2. `GET https://auth.roblox.com/v1/client-assertion` with the current cookie and website Referer.
 3. `POST https://auth.roblox.com/v1/authentication-ticket` with JSON `{"clientAssertion":"..."}` and `RBXAuthenticationNegotiation: 1`.
-4. If assertion retrieval fails for a non-deletion reason, still attempt the ticket with `{}` and retain a sanitized warning. Deleted/invalidated session evidence stops this fallback.
+4. If assertion retrieval fails for a non-deletion, non-ambiguous reason, still attempt the ticket with `{}` and retain a sanitized warning. Deleted/invalidated or ambiguous session evidence stops this fallback.
 5. Require a 2xx response and a valid `rbx-authentication-ticket` header. Reject empty/overlong tickets, whitespace/control characters and `+` (the protocol delimiter).
 6. Send the ticket to the launcher. Protocol uses the www `Game/PlaceLauncher.ashx` join URL; direct mode keeps the existing argv.
 
@@ -87,7 +97,7 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 - Safe GET/HEAD/OPTIONS requests may retry transport errors and only HTTP 408, 429, 500, 502, 503 and 504, up to the configured bound. A retry uses any replacement cookie immediately.
 - Ticket and refresh POSTs are not blindly retried on transport error, 429 or 5xx because they are not declared idempotent here.
 - An authenticated POST retries at most one actual CSRF challenge: HTTP 403, no `Rblx-Challenge-Type`, and a nonempty new `x-csrf-token`. A second challenge is inconclusive rather than looping.
-- Maintenance workers perform network I/O sequentially under the existing network lock. Account/DPAPI/file mutations return through the Tk main-thread event queue. A finished maintenance worker is not replaced until its done callback has been dequeued, preventing stale-generation events from leaving busy markers behind.
+- Maintenance workers perform network I/O sequentially under the existing network lock. Account/DPAPI/file mutations return through the Tk main-thread event queue. Check, launch and maintenance callbacks carry generation IDs; stale result/progress/cancel/prompt events cannot clear busy markers or overwrite newer account state. A finished worker is not replaced until its done callback has been dequeued.
 
 ## Encrypted schedule metadata
 
@@ -104,12 +114,13 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 
 ## Verification boundary
 
-Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. They cover `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, inconclusive network states, redaction, fail-closed persistence, WebView capture logic, scheduler due/retry/opt-out behavior and launch-before/after-maintenance ordering.
+Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.0.0 working-source acceptance suite contains **203 tests**. Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior and launch-before/after-maintenance ordering. Exact duration and log paths are recorded externally.
 
-They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for executed checks and artifact status.
+They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for working-source checks and boundaries; hash-specific clean-replay/artifact evidence is separate.
 
 ## References consulted
 
+- RFC 6265 cookie Domain/Path and same-name scope rules: <https://www.rfc-editor.org/rfc/rfc6265.html>. RAM's single-value ambiguity policy is deliberately more conservative than selecting an arbitrary header order.
 - Roblox DevForum cookie-format/rotation announcement and staff guidance: <https://devforum.roblox.com/t/upcoming-roblosecurity-cookie-format-changes/4328913> (including the 2026-05-19 staff recommendation for periodic authenticated empty-body `/v1/session/refresh`).
 - Roblox public authentication reference: <https://create.roblox.com/docs/cloud/reference/domains/auth> (current-session refresh semantics).
 - `sleaze5/RobloxAccountManager` at `8245f60397b5eead5a4469d293cf43f0c86c1e1f`.

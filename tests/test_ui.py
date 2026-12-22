@@ -135,6 +135,84 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.app.check_thread)
         self.assertEqual(str(self.app.check_all_btn.cget("state")), "normal")
 
+    def test_stale_check_result_and_cancel_cannot_modify_new_generation(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        account["last_error"] = ""
+        self.app.busy_stages[account["id"]] = "checking"
+        self.app.check_generation = 2
+        result = ValidationResult(
+            "expired", 401, error="stale rejection", rejected_cookies=(COOKIE_OLD,),
+        )
+
+        self.app._on_check_result(account["id"], "Account", result, generation=1)
+        self.app._on_check_cancelled(account["id"], generation=1)
+
+        self.assertEqual(account["status"], "valid")
+        self.assertEqual(account["last_error"], "")
+        self.assertEqual(self.app.busy_stages.get(account["id"]), "checking")
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
+
+    def test_stale_launch_result_cannot_finish_new_generation(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        account["last_error"] = ""
+        self.app.launch_generation = 2
+        self.app.launch_ids.add(account["id"])
+        self.app.busy_stages[account["id"]] = "launching"
+        result = LaunchResult(
+            False, account["id"], "ticket", "stale rejection", "relogin_required",
+            auth_error=True, rejected_cookies=(COOKIE_OLD,),
+        )
+
+        self.app._on_launch_result(account["id"], result, generation=1)
+        self.app._on_cancel_queued(account["id"], generation=1)
+
+        self.assertEqual(account["status"], "valid")
+        self.assertEqual(account["last_error"], "")
+        self.assertIn(account["id"], self.app.launch_ids)
+        self.assertEqual(self.app.busy_stages.get(account["id"]), "launching")
+
+    def test_stale_launch_progress_cannot_replace_current_status(self):
+        account = self.add_account()
+        self.app.launch_generation = 2
+        self.app.busy_stages[account["id"]] = "queued"
+        self.app.status_message.configure(text="current generation")
+
+        self.app._on_launch_progress(account["id"], "launching", "stale progress", generation=1)
+
+        self.assertEqual(self.app.busy_stages.get(account["id"]), "queued")
+        self.assertEqual(self.app.status_message.cget("text"), "current generation")
+
+    def test_stale_refresh_prompt_returns_no_without_opening_dialog(self):
+        import queue
+
+        response = queue.Queue(maxsize=1)
+        self.app.launch_generation = 2
+        with mock.patch("ram_app.ui.messagebox.askyesno") as ask:
+            self.app._show_refresh_prompt(
+                "account-id", "Account", "stale reason", response, generation=1,
+            )
+        self.assertFalse(response.get_nowait())
+        ask.assert_not_called()
+
+    def test_stale_launch_maintenance_result_is_not_applied(self):
+        import queue
+
+        from ram_app.session_maintenance import MaintenanceResult
+
+        response = queue.Queue(maxsize=1)
+        self.app.launch_generation = 2
+        result = MaintenanceResult("valid", cookie=COOKIE_NEW, user=USER, validated=True)
+        with mock.patch.object(self.app, "_apply_maintenance_result") as apply:
+            self.app._on_launch_maintenance_result(
+                "account-id", "Account", result, response, generation=1,
+            )
+        outcome = response.get_nowait()
+        self.assertEqual(outcome["status"], "unknown")
+        self.assertFalse(outcome["validated"])
+        apply.assert_not_called()
+
     def test_unverified_save_without_check_does_not_invent_last_check(self):
         account = self.add_account()
         self.assertEqual(account["status"], "unknown")
@@ -259,10 +337,12 @@ class UiIntegrationTests(unittest.TestCase):
 
     def test_relink_unvalidated_replacement_clears_stale_identity(self):
         account = self.add_account()
+        first_row = self.app.rows[account["id"]]
         outcome = self.app.save_account_from_dialog(
             "relink", account, COOKIE_OLD, USER, "Account",
         )
         self.assertEqual(outcome, "updated")
+        self.assertIsNone(first_row.check_var)
         self.assertEqual(account["user_id"], USER["id"])
         outcome = self.app.save_account_from_dialog(
             "relink", account, COOKIE_NEW, None, "Account",
@@ -535,6 +615,32 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(account["status"], "valid")
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
         self.assertNotEqual(account["status"], "expired")
+
+    def test_manual_refresh_ambiguity_stops_probe_and_preserves_account_state(self):
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        refreshed = ApiResult(
+            False, status=200, error="ambiguous cookie scope",
+            rotated_cookie=COOKIE_NEW, cookie_ambiguous=True,
+        )
+        with (
+            mock.patch("ram_app.ui.messagebox.askyesno", return_value=True),
+            mock.patch("ram_app.ui.messagebox.showerror"),
+            mock.patch.object(self.app.api, "refresh_session", return_value=refreshed),
+            mock.patch("ram_app.ui.validate_latest_cookie") as validate,
+        ):
+            self.app.refresh_account(account)
+            self.assertTrue(self.pump_until(
+                lambda: account["id"] not in self.app.busy_stages,
+            ))
+
+        validate.assert_not_called()
+        self.assertEqual(account["status"], "valid")
+        self.assertEqual(account["user_id"], USER["id"])
+        self.assertEqual(account["username"], USER["name"])
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
+        self.assertIn("ambiguous", account["last_error"])
+        self.assertNotIn("not saved", account["last_error"])
 
     def test_manual_refresh_valid_identity_probe_remains_valid(self):
         account = self.add_account()
@@ -838,6 +944,71 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(calls, [COOKIE_OLD])
         self.assertEqual(due["status"], "valid")
         self.assertNotEqual(later["status"], "valid")
+
+    def test_expired_row_offers_relogin_and_labels_last_check(self):
+        account = self.add_account()
+        account["status"] = "expired"
+        account["last_check"] = "2026-12-21T01:02:03+00:00"
+        self.app.update_account_rows()
+        row = self.app.rows[account["id"]]
+        self.assertTrue(row.relogin_btn.winfo_manager())
+        self.assertFalse(row.launch_btn.winfo_manager())
+        self.assertIn("Last check:", row.last_label.cget("text"))
+        with mock.patch.object(self.app, "open_web_login") as open_login:
+            row.relogin_btn.invoke()
+        open_login.assert_called_once_with("relink", account, auto_open=True)
+
+        account["status"] = "valid"
+        row.update(account)
+        self.assertFalse(row.relogin_btn.winfo_manager())
+        self.assertTrue(row.launch_btn.winfo_manager())
+        row.destroy()
+        self.assertIsNone(row.check_var)
+
+    def test_web_login_auto_open_requires_explicit_relogin_action(self):
+        account = self.add_account()
+        with (
+            mock.patch.object(self.app.browser, "start") as start,
+            mock.patch.object(self.app.browser, "poll", return_value=None),
+        ):
+            normal = self.app.open_web_login("relink", account)
+            self.app.update()
+            start.assert_not_called()
+            normal.close()
+
+            cancelled = self.app.open_web_login("relink", account, auto_open=True)
+            self.assertIsNotNone(cancelled._auto_open_job)
+            cancelled.close()
+            self.app.update()
+            start.assert_not_called()
+            self.assertIsNone(cancelled._auto_open_job)
+
+            dialog = self.app.open_web_login("relink", account, auto_open=True)
+            self.assertTrue(self.pump_until(lambda: start.call_count == 1))
+            self.assertTrue(dialog.busy)
+            self.assertIsNotNone(dialog._poll_job)
+            dialog.close()
+            self.assertIsNone(dialog._poll_job)
+
+    def test_refresh_consent_defaults_to_no(self):
+        import queue
+        from tkinter import messagebox
+
+        response = queue.Queue(maxsize=1)
+        with mock.patch("ram_app.ui.messagebox.askyesno", return_value=False) as ask:
+            self.app._show_refresh_prompt("account-id", "Account", "ticket HTTP 401", response)
+        self.assertFalse(response.get_nowait())
+        self.assertEqual(ask.call_args.kwargs.get("default"), messagebox.NO)
+        self.assertIn("Choose No", ask.call_args.args[1])
+
+    def test_manual_refresh_consent_also_defaults_to_no(self):
+        from tkinter import messagebox
+
+        account = self.add_account()
+        with mock.patch("ram_app.ui.messagebox.askyesno", return_value=False) as ask:
+            self.app.refresh_account(account)
+        self.assertEqual(ask.call_args.kwargs.get("default"), messagebox.NO)
+        self.assertNotIn(account["id"], self.app.busy_stages)
 
     def test_toast_is_single_and_animation_can_be_disabled(self):
         self.app.settings["animations"] = False

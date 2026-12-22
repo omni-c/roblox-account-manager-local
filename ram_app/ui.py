@@ -924,8 +924,12 @@ class App(tk.Tk):
                      c, "success", True).pack(fill="x", pady=2)
         ModernButton(container, "Check session", lambda: self.check_accounts([account]),
                      c, "panel", True).pack(fill="x", pady=2)
-        ModernButton(container, "Relink with Web login", lambda: self.open_web_login("relink", account),
-                     c, "panel", True).pack(fill="x", pady=2)
+        needs_relogin = account.get("status") == "expired"
+        ModernButton(
+            container, "Re-login" if needs_relogin else "Relink with Web login",
+            lambda: self.open_web_login("relink", account, auto_open=needs_relogin),
+            c, "primary" if needs_relogin else "panel", True,
+        ).pack(fill="x", pady=2)
         ModernButton(container, "Remove", lambda: self.delete_account(account),
                      c, "ghost", True).pack(fill="x", pady=2)
         self.localize_tree(self.details)
@@ -1093,7 +1097,7 @@ class App(tk.Tk):
             replace = messagebox.askyesno(
                 "Duplicate account",
                 f"{identity} already exists.\n\nReplace the existing entry with this cookie?",
-                parent=self,
+                default=messagebox.NO, parent=self,
             )
             if not replace:
                 return "duplicate"
@@ -1149,7 +1153,10 @@ class App(tk.Tk):
         if account["id"] in self.busy_stages:
             messagebox.showinfo("Account is busy", "Wait for the current operation or cancel the launch queue first.", parent=self)
             return
-        if not messagebox.askyesno("Remove account", f"Remove '{name}' and its saved cookie from this app?", parent=self):
+        if not messagebox.askyesno(
+            "Remove account", f"Remove '{name}' and its saved cookie from this app?",
+            default=messagebox.NO, parent=self,
+        ):
             return
         snapshot = copy.deepcopy(self.accounts)
         snapshot_selected = set(self.selected_ids)
@@ -1219,24 +1226,29 @@ class App(tk.Tk):
         try:
             for account_id, name, cookie in snapshots:
                 if self.check_cancel.is_set():
-                    self.post_event(self._on_check_cancelled, account_id)
+                    self.post_event(self._on_check_cancelled, account_id, generation)
                     continue
                 try:
                     with self.network_lock:
                         result = validate_latest_cookie(self.api, cookie)
                 except Exception as exc:
                     result = ValidationResult("unknown", error=safe_exception(exc))
-                self.post_event(self._on_check_result, account_id, name, result)
+                self.post_event(self._on_check_result, account_id, name, result, generation)
                 self.check_cancel.wait(0.25)
         finally:
             self.post_event(self._on_check_worker_done, generation)
 
-    def _on_check_cancelled(self, account_id: str) -> None:
+    def _on_check_cancelled(self, account_id: str, generation: int | None = None) -> None:
+        if generation is not None and generation != self.check_generation:
+            return
         if self.busy_stages.get(account_id) == "checking":
             self.busy_stages.pop(account_id, None)
         self.update_account_rows()
 
-    def _on_check_result(self, account_id: str, name: str, result: ValidationResult) -> None:
+    def _on_check_result(self, account_id: str, name: str, result: ValidationResult,
+                         generation: int | None = None) -> None:
+        if generation is not None and generation != self.check_generation:
+            return
         account = self._find_account(account_id)
         if not account:
             return
@@ -1536,7 +1548,10 @@ class App(tk.Tk):
             "the browser/session that supplied this cookie may be signed out. "
             "This does not call logout-from-all-sessions. Continue?"
         )
-        if not messagebox.askyesno("Renew current session", warning, icon="warning", parent=self):
+        if not messagebox.askyesno(
+            "Renew current session", warning, icon="warning",
+            default=messagebox.NO, parent=self,
+        ):
             return
         try:
             cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
@@ -1553,6 +1568,9 @@ class App(tk.Tk):
             try:
                 with self.network_lock:
                     refreshed = self.api.refresh_session(cookie)
+                    if getattr(refreshed, "cookie_ambiguous", False):
+                        self.post_event(self._on_refresh_account_result, account_id, refreshed, None)
+                        return
                     candidate = (refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie
                     if candidate:
                         # Kể cả endpoint refresh báo lỗi, cookie thay thế vẫn phải được kiểm tra
@@ -1587,10 +1605,16 @@ class App(tk.Tk):
             original_cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
         except (SecurityError, CookieError):
             original_cookie = ""
+        cookie_ambiguous = bool(refreshed and getattr(refreshed, "cookie_ambiguous", False))
+        if cookie_ambiguous:
+            # Do not let an inconsistent caller turn ambiguous evidence into a
+            # replacement, identity change, expiration, or a second probe result.
+            validation = None
         replacement_cookie = None
         if validation and validation.rotated_cookie:
             replacement_cookie = validation.rotated_cookie
-        elif refreshed and ((refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie):
+        elif (refreshed and not cookie_ambiguous
+              and ((refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie)):
             replacement_cookie = (refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie
         effective_cookie = (
             replacement_cookie
@@ -1749,10 +1773,12 @@ class App(tk.Tk):
         )
         self.launch_thread.start()
 
-    def _worker_launch_maintenance(self, request: LaunchRequest) -> dict:
+    def _worker_launch_maintenance(self, request: LaunchRequest,
+                                   generation: int | None = None) -> dict:
         self.post_event(
             self._on_launch_progress, request.account_id, "maintenance",
             f"{request.account_name}: checking whether cookie rotation maintenance is due...",
+            generation,
         )
         try:
             with self.network_lock:
@@ -1764,7 +1790,7 @@ class App(tk.Tk):
         response = queue.Queue(maxsize=1)
         self.post_event(
             self._on_launch_maintenance_result,
-            request.account_id, request.account_name, result, response,
+            request.account_id, request.account_name, result, response, generation,
         )
         try:
             return response.get(timeout=30)
@@ -1777,7 +1803,15 @@ class App(tk.Tk):
 
     def _on_launch_maintenance_result(self, account_id: str, name: str,
                                       result: MaintenanceResult,
-                                      response: queue.Queue) -> None:
+                                      response: queue.Queue,
+                                      generation: int | None = None) -> None:
+        if generation is not None and generation != self.launch_generation:
+            response.put({
+                "status": "unknown", "cookie": None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": "Stale launch maintenance result", "http_status": result.http_status,
+            })
+            return
         outcome = self._apply_maintenance_result(
             account_id, name, result, finish_busy=False,
         )
@@ -1792,17 +1826,17 @@ class App(tk.Tk):
                     break
                 request = job["request"]
                 if self.launch_cancel.is_set():
-                    self.post_event(self._on_cancel_queued, request.account_id)
+                    self.post_event(self._on_cancel_queued, request.account_id, generation)
                     continue
                 def progress(stage: str, message: str, account_id=request.account_id) -> None:
-                    self.post_event(self._on_launch_progress, account_id, stage, message)
+                    self.post_event(self._on_launch_progress, account_id, stage, message, generation)
                 def decider(name: str, reason: str, account_id=request.account_id) -> bool:
-                    return self._worker_refresh_decision(account_id, name, reason)
+                    return self._worker_refresh_decision(account_id, name, reason, generation)
                 if (job.get("maintenance_due")
                         and self.settings.get("session_maintenance", False)):
-                    outcome = self._worker_launch_maintenance(request)
+                    outcome = self._worker_launch_maintenance(request, generation)
                     if self.launch_cancel.is_set():
-                        self.post_event(self._on_cancel_queued, request.account_id)
+                        self.post_event(self._on_cancel_queued, request.account_id, generation)
                         continue
                     if (outcome.get("status") != "valid"
                             or not outcome.get("validated") or not outcome.get("cookie")):
@@ -1813,7 +1847,7 @@ class App(tk.Tk):
                             "relogin_required" if confirmed else "maintenance_failed",
                             auth_error=confirmed, http_status=outcome.get("http_status", 0),
                         )
-                        self.post_event(self._on_launch_result, request.account_id, result)
+                        self.post_event(self._on_launch_result, request.account_id, result, generation)
                         continue
                     # The main thread has already DPAPI-saved this exact validated
                     # credential; only now may the ticket flow use it.
@@ -1829,7 +1863,7 @@ class App(tk.Tk):
                     )
                 except Exception as exc:
                     result = LaunchResult(False, request.account_id, "worker", safe_exception(exc), "worker_error")
-                self.post_event(self._on_launch_result, request.account_id, result)
+                self.post_event(self._on_launch_result, request.account_id, result, generation)
                 if job.get("delay", 0) and not self.launch_queue.empty():
                     self.launch_cancel.wait(job["delay"])
             if self.launch_cancel.is_set():
@@ -1838,21 +1872,23 @@ class App(tk.Tk):
                         job = self.launch_queue.get_nowait()
                     except queue.Empty:
                         break
-                    self.post_event(self._on_cancel_queued, job["request"].account_id)
+                    self.post_event(self._on_cancel_queued, job["request"].account_id, generation)
         finally:
             self.post_event(self._on_launch_worker_done, generation)
 
-    def _worker_refresh_decision(self, account_id: str, name: str, reason: str) -> bool:
+    def _worker_refresh_decision(self, account_id: str, name: str, reason: str,
+                                 generation: int | None = None) -> bool:
         response = queue.Queue(maxsize=1)
-        self.post_event(self._show_refresh_prompt, account_id, name, reason, response)
+        self.post_event(self._show_refresh_prompt, account_id, name, reason, response, generation)
         try:
             return bool(response.get(timeout=120))
         except queue.Empty:
             return False
 
     def _show_refresh_prompt(self, account_id: str, name: str, reason: str,
-                             response: queue.Queue) -> None:
-        if self._closing:
+                             response: queue.Queue, generation: int | None = None) -> None:
+        if (self._closing
+                or (generation is not None and generation != self.launch_generation)):
             response.put(False)
             return
         answer = messagebox.askyesno(
@@ -1861,12 +1897,17 @@ class App(tk.Tk):
             "The identity endpoint confirmed the session rejection. Renewal calls "
             "/v2/session/refresh and replaces the current session cookie; the "
             "browser/session that supplied it may be signed out. This does not call "
-            "logout-from-all-sessions.\n\nContinue and retry with the new cookie?",
-            icon="warning", parent=self,
+            "logout-from-all-sessions.\n\n"
+            "Choose No to keep the current cookie and use Re-login/Web login instead.\n\n"
+            "Continue and retry with the new cookie?",
+            icon="warning", default=messagebox.NO, parent=self,
         )
         response.put(bool(answer))
 
-    def _on_launch_progress(self, account_id: str, stage: str, message: str) -> None:
+    def _on_launch_progress(self, account_id: str, stage: str, message: str,
+                            generation: int | None = None) -> None:
+        if generation is not None and generation != self.launch_generation:
+            return
         self.busy_stages[account_id] = stage
         self.status_message.configure(text=message)
         account = self._find_account(account_id)
@@ -1877,7 +1918,10 @@ class App(tk.Tk):
         if stage in ("refreshing", "ticket", "launching"):
             self.log(message)
 
-    def _on_launch_result(self, account_id: str, result) -> None:
+    def _on_launch_result(self, account_id: str, result,
+                          generation: int | None = None) -> None:
+        if generation is not None and generation != self.launch_generation:
+            return
         self.busy_stages.pop(account_id, None)
         self.launch_ids.discard(account_id)
         account = self._find_account(account_id)
@@ -1980,7 +2024,9 @@ class App(tk.Tk):
             self.update_account_rows()
         self._update_cancel_button()
 
-    def _on_cancel_queued(self, account_id: str) -> None:
+    def _on_cancel_queued(self, account_id: str, generation: int | None = None) -> None:
+        if generation is not None and generation != self.launch_generation:
+            return
         self.launch_ids.discard(account_id)
         if self.busy_stages.get(account_id) in {"queued", "maintenance"}:
             self.busy_stages.pop(account_id, None)
@@ -2076,11 +2122,12 @@ class App(tk.Tk):
             return None
         return self._open_managed_dialog("add", AddAccountDialog, mode, account)
 
-    def open_web_login(self, mode: str = "add", account: dict | None = None):
+    def open_web_login(self, mode: str = "add", account: dict | None = None,
+                       auto_open: bool = False):
         if account and account["id"] in self.busy_stages:
             self.toast(self.tr("Wait for the current operation before relinking"))
             return None
-        return self._open_managed_dialog("web", WebLoginDialog, mode, account)
+        return self._open_managed_dialog("web", WebLoginDialog, mode, account, bool(auto_open))
 
     def open_import_dialog(self):
         return self._open_managed_dialog("import", ImportDialog)

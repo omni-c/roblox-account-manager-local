@@ -78,7 +78,7 @@ def extract_roblosecurity(cookies: Iterable) -> str | None:
 
 
 def capture_validated_cookie(window, stop: threading.Event, api=None,
-                             poll_interval: float = 2.0, captured: list | None = None) -> str | None:
+                             poll_interval: float = 0.5, captured: list | None = None) -> str | None:
     """Keep WebView open until Roblox validates the exact captured credential.
 
     A premature/expired cookie is not a successful login and never closes the

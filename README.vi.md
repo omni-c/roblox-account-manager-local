@@ -1,6 +1,6 @@
 # Roblox Account Manager (RAM) v1.0.0 — Tiếng Việt
 
-Bản **source candidate đầu tiên phát hành public — v1.0.0**, dành cho Windows x64. Phiên bản public bắt đầu từ `1.0.0`; các bản internal 3.x có trước repository GitHub và không phải bản phát hành public. Gói này **chỉ chứa mã nguồn, không có EXE đã được kiểm chứng**.
+Bản **source candidate hiện tại, tăng cứng bảo mật session, parser cookie và storage — v1.0.0**, dành cho Windows x64. Các nhãn làm việc cục bộ trước đây và bản internal 3.x không phải bản phát hành public; tài liệu này không khẳng định đã public release. Gói source **không chứa EXE**, và tài liệu không chứng nhận EXE trên Windows/Roblox.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -10,6 +10,13 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 
 ## Nội dung trong v1.0.0
 
+- Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
+- Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
+- Backup dùng snapshot đã bảo vệ rõ ràng hoặc bỏ qua khi main không hợp lệ; legacy cookie/metadata được migrate sang DPAPI, unknown account field được giữ nguyên, và backup legacy dùng để recovery được mã hoá trước khi sử dụng. Main hợp lệ nhưng không thể bảo vệ sẽ mở read-only thay vì âm thầm khôi phục backup cũ.
+- Kết quả Web login chỉ chấp nhận envelope `dpapi:` hiện tại; decrypt plaintext/base64 legacy chỉ nằm trong migration của AccountStore.
+- Callback check/launch mang generation để kết quả/progress/prompt cũ không ghi đè trạng thái mới.
+- Các hộp xác nhận refresh/thay thế/lưu unverified/xóa tài khoản mặc định **No**. Redaction phủ các field cookie trong header/JSON và định dạng opaque đã biết; vẫn phải review thủ công log trước khi chia sẻ vì không thể đoán mọi định dạng cookie tương lai trong văn bản tự do.
+- Polling cục bộ khi đăng nhập giảm từ 2 giây xuống 0,5 giây và polling kết quả helper từ 500ms xuống 250ms. Vẫn giữ validate đúng cookie, DPAPI, host allowlist, backoff và xóa profile tạm. Đây **không** phải cam kết Roblox đăng nhập nhanh hơn hoặc session không bao giờ hết hạn.
 - 5 ngôn ngữ: **English, Tiếng Việt, 日本語, 한국어, 中文（简体）**; đổi ngôn ngữ không xóa nội dung đang nhập.
 - 5 theme có sẵn: Midnight, Catppuccin, Light, Forest, Sunset.
 - Theme tùy chỉnh bằng **JSON dữ liệu** hoặc API trong source; app không chạy file Python từ theme.
@@ -36,7 +43,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 
 ## Cài đặt
 
-**Package hiện tại chỉ chứa source; chưa có EXE v1.0.0 hoặc file SHA-256 đi kèm.**
+**Package source không chứa EXE hay file SHA-256. Nếu dùng candidate v1.0.0 được cung cấp riêng, phải so hash đúng artifact; candidate không phải bản được chứng nhận Windows/Roblox.**
 
 1. Sao lưu `%LOCALAPPDATA%\RobloxAccountManager\` trước khi nâng cấp.
 2. Đọc `VERIFICATION.md`, cài Python 3.12 x64 và dependencies được pin, rồi chạy các lệnh kiểm tra trong phần **Build và test từ source**.
@@ -81,8 +88,8 @@ xvfb-run -a python3 -m unittest discover -s tests
 
 ## Bảo mật và phát hành
 
-- Cookie/metadata được bảo vệ bằng DPAPI của đúng user Windows; frozen build không fallback plaintext.
-- Log được redact cookie/ticket/CSRF/client assertion. Không upload telemetry trong source này.
+- Cookie/metadata được bảo vệ bằng DPAPI của đúng user Windows; frozen build không fallback plaintext. Backup mới phải dùng snapshot đã bảo vệ; main không hợp lệ không được đè backup tốt.
+- Log được redact cookie/ticket/CSRF/client assertion theo ngữ cảnh và định dạng đã biết. Không upload telemetry trong source này; vẫn phải kiểm tra thủ công trước khi chia sẻ.
 - Không publish thư mục dữ liệu, `accounts.json`, backup, ảnh cá nhân hoặc log chưa kiểm tra.
 - Đọc [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), và [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) trước khi chia sẻ.
 

@@ -65,6 +65,12 @@ class AccountRow(Card):
         self.launch_btn = ModernButton(buttons, "Launch", lambda: app.launch_accounts([self.account]),
                                        self.colors, "success", True)
         self.launch_btn.pack(side="left", padx=(0, 5))
+        self.relogin_btn = ModernButton(
+            buttons, "Re-login",
+            lambda: app.open_web_login("relink", self.account, auto_open=True),
+            self.colors, "primary", True,
+        )
+        self.relogin_btn.pack(side="left", padx=(0, 5))
         self.menu_btn = ModernButton(buttons, "...", self.show_menu, self.colors, "panel", True)
         self.menu_btn.pack(side="left")
         # Account names, IDs, initials and timestamps are data, not catalog keys.
@@ -141,11 +147,23 @@ class AccountRow(Card):
                 text, color = ("Check failed", "amber")
         self.status.set(text, self.colors.get(color, self.colors["muted"]))
         last_check = account.get("last_check", "")
+        checked_text = format_timestamp(last_check) if last_check else self.app.tr("Never")
         self.last_label.configure(
-            text=format_timestamp(last_check) if last_check else self.app.tr("Never"),
+            text=self.app.tr("Last check: {value}", value=checked_text),
         )
         busy = account_id in self.app.busy_stages or self.app.store.read_only
         self.launch_btn.configure(state="disabled" if busy else "normal")
+        self.relogin_btn.configure(state="disabled" if busy else "normal")
+        # A confirmed rejection needs reauthentication, not another blind launch.
+        # Keep the same action visible while busy so the row does not jump around.
+        if status == "expired":
+            self.launch_btn.pack_forget()
+            if not self.relogin_btn.winfo_manager():
+                self.relogin_btn.pack(side="left", padx=(0, 5), before=self.menu_btn)
+        else:
+            self.relogin_btn.pack_forget()
+            if not self.launch_btn.winfo_manager():
+                self.launch_btn.pack(side="left", padx=(0, 5), before=self.menu_btn)
         focused = self.app.focused_id == account_id
         selected = account_id in self.app.selected_ids
         self.configure(highlightbackground=self.colors["accent"] if focused else self.colors["border"])
@@ -156,6 +174,12 @@ class AccountRow(Card):
         else:
             self.avatar.configure(image="", text=self._initials(account))
         self.app.localize_tree(self)
+
+    def destroy(self) -> None:
+        # App.rows can outlive the Tk root during teardown. Release the BooleanVar
+        # while its interpreter is alive; otherwise __del__ runs against a dead root.
+        self.check_var = None
+        super().destroy()
 
     def set_colors(self, colors: dict, border: str | None = None) -> None:
         self.colors = colors
@@ -170,5 +194,6 @@ class AccountRow(Card):
         self.last_label.configure(bg=colors["panel"], fg=colors["muted"])
         self.status.set_colors(colors)
         self.launch_btn.set_colors(colors)
+        self.relogin_btn.set_colors(colors)
         self.menu_btn.set_colors(colors)
         self.update(self.account)

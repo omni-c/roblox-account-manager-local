@@ -28,6 +28,7 @@ from ram_app.core import (
     RobloxAPI,
     RobloxCookieLock,
     RobloxLauncher,
+    SecurityError,
     StorageError,
     ValidationResult,
     _host_allowed,
@@ -107,6 +108,48 @@ class CookieTests(unittest.TestCase):
         self.assertNotIn("ticketsecret", cleaned)
         self.assertNotIn("assertion-secret", cleaned)
 
+    def test_redaction_removes_raw_cookie_formats_without_warning_prefix(self):
+        cookies = (
+            "new-rob-cookie-format_" + "A" * 80,
+            "GgIQAQ." + "0123456789ABCDEF" * 8,
+            "0123456789ABCDEF" * 8,
+        )
+        for cookie in cookies:
+            contexts = (
+                f"cookie={cookie}",
+                f"Cookie: .ROBLOSECURITY={cookie}; other=x",
+                json.dumps({"cookie": cookie}),
+                json.dumps({"cookie_enc": cookie}),
+                json.dumps({"nested": {"cookie_meta_enc": cookie}}),
+            )
+            if not cookie.startswith("new-rob-cookie-format_"):
+                # Unknown future formats are only guaranteed redaction in an
+                # explicitly named cookie field, not in arbitrary free prose.
+                contexts += (f"opaque credential: {cookie}",)
+            for text in contexts:
+                with self.subTest(cookie=cookie[:24], context=text[:32]):
+                    cleaned = redact_text(text)
+                    self.assertNotIn(cookie, cleaned)
+                    self.assertNotIn("GgIQAQ.", cleaned)
+                    self.assertIn("<redacted-cookie>", cleaned)
+
+    def test_redaction_covers_named_short_values_but_preserves_ordinary_prose(self):
+        self.assertEqual(redact_text("cookie=short-secret"), "cookie=<redacted-cookie>")
+        self.assertEqual(
+            redact_text('{"cookie_enc":"dpapi:ciphertext"}'),
+            '{"cookie_enc":"<redacted-cookie>"}',
+        )
+        self.assertEqual(
+            redact_text("Cookie: .ROBLOSECURITY = short-secret; other=x"),
+            "Cookie: .ROBLOSECURITY = <redacted-cookie>; other=x",
+        )
+        self.assertEqual(
+            redact_text(".ROBLOSECURITY: short-secret"),
+            ".ROBLOSECURITY: <redacted-cookie>",
+        )
+        prose = "Cookie policy retains short identifiers such as abc and user_123."
+        self.assertEqual(redact_text(prose), prose)
+
     def test_redaction_removes_assertion_in_header_and_json_forms(self):
         for text in (
             "clientAssertion=header-secret",
@@ -161,6 +204,131 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(backup["id"], "a")
         self.assertEqual(self.store.crypto.decrypt(backup["cookie_enc"]), COOKIE_OLD)
 
+    def test_legacy_main_is_encrypted_before_it_becomes_backup(self):
+        for legacy in (
+            COOKIE_OLD,
+            "b64:" + base64.b64encode(COOKIE_OLD.encode()).decode(),
+        ):
+            with self.subTest(legacy=legacy[:12]):
+                self.store.accounts_path.write_text(json.dumps([{
+                    "id": "legacy", "cookie_enc": legacy, "username": "before",
+                }]), encoding="utf-8")
+                if self.store.backup_path.exists():
+                    self.store.backup_path.unlink()
+                accounts = self.store.load_accounts()
+                self.store.save_accounts(accounts)
+                main = json.loads(self.store.accounts_path.read_text(encoding="utf-8"))[0]
+                backup_text = self.store.backup_path.read_text(encoding="utf-8")
+                backup = json.loads(backup_text)[0]
+                self.assertTrue(main["cookie_enc"].startswith("dpapi:"))
+                self.assertTrue(backup["cookie_enc"].startswith("dpapi:"))
+                self.assertNotIn(COOKIE_OLD, backup_text)
+                self.assertNotIn("b64:", backup_text)
+                self.assertEqual(self.store.crypto.decrypt(backup["cookie_enc"]), COOKIE_OLD)
+                self.assertEqual(backup["username"], "before")
+
+    def test_invalid_main_never_replaces_known_good_backup(self):
+        for corrupt in ("{broken", '{"id":"broken"}', '[{"id":"broken"},"bad"]'):
+            with self.subTest(corrupt=corrupt), tempfile.TemporaryDirectory() as temp:
+                store = AccountStore(Path(temp), FakeCrypto())
+                store.save_accounts([{"id": "good", "cookie_enc": "", "username": "first"}])
+                store.save_accounts([{"id": "good", "cookie_enc": "", "username": "second"}])
+                known_good = store.backup_path.read_bytes()
+                store.accounts_path.write_text(corrupt, encoding="utf-8")
+
+                store.save_accounts([{"id": "replacement", "cookie_enc": ""}])
+
+                self.assertEqual(store.backup_path.read_bytes(), known_good)
+                self.assertEqual(
+                    json.loads(store.accounts_path.read_text(encoding="utf-8"))[0]["id"],
+                    "replacement",
+                )
+
+    def test_valid_main_protection_failure_preserves_main_and_backup(self):
+        self.store.save_accounts([{"id": "good", "cookie_enc": "", "username": "first"}])
+        self.store.save_accounts([{"id": "good", "cookie_enc": "", "username": "second"}])
+        known_good = self.store.backup_path.read_bytes()
+        self.store.accounts_path.write_text(json.dumps([{
+            "id": "legacy", "cookie_enc": COOKIE_OLD,
+        }]), encoding="utf-8")
+        previous_main = self.store.accounts_path.read_bytes()
+
+        class FailingCrypto(FakeCrypto):
+            def encrypt(self, _plaintext):
+                raise SecurityError("synthetic DPAPI failure")
+
+        self.store.crypto = FailingCrypto()
+        with self.assertRaises(StorageError):
+            self.store.save_accounts([{"id": "new", "cookie_enc": ""}])
+        self.assertEqual(self.store.accounts_path.read_bytes(), previous_main)
+        self.assertEqual(self.store.backup_path.read_bytes(), known_good)
+
+    def test_valid_main_migration_failure_never_falls_back_to_older_backup(self):
+        self.store.save_accounts([{"id": "good", "cookie_enc": "", "username": "older-backup"}])
+        self.store.save_accounts([{"id": "good", "cookie_enc": "", "username": "newer-main"}])
+        known_good_backup = self.store.backup_path.read_bytes()
+        self.store.accounts_path.write_text(json.dumps([{
+            "id": "good", "cookie_enc": COOKIE_NEW, "username": "valid-main",
+        }]), encoding="utf-8")
+        previous_main = self.store.accounts_path.read_bytes()
+
+        class FailingCrypto(FakeCrypto):
+            def encrypt(self, _plaintext):
+                raise SecurityError("synthetic DPAPI migration failure")
+
+        self.store.crypto = FailingCrypto()
+        accounts = self.store.load_accounts()
+
+        self.assertEqual(accounts, [])
+        self.assertTrue(self.store.read_only)
+        self.assertEqual(self.store.accounts_path.read_bytes(), previous_main)
+        self.assertEqual(self.store.backup_path.read_bytes(), known_good_backup)
+        self.assertEqual(list(self.root.glob("accounts.corrupt-*.json")), [])
+        with self.assertRaises(StorageError):
+            self.store.save_accounts([{"id": "replacement", "cookie_enc": ""}])
+
+    def test_unknown_account_fields_round_trip_through_main_and_backup(self):
+        future = {"nested": [1, True, None, {"name": "future"}]}
+        self.store.save_accounts([{
+            "id": "future", "cookie_enc": "", "future_field": future,
+        }])
+        current = json.loads(self.store.accounts_path.read_text(encoding="utf-8"))[0]
+        current["username"] = "changed"
+        self.store.save_accounts([current])
+        backup = json.loads(self.store.backup_path.read_text(encoding="utf-8"))[0]
+        main = json.loads(self.store.accounts_path.read_text(encoding="utf-8"))[0]
+        self.assertEqual(backup["future_field"], future)
+        self.assertEqual(main["future_field"], future)
+
+    def test_legacy_cookie_metadata_is_encrypted_on_save(self):
+        metadata = '{"version":1,"cookie_sha256":"synthetic"}'
+        legacy = "b64:" + base64.b64encode(metadata.encode()).decode()
+        self.store.save_accounts([{"id": "meta", "cookie_enc": "", "cookie_meta_enc": legacy}])
+        stored = json.loads(self.store.accounts_path.read_text(encoding="utf-8"))[0]
+        self.assertTrue(stored["cookie_meta_enc"].startswith("dpapi:"))
+        self.assertEqual(self.store.crypto.decrypt(stored["cookie_meta_enc"]), metadata)
+
+    def test_recovered_legacy_backup_is_encrypted_during_load(self):
+        metadata = '{"version":1,"cookie_sha256":"synthetic"}'
+        legacy_metadata = "b64:" + base64.b64encode(metadata.encode()).decode()
+        self.store.accounts_path.write_text("{broken", encoding="utf-8")
+        self.store.backup_path.write_text(json.dumps([{
+            "id": "legacy", "cookie_enc": COOKIE_OLD, "cookie_meta_enc": legacy_metadata,
+        }]), encoding="utf-8")
+
+        accounts = self.store.load_accounts()
+
+        self.assertFalse(self.store.read_only)
+        self.assertEqual(accounts[0]["id"], "legacy")
+        backup_text = self.store.backup_path.read_text(encoding="utf-8")
+        backup = json.loads(backup_text)[0]
+        self.assertNotIn(COOKIE_OLD, backup_text)
+        self.assertNotIn("b64:", backup_text)
+        self.assertTrue(backup["cookie_enc"].startswith("dpapi:"))
+        self.assertTrue(backup["cookie_meta_enc"].startswith("dpapi:"))
+        self.assertEqual(self.store.crypto.decrypt(backup["cookie_enc"]), COOKIE_OLD)
+        self.assertEqual(self.store.crypto.decrypt(backup["cookie_meta_enc"]), metadata)
+
     def test_corrupt_main_recovers_backup_without_deleting_evidence(self):
         self.store.save_accounts([{"id": "good", "cookie_enc": ""}])
         self.store.save_accounts([{"id": "good", "cookie_enc": "", "username": "backup"}])
@@ -213,6 +381,92 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(settings["theme"], "midnight")
 
 
+class CookieReplacementTests(unittest.TestCase):
+    @staticmethod
+    def result(headers, url=IDENTITY_URL):
+        return HttpResult(
+            status=200,
+            headers=[("Set-Cookie", value) for value in headers],
+            url=url,
+        )
+
+    def test_conflicting_duplicate_headers_are_ambiguous_in_both_orders(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        old = f".ROBLOSECURITY={COOKIE_OLD}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        for first, second in ((new, delete), (delete, new), (new, old), (old, new)):
+            with self.subTest(first=first[:45], second=second[:45]):
+                result = self.result([first, second])
+                self.assertTrue(getattr(result, "response_cookie_ambiguous", False))
+                self.assertIsNone(result.response_rotated_cookie)
+                self.assertFalse(result.response_cookie_invalidated)
+
+    def test_identical_duplicate_headers_are_not_ambiguous(self):
+        header = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        result = self.result([header, header])
+        self.assertFalse(getattr(result, "response_cookie_ambiguous", False))
+        self.assertEqual(result.response_rotated_cookie, COOKIE_NEW)
+        self.assertFalse(result.response_cookie_invalidated)
+
+    def test_unrelated_domain_is_ignored_in_both_orders(self):
+        unrelated = f".ROBLOSECURITY={COOKIE_NEW}; Domain=example.com; Path=/"
+        valid = f".ROBLOSECURITY={COOKIE_NEWER}; Domain=.roblox.com; Path=/"
+        for headers in ([unrelated, valid], [valid, unrelated]):
+            with self.subTest(headers=headers):
+                result = self.result(headers)
+                self.assertFalse(getattr(result, "response_cookie_ambiguous", False))
+                self.assertEqual(result.response_rotated_cookie, COOKIE_NEWER)
+                self.assertFalse(result.response_cookie_invalidated)
+
+    def test_out_of_scope_path_is_ignored_in_both_orders(self):
+        unrelated = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/other"
+        valid = f".ROBLOSECURITY={COOKIE_NEWER}; Domain=.roblox.com; Path=/v1"
+        for headers in ([unrelated, valid], [valid, unrelated]):
+            with self.subTest(headers=headers):
+                result = self.result(headers)
+                self.assertFalse(getattr(result, "response_cookie_ambiguous", False))
+                self.assertEqual(result.response_rotated_cookie, COOKIE_NEWER)
+
+    def test_distinct_applicable_scopes_fail_closed_in_both_orders(self):
+        broad = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        narrow = f".ROBLOSECURITY={COOKIE_NEWER}; Domain=users.roblox.com; Path=/v1"
+        for headers in ([broad, narrow], [narrow, broad]):
+            with self.subTest(headers=headers):
+                result = self.result(headers)
+                self.assertTrue(getattr(result, "response_cookie_ambiguous", False))
+                self.assertIsNone(result.response_rotated_cookie)
+                self.assertFalse(result.response_cookie_invalidated)
+
+    def test_missing_request_url_and_malformed_value_fail_closed(self):
+        valid = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        for result in (
+            self.result([valid], url=""),
+            self.result([".ROBLOSECURITY=short; Domain=.roblox.com; Path=/"]),
+        ):
+            with self.subTest(url=result.url, headers=result.headers):
+                self.assertTrue(getattr(result, "response_cookie_ambiguous", False))
+                self.assertIsNone(result.response_rotated_cookie)
+                self.assertFalse(result.response_cookie_invalidated)
+
+    def test_malformed_and_duplicate_attributes_fail_closed_in_both_orders(self):
+        prefix = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com"
+        headers = (
+            f"{prefix}; Path=/; Max-Age=garbage",
+            f"{prefix}; Path=/; Expires=garbage",
+            f"{prefix}; Path=/other; Path=/",
+            f"{prefix}; Path=/; Path=/other",
+            f"{prefix}; Path=/; Max-Age=100; Max-Age=0",
+            f"{prefix}; Path=/; Max-Age=0; Max-Age=100",
+            f".ROBLOSECURITY={COOKIE_NEW},.ROBLOSECURITY={COOKIE_OLD}; Domain=.roblox.com; Path=/",
+        )
+        for header in headers:
+            with self.subTest(header=header):
+                result = self.result([header])
+                self.assertTrue(result.response_cookie_ambiguous)
+                self.assertIsNone(result.response_rotated_cookie)
+                self.assertFalse(result.response_cookie_invalidated)
+
+
 class SequenceAPI(RobloxAPI):
     def __init__(self, responses):
         super().__init__(attempts=3, sleep=lambda _: None)
@@ -221,7 +475,9 @@ class SequenceAPI(RobloxAPI):
 
     def _request(self, method, url, cookie=None, headers=None, data=None, extra_hosts=()):
         self.calls.append((method, url, cookie, dict(headers or {}), data))
-        return self.responses.pop(0)
+        result = self.responses.pop(0)
+        result.url = url  # Match production HttpResult scope/provenance context.
+        return result
 
 
 class ApiTests(unittest.TestCase):
@@ -439,6 +695,91 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(result.ok, result.error)
         self.assertEqual(result.user["name"], "builderman")
         self.assertEqual([call[1] for call in api.calls], [IDENTITY_URL] * 3 + [LEGACY_VALIDATION_URL])
+
+    def test_ambiguous_retry_response_stops_after_one_request(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        api = SequenceAPI([http(429, [("Set-Cookie", new), ("Set-Cookie", delete)])])
+        result = api._retry("GET", IDENTITY_URL, cookie=COOKIE_OLD)
+        self.assertTrue(result.response_cookie_ambiguous)
+        self.assertEqual(len(api.calls), 1)
+
+    def test_ambiguous_assertion_stops_before_ticket_fallback(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        api = SequenceAPI([json_http(
+            {"clientAssertion": "assertion"},
+            headers=[("Set-Cookie", new), ("Set-Cookie", delete)],
+        )])
+        result = api.get_auth_ticket(COOKIE_OLD)
+        self.assertFalse(result.ok)
+        self.assertTrue(result.cookie_ambiguous)
+        self.assertFalse(result.auth_rejected)
+        self.assertFalse(result.cookie_invalidated)
+        self.assertEqual(len(api.calls), 1)
+
+    def test_ambiguous_refresh_is_inconclusive_for_v1_and_v2(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        for method_name in ("refresh_rotation", "refresh_session"):
+            for headers in ([new, delete], [delete, new]):
+                with self.subTest(method=method_name, headers=headers):
+                    api = SequenceAPI([http(200, [
+                        ("Set-Cookie", value) for value in headers
+                    ])])
+                    result = getattr(api, method_name)(COOKIE_OLD)
+                    self.assertFalse(result.ok)
+                    self.assertTrue(result.cookie_ambiguous)
+                    self.assertFalse(result.auth_rejected)
+                    self.assertFalse(result.cookie_invalidated)
+                    self.assertEqual(len(api.calls), 1)
+
+    def test_validation_ambiguous_duplicate_cookie_is_inconclusive_in_both_orders(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        for headers in ([new, delete], [delete, new]):
+            with self.subTest(headers=headers):
+                response = json_http(USER, headers=[
+                    ("Set-Cookie", value) for value in headers
+                ])
+                response.url = IDENTITY_URL
+                api = SequenceAPI([response])
+                result = api.validate_cookie(COOKIE_OLD)
+                self.assertEqual(result.status, "unknown")
+                self.assertFalse(result.ok)
+                self.assertIsNone(result.rotated_cookie)
+
+    def test_stable_validation_stops_when_a_later_retry_is_ambiguous(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        api = SequenceAPI([
+            http(429, [("Set-Cookie", new)]),
+            http(429, [("Set-Cookie", new), ("Set-Cookie", delete)]),
+            json_http(USER),  # Must remain unused after the ambiguous response.
+        ])
+
+        result = api.validate_cookie_stable(COOKIE_OLD)
+
+        self.assertEqual(result.status, "unknown")
+        self.assertTrue(getattr(result, "cookie_ambiguous", False))
+        self.assertIsNone(result.rotated_cookie)
+        self.assertEqual(len(api.calls), 2)
+
+    def test_validation_fallback_ambiguity_is_explicit_and_carries_no_candidate(self):
+        new = f".ROBLOSECURITY={COOKIE_NEW}; Domain=.roblox.com; Path=/"
+        delete = ".ROBLOSECURITY=; Max-Age=0; Domain=.roblox.com; Path=/"
+        api = SequenceAPI([
+            http(500),
+            json_http(USER, headers=[("Set-Cookie", new), ("Set-Cookie", delete)]),
+        ])
+        api.attempts = 1
+
+        result = api.validate_cookie(COOKIE_OLD)
+
+        self.assertEqual(result.status, "unknown")
+        self.assertTrue(getattr(result, "cookie_ambiguous", False))
+        self.assertIsNone(result.rotated_cookie)
+        self.assertEqual([call[1] for call in api.calls], [IDENTITY_URL, LEGACY_VALIDATION_URL])
 
     def test_validation_deleted_replacement_is_expired_even_with_identity_body(self):
         api = SequenceAPI([
@@ -882,6 +1223,48 @@ class LaunchWorkflowTests(unittest.TestCase):
         self.assertFalse(result.auth_error)
         self.assertEqual(api.validate_calls, [COOKIE_OLD, COOKIE_OLD])
         self.assertTrue(result.cookie_validated)
+
+    def test_ambiguous_ticket_stops_before_probe_candidate_or_launch(self):
+        api = FakeLaunchAPI(ticket={COOKIE_OLD: ApiResult(
+            False, status=200, error="ambiguous ticket cookie",
+            rotated_cookie=COOKIE_NEW, cookie_ambiguous=True,
+        )})
+        launcher = FakeLauncher()
+
+        result = perform_launch(request(), api, launcher, auto_refresh="always")
+
+        self.assertFalse(result.ok)
+        self.assertFalse(result.auth_error)
+        self.assertIsNone(result.cookie_update)
+        self.assertIn("ambiguous", result.error)
+        self.assertEqual(api.ticket_calls, [COOKIE_OLD])
+        self.assertEqual(api.validate_calls, [])
+        self.assertEqual(api.refresh_calls, [])
+        self.assertEqual(launcher.calls, [])
+
+    def test_ambiguous_refresh_stops_before_new_cookie_probe(self):
+        api = FakeLaunchAPI(
+            validation={COOKIE_OLD: ValidationResult("expired", 401, error="old expired")},
+            ticket={COOKIE_OLD: ApiResult(
+                False, status=401, error="expired", auth_rejected=True,
+            )},
+            refresh={COOKIE_OLD: ApiResult(
+                False, status=200, error="ambiguous refresh cookie",
+                rotated_cookie=COOKIE_NEW, cookie_ambiguous=True,
+            )},
+        )
+        launcher = FakeLauncher()
+
+        result = perform_launch(request(), api, launcher, auto_refresh="always")
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "refresh_failed")
+        self.assertFalse(result.auth_error)
+        self.assertIsNone(result.cookie_update)
+        self.assertEqual(api.validate_calls, [COOKIE_OLD])
+        self.assertEqual(api.refresh_calls, [COOKIE_OLD])
+        self.assertEqual(api.ticket_calls, [COOKIE_OLD])
+        self.assertEqual(launcher.calls, [])
 
     def test_ticket_rotation_is_not_relabelled_as_validated(self):
         api = FakeLaunchAPI(

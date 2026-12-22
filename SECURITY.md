@@ -31,7 +31,10 @@ Do not include a real Roblox cookie, password, authentication ticket, CSRF token
 - Frozen builds fail closed rather than storing new cookies in plaintext when DPAPI is unavailable.
 - DPAPI is tied to the Windows user/machine; it is not a safe way to share account exports.
 - Credentialed network requests use exact HTTPS host allowlists and response-size limits.
-- Activity/export redaction is defensive, not a substitute for reviewing a file before sharing it.
+- Activity/export redaction covers named cookie fields in header/JSON contexts and known opaque formats. Arbitrary future cookie formats in unrestricted free prose cannot be recognized reliably; redaction is defensive, not a substitute for reviewing a file before sharing it.
+- Account backups require an explicit protected snapshot or an explicit skip. Invalid main files never replace a known-good backup, and legacy credential/metadata migration failures fail closed.
+- Web helper success results require the current `dpapi:` envelope; legacy plaintext/base64 decryption is confined to AccountStore migration.
+- Conflicting duplicate cookie headers, ambiguous Domain/Path scope, duplicate security attributes, malformed expiry and combined credentials are inconclusive, not first/last-wins rotation or authoritative expiration. Validation, launch, maintenance and manual renewal stop before using an ambiguous replacement candidate.
 - Theme JSON is data-only. PNG imports are copied into a local asset vault and checked for path, signature, size, dimensions, and decodability; a broken imported copy is removed.
 - Automatic `/v1` maintenance is opt-in in public v1.0.0 defaults because it can sign out another browser/tool using the same cookie. Opt-out stops new periodic/queued calls, but cannot recall a request already in flight.
 - RAM does not intend to bypass Roblox account, region, age, rate-limit, or other security controls.
