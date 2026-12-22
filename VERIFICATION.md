@@ -20,6 +20,26 @@ maintainer. The hash in the release is the authoritative artifact identity: veri
 Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
 public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
 
+## v1.4.0 release evidence (measured, 2026-12-22)
+
+| Item | Value |
+| --- | --- |
+| Source commit | `e0d033f` "Drop the Dribbble reference images from the repository" (tagged `v1.4.0`) |
+| CI run (push) | `51106232727` — compile, Ruff, version `1.4.0`, full suite (353 tests, real Tk), secret scan: success |
+| Release run (tag) | `51106267486` — build, `--version` gate, gates, packaging, publish: success |
+| `RobloxAccountManager.exe` | 22,446,687 bytes |
+| `RAM-1.4.0-windows-x64.zip` | 22,220,243 bytes |
+| `RAM-1.4.0-windows-x64.exe.sha256` | 92 bytes |
+| `RAM-1.4.0-source.zip` | 315,554 bytes |
+
+An earlier `v1.4.0` tag/release of the same day was deleted and rebuilt: the first
+build had accidentally archived four Dribbble reference images (copyrighted
+third-party artwork, ~600 KB). They are now untracked and ignored; only this
+rebuilt release is the published one. The sidecar hash cannot be read back from
+this sandbox (`release-assets.githubusercontent.com` returns `EOF`), so verify
+with `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256` against the
+`.sha256` from the same release.
+
 ## v1.3.0 release evidence (measured, 2026-12-22)
 
 | Item | Value |
