@@ -1,6 +1,7 @@
 # Tk teardown intentionally contains unexpected cleanup failures.
 # ruff: noqa: BLE001
 import base64
+import faulthandler
 import gc
 import os
 import sys
@@ -17,6 +18,23 @@ COOKIE_OLD = "_|WARNING:-DO-NOT-SHARE-THIS.--ui-old_abcdefghijklmnopqrstuvwxyz01
 COOKIE_NEW = "_|WARNING:-DO-NOT-SHARE-THIS.--ui-new_abcdefghijklmnopqrstuvwxyz9876543210"
 USER = {"id": 123, "name": "builderman", "displayName": "Builderman"}
 
+
+TEST_TIMEOUT_SECONDS = 90
+
+
+def silent_modals():
+    """No test may block on a modal dialog.
+
+    A real messagebox on a Windows CI runner waits for a click that never comes,
+    which used to hang the job until its 6-hour timeout. Individual tests still
+    override these with their own patches when they assert the answer.
+    """
+    return [
+        mock.patch("ram_app.ui.messagebox.askyesno", return_value=False),
+        mock.patch("ram_app.ui.messagebox.showinfo"),
+        mock.patch("ram_app.ui.messagebox.showwarning"),
+        mock.patch("ram_app.ui.messagebox.showerror"),
+    ]
 
 class FakeCrypto:
     use_dpapi = True
@@ -42,6 +60,10 @@ class FakeCrypto:
 @unittest.skipUnless(os.environ.get("DISPLAY") or sys.platform.startswith("win"), "Tk smoke tests cần display/Xvfb")
 class UiIntegrationTests(unittest.TestCase):
     def setUp(self):
+        faulthandler.dump_traceback_later(TEST_TIMEOUT_SECONDS, exit=True)
+        self.modal_patchers = silent_modals()
+        for patcher in self.modal_patchers:
+            patcher.start()
         self.temp = tempfile.TemporaryDirectory()
         self.config_patch = mock.patch("ram_app.ui.get_config_dir", return_value=Path(self.temp.name))
         self.config_patch.start()
@@ -79,6 +101,9 @@ class UiIntegrationTests(unittest.TestCase):
             self.app.destroy()
         except Exception:  # noqa: S110
             pass
+        for patcher in reversed(self.modal_patchers):
+            patcher.stop()
+        faulthandler.cancel_dump_traceback_later()
         self.config_patch.stop()
         self.temp.cleanup()
 
