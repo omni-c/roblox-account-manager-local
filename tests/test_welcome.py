@@ -111,27 +111,28 @@ class WelcomeOverlayTests(unittest.TestCase):
 
     def test_get_started_closes_the_card_and_reports_back(self):
         overlay = self.open_overlay()
-        with mock.patch.object(self.app, "_welcome_start") as started:
-            overlay.start_button.invoke()
-            self.app.update()
-        started.assert_called_once()
+        # The callback is captured when the card is built, so swap the stored one.
+        overlay._on_start = mock.Mock()
+        overlay.start_button.invoke()
+        self.app.update()
+        overlay._on_start.assert_called_once()
         self.assertIsNone(self.app.welcome_overlay)
         self.assertFalse(overlay.winfo_exists())
 
     def test_close_glyph_closes_without_starting(self):
         overlay = self.open_overlay()
-        with mock.patch.object(self.app, "_welcome_start") as started:
-            overlay.close()
-            self.app.update()
-        started.assert_not_called()
+        overlay._on_start = mock.Mock()
+        overlay.close()
+        self.app.update()
+        overlay._on_start.assert_not_called()
         self.assertIsNone(self.app.welcome_overlay)
 
     def test_sign_in_opens_the_web_login_flow(self):
         overlay = self.open_overlay()
-        with mock.patch.object(self.app, "open_web_login") as login:
-            overlay.signin_button.invoke()
-            self.app.update()
-        login.assert_called_once()
+        overlay._on_signin = mock.Mock()
+        overlay.signin_button.invoke()
+        self.app.update()
+        overlay._on_signin.assert_called_once()
 
     def test_overlay_follows_the_language(self):
         self.app.language_var.set("Tiếng Việt")
