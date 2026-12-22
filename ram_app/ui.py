@@ -55,7 +55,13 @@ from .core import (
     validation_rejects_cookie,
 )
 from .customization import import_png, load_custom_themes, resolve_png
-from .dialogs import AddAccountDialog, ImportDialog, SettingsDialog, WebLoginDialog
+from .dialogs import (
+    AddAccountDialog,
+    ImportDialog,
+    SessionDoctorDialog,
+    SettingsDialog,
+    WebLoginDialog,
+)
 from .i18n import (
     LANGUAGE_LABELS,
     Translator,
@@ -63,6 +69,18 @@ from .i18n import (
     language_values,
 )
 from .i18n import localize_tree as localize_widget_tree
+from .session_health import (
+    EgressTracker,
+    automatic_probe_allowed,
+    describe_account,
+    diagnose_validation,
+    needs_rejection_recheck,
+    network_changed_since_valid,
+    recheck_rejection,
+    record_session_failure,
+    record_session_success,
+    unverified_rotation_diagnosis,
+)
 from .session_maintenance import (
     MaintenanceResult,
     clear_cookie_metadata,
@@ -116,6 +134,11 @@ class App(tk.Tk):
         if self.settings.get("apply_773_fix", True):
             self.cookie_lock.enable()
         self.browser = BrowserLoginManager(self.config_dir, self.crypto)
+        # Local routing fingerprint: detects VPN/Wi-Fi changes without any
+        # third-party request. Cached briefly so repaints stay cheap.
+        self.egress = EgressTracker()
+        self.relogin_queue: list[str] = []
+        self.relogin_active = False
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -516,14 +539,26 @@ class App(tk.Tk):
         self.cancel_launch_btn.grid(row=0, column=7, sticky="e", pady=(0, 2))
         self.cancel_launch_btn.configure(state="disabled")
 
+        self.network_banner = tk.Label(
+            self.accounts_page, text="", bg=c["panel"], fg=c["amber"],
+            font=("Segoe UI", 8), anchor="w", justify="left", wraplength=720,
+        )
+        self.network_banner_visible = False
         toolbar = tk.Frame(self.accounts_page, bg=c["bg"])
         toolbar.pack(fill="x", padx=12, pady=2)
+        self.accounts_toolbar = toolbar
         self.select_visible_btn = ModernButton(toolbar, "Select visible", self.select_visible,
                                                c, "ghost", True)
         self.select_visible_btn.pack(side="left")
         self.check_all_btn = ModernButton(toolbar, "Check all", self.check_accounts,
                                           c, "panel", True)
         self.check_all_btn.pack(side="left", padx=4)
+        self.relogin_all_btn = ModernButton(toolbar, "Re-login expired", self.relogin_expired,
+                                            c, "primary", True)
+        self.relogin_all_btn.pack(side="left", padx=4)
+        self.doctor_btn = ModernButton(toolbar, "Session Doctor", self.open_session_doctor,
+                                       c, "panel", True)
+        self.doctor_btn.pack(side="left", padx=4)
         self.visible_count_label = tk.Label(toolbar, text="", bg=c["bg"], fg=c["muted"],
                                             font=("Segoe UI", 8), anchor="e")
         self.visible_count_label.pack(side="right")
@@ -698,6 +733,24 @@ class App(tk.Tk):
         self.update_stats()
         self.update_details()
 
+    def update_account_row(self, account_id: str) -> None:
+        """Refresh one row after a per-account result instead of every row.
+
+        Bulk repaints are O(rows x widgets) and ran once per account in a
+        check/launch/maintenance run, which made large lists feel sluggish.
+        """
+        row = self.rows.get(account_id)
+        account = self._find_account(account_id)
+        if row is not None and account is not None:
+            try:
+                row.update(account)
+            except tk.TclError:
+                pass
+        if self.search_var.get():
+            self.apply_filter()
+        self.update_stats()
+        self.update_details()
+
     def _visible_accounts(self) -> list:
         query = self.search_var.get().strip().lower()
         if not query:
@@ -770,6 +823,46 @@ class App(tk.Tk):
     def _find_account(self, account_id: str) -> dict | None:
         return next((a for a in self.accounts if a["id"] == account_id), None)
 
+    def network_fingerprint(self) -> str:
+        """Current local egress fingerprint ("" when the OS cannot answer)."""
+        try:
+            return self.egress.current()
+        except Exception:
+            return ""
+
+    def session_diagnosis(self, account: dict | None):
+        """Stored-state diagnosis for one account (never raises)."""
+        if not account:
+            return None
+        try:
+            return describe_account(account, self.network_fingerprint())
+        except Exception:
+            return None
+
+    def _record_session_success(self, account: dict, fingerprint: str | None = None) -> None:
+        if not account:
+            return
+        value = self.network_fingerprint() if fingerprint is None else fingerprint
+        try:
+            record_session_success(account, value)
+        except Exception as exc:
+            self.log(safe_exception(exc), "warning")
+
+    def _diagnose(self, account: dict, result: ValidationResult,
+                  fingerprint: str | None = None, *, remember: bool = True):
+        value = self.network_fingerprint() if fingerprint is None else fingerprint
+        try:
+            diagnosis = diagnose_validation(
+                result,
+                network_changed=network_changed_since_valid(account, value),
+                last_valid_at=account.get("last_valid_at", ""),
+            )
+            if remember and diagnosis.kind != "valid":
+                record_session_failure(account, diagnosis)
+        except Exception:
+            return None
+        return diagnosis
+
     def _cookie_changed(self, account: dict, candidate: str | None) -> bool:
         """Whether candidate is a different credential from the stored one.
 
@@ -805,9 +898,40 @@ class App(tk.Tk):
         self.side_expired.configure(text=f"Expired   {expired}")
         self.status_counts.configure(text=f"{selected} selected   •   {valid} valid   •   {expired} expired   •   v{VERSION}")
         self.launch_selected_btn.configure(text=f"Launch selected ({selected})" if selected else "Launch selected")
+        self._refresh_network_banner()
         self.localize_tree(self.sidebar)
         self.localize_tree(self.statusbar)
         self.localize_tree(self.launch_selected_btn)
+
+    def _refresh_network_banner(self) -> None:
+        """Explain a moved egress once, instead of letting it silently kill rows."""
+        banner = getattr(self, "network_banner", None)
+        if banner is None or not hasattr(self, "accounts_toolbar"):
+            return
+        fingerprint = self.network_fingerprint()
+        moved = [
+            account for account in self.accounts
+            if account.get("status") != "expired"
+            and network_changed_since_valid(account, fingerprint)
+        ]
+        text = self.tr(
+            "Network changed since these sessions were verified — Roblox may end "
+            "them. Automatic refresh is paused; sign in again after you settle on "
+            "one network."
+        ) if moved else ""
+        try:
+            if text:
+                if not self.network_banner_visible:
+                    banner.configure(text=text)
+                    banner.pack(fill="x", padx=12, pady=(0, 4), before=self.accounts_toolbar)
+                    self.network_banner_visible = True
+                elif banner.cget("text") != text:
+                    banner.configure(text=text)
+            elif self.network_banner_visible:
+                banner.pack_forget()
+                self.network_banner_visible = False
+        except tk.TclError:
+            pass
 
     def update_details(self) -> None:
         if not hasattr(self, "details") or not self.details.winfo_exists():
@@ -824,6 +948,7 @@ class App(tk.Tk):
         account_signature = None if not account else tuple(account.get(key) for key in (
             "alias", "label", "display_name", "username", "user_id", "description",
             "status", "last_error", "last_check", "last_launch",
+            "session_note", "valid_network", "last_valid_at",
         ))
         signature = (
             self.theme.name, self.translator.language, self.focused_id,
@@ -893,10 +1018,30 @@ class App(tk.Tk):
             status.set("Check inconclusive", c["amber"])
         else:
             status.set("Not checked", c["muted"])
+        diagnosis = self.session_diagnosis(account)
+        if diagnosis is not None and diagnosis.kind != "valid":
+            diagnosis_title = tk.Label(
+                container, text=self.tr(diagnosis.title), bg=c["panel"],
+                fg=c["red"] if diagnosis.severity == "error" else c["amber"],
+                font=("Segoe UI", 8, "bold"), wraplength=230, justify="left",
+            )
+            diagnosis_title.pack(anchor="w", pady=(4, 1))
+            diagnosis_advice = tk.Label(
+                container, text=self.tr(diagnosis.advice), bg=c["panel"],
+                fg=c["muted"], font=("Segoe UI", 8), wraplength=230, justify="left",
+            )
+            diagnosis_advice.pack(anchor="w")
         last_check = account.get("last_check", "")
         last_check_text = format_timestamp(last_check) if last_check else self.tr("Never")
         tk.Label(container, text=f"Last check: {last_check_text}",
                  bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
+        last_valid = account.get("last_valid_at", "")
+        if last_valid:
+            tk.Label(
+                container,
+                text=self.tr("Last verified: {value}", value=format_timestamp(last_valid)),
+                bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8),
+            ).pack(anchor="w")
         if account.get("last_launch"):
             tk.Label(container, text=f"Last launch request: {format_timestamp(account['last_launch'])}",
                      bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8), wraplength=210).pack(anchor="w", pady=(3, 0))
@@ -1116,6 +1261,8 @@ class App(tk.Tk):
                 target["label"] = label.strip()[:80]
                 if user:
                     self._set_identity_metadata(target, user)
+                    # The session is now pinned to the egress that just logged in.
+                    self._record_session_success(target)
                 elif cookie_changed:
                     self._set_identity_metadata(target, None)
                 if cookie_changed:
@@ -1194,6 +1341,7 @@ class App(tk.Tk):
                 self.toast(self.tr("A cookie check is already running"))
             return
         targets = list(self.accounts if accounts is None else accounts)
+        fingerprint = self.network_fingerprint()
         snapshots = []
         for account in targets:
             if account["id"] in self.busy_stages:
@@ -1202,7 +1350,12 @@ class App(tk.Tk):
                 cookie = self.crypto.decrypt(account.get("cookie_enc", ""))
                 if not cookie:
                     raise SecurityError("Cookie is empty")
-                snapshots.append((account["id"], account_display_name(account), cookie))
+                # A 401 for an account that was valid moments ago (or whose egress
+                # just changed) is worth one bounded read-only re-check.
+                recheck = needs_rejection_recheck(account, fingerprint)
+                snapshots.append((
+                    account["id"], account_display_name(account), cookie, recheck,
+                ))
                 self.busy_stages[account["id"]] = "checking"
             except SecurityError as exc:
                 self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
@@ -1217,14 +1370,15 @@ class App(tk.Tk):
         self.check_generation += 1
         generation = self.check_generation
         self.check_thread = threading.Thread(
-            target=self._check_worker, args=(snapshots, generation), daemon=True,
-            name=f"roblox-check-{generation}",
+            target=self._check_worker, args=(snapshots, generation, fingerprint),
+            daemon=True, name=f"roblox-check-{generation}",
         )
         self.check_thread.start()
 
-    def _check_worker(self, snapshots: list, generation: int) -> None:
+    def _check_worker(self, snapshots: list, generation: int,
+                      fingerprint: str = "") -> None:
         try:
-            for account_id, name, cookie in snapshots:
+            for account_id, name, cookie, recheck in snapshots:
                 if self.check_cancel.is_set():
                     self.post_event(self._on_check_cancelled, account_id, generation)
                     continue
@@ -1233,7 +1387,19 @@ class App(tk.Tk):
                         result = validate_latest_cookie(self.api, cookie)
                 except Exception as exc:
                     result = ValidationResult("unknown", error=safe_exception(exc))
-                self.post_event(self._on_check_result, account_id, name, result, generation)
+                if recheck and result.status == "expired" and not result.cookie_ambiguous:
+                    # GET identity probes are read-only and idempotent, so a
+                    # transient 401 can be ruled out before a row says "Expired".
+                    try:
+                        result = recheck_rejection(
+                            self.api, cookie, result, lock=self.network_lock,
+                        )
+                    except Exception:  # noqa: S110
+                        # Keep the authoritative rejection if the re-check fails.
+                        pass
+                self.post_event(
+                    self._on_check_result, account_id, name, result, generation, fingerprint,
+                )
                 self.check_cancel.wait(0.25)
         finally:
             self.post_event(self._on_check_worker_done, generation)
@@ -1246,7 +1412,8 @@ class App(tk.Tk):
         self.update_account_rows()
 
     def _on_check_result(self, account_id: str, name: str, result: ValidationResult,
-                         generation: int | None = None) -> None:
+                         generation: int | None = None,
+                         fingerprint: str = "") -> None:
         if generation is not None and generation != self.check_generation:
             return
         account = self._find_account(account_id)
@@ -1298,6 +1465,7 @@ class App(tk.Tk):
             account["last_error"] = ""
             if result.user:
                 self._set_identity_metadata(account, result.user)
+            self._record_session_success(account, fingerprint)
             self.log(f"{name}: cookie valid")
         elif confirmed_expired:
             account["status"] = "expired"
@@ -1305,7 +1473,12 @@ class App(tk.Tk):
             if unsaved_rotation:
                 error = redact_text(error + "; rejected replacement was not saved", 500)
             account["last_error"] = error
-            self.log(f"{name}: stored cookie received authoritative rejection/invalidation", "warning")
+            diagnosis = self._diagnose(account, result, fingerprint)
+            detail = f" — {diagnosis.title}" if diagnosis else ""
+            self.log(
+                f"{name}: stored cookie received authoritative rejection/invalidation{detail}",
+                "warning",
+            )
         elif unsaved_rotation:
             account["status"] = "unknown"
             detail = result.error or (
@@ -1315,6 +1488,10 @@ class App(tk.Tk):
             account["last_error"] = redact_text(
                 f"{detail}; replacement cookie was not saved because it was not validated", 500,
             )
+            try:
+                record_session_failure(account, unverified_rotation_diagnosis())
+            except Exception:  # noqa: S110
+                pass
             self.log(f"{name}: {account['last_error']}", "warning")
         elif result.ok:
             account["status"] = "unknown"
@@ -1325,6 +1502,7 @@ class App(tk.Tk):
             account["last_error"] = redact_text(
                 result.error or "Validation inconclusive", 500,
             )
+            self._diagnose(account, result, fingerprint)
             self.log(f"{name}: check inconclusive: {account['last_error']}", "warning")
         if not self._save_accounts():
             self.accounts = snapshot
@@ -1332,7 +1510,7 @@ class App(tk.Tk):
             self.update_stats()
             self.update_details()
             return
-        self.update_account_rows()
+        self.update_account_row(account_id)
 
     def _on_check_worker_done(self, generation: int) -> None:
         if generation != self.check_generation:
@@ -1361,6 +1539,7 @@ class App(tk.Tk):
                 self.toast(self.tr("Session maintenance is already running"))
             return
         snapshots = []
+        fingerprint = self.network_fingerprint()
         for account in list(self.accounts):
             if account["id"] in self.busy_stages:
                 continue
@@ -1368,6 +1547,18 @@ class App(tk.Tk):
                 cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
             except (SecurityError, CookieError) as exc:
                 self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
+                continue
+            # A session-replacing /v1 refresh from a new egress is exactly the
+            # request that can finish off a session Roblox is about to revoke
+            # because the IP moved. Pause automatic refresh instead of guessing.
+            allowed, reason = automatic_probe_allowed(account, fingerprint)
+            if not allowed:
+                if reason == "network_changed":
+                    self.log(
+                        f"{account_display_name(account)}: automatic session refresh "
+                        "paused — network changed since the last verified session",
+                        "warning",
+                    )
                 continue
             if not maintenance_due(account, cookie, crypto=self.crypto):
                 continue
@@ -1496,9 +1687,14 @@ class App(tk.Tk):
             account["status"] = "valid"
             account["last_error"] = redact_text(result.error, 500)
             self._set_identity_metadata(account, result.user)
+            self._record_session_success(account)
         elif confirmed_expired:
             account["status"] = "expired"
             account["last_error"] = redact_text(result.error or "Reauthentication required", 500)
+            self._diagnose(
+                account,
+                ValidationResult("expired", result.http_status, None, result.error),
+            )
         else:
             error = result.error or "Session maintenance is inconclusive"
             if unsaved_rotation:
@@ -1526,7 +1722,7 @@ class App(tk.Tk):
             self.log(f"{name}: identity endpoint confirmed reauthentication is required", "warning")
         else:
             self.log(f"{name}: maintenance inconclusive: {account['last_error']}", "warning")
-        self.update_account_rows()
+        self.update_account_row(account_id)
         return {
             "status": outcome_status,
             "cookie": stored_cookie,
@@ -1652,6 +1848,7 @@ class App(tk.Tk):
             account["last_error"] = ""
             if validation.user:
                 self._set_identity_metadata(account, validation.user)
+            self._record_session_success(account)
         else:
             error = ((validation.error if validation else "") or
                      (refreshed.error if refreshed else "") or "Refresh failed")
@@ -1662,6 +1859,7 @@ class App(tk.Tk):
             account["last_error"] = redact_text(error, 500)
             if confirmed_expired:
                 account["status"] = "expired"
+                self._diagnose(account, validation)
             elif cookie_changed:
                 account["status"] = "unknown"
             # No replacement + network/inconclusive response preserves last-known
@@ -1670,7 +1868,7 @@ class App(tk.Tk):
         if not self._save_accounts():
             restore_snapshot()
             return
-        self.update_account_rows()
+        self.update_account_row(account_id)
         if validated:
             if refreshed and refreshed.ok:
                 self.log(f"{name}: current session renewed and new cookie saved")
@@ -1721,6 +1919,29 @@ class App(tk.Tk):
             if not self.multi.active:
                 messagebox.showerror("Multi-instance blocked", self.multi.last_error, parent=self)
                 return
+        # A row Roblox already rejected cannot mint a ticket. Asking for a fresh
+        # Web login is the only path that works, so offer it instead of a
+        # guaranteed failure that looks like a bug.
+        expired = [a for a in accounts if a.get("status") == "expired"]
+        if expired:
+            names = ", ".join(account_display_name(a) for a in expired[:3])
+            if len(expired) > 3:
+                names += f" +{len(expired) - 3}"
+            if len(expired) == len(accounts):
+                if messagebox.askyesno(
+                    "Session ended",
+                    f"Roblox already ended the session for: {names}.\n\n"
+                    "Sign in again now? Alias, description and settings are kept.\n"
+                    "A cookie cannot be revived from another network/IP.",
+                    default=messagebox.YES, parent=self,
+                ):
+                    self.relogin_expired(expired)
+                return
+            self.log(f"Skipped {len(expired)} expired session(s): {names}", "warning")
+            accounts = [a for a in accounts if a.get("status") != "expired"]
+            if not accounts:
+                return
+        fingerprint = self.network_fingerprint()
         queued = 0
         for account in accounts:
             account_id = account["id"]
@@ -1743,6 +1964,7 @@ class App(tk.Tk):
             due_for_maintenance = bool(
                 self.settings.get("session_maintenance", False)
                 and maintenance_due(account, cookie, crypto=self.crypto)
+                and automatic_probe_allowed(account, fingerprint)[0]
             )
             self.launch_queue.put({
                 "request": request,
@@ -1979,6 +2201,7 @@ class App(tk.Tk):
         elif result.ok and result.cookie_validated and result.user and not unsaved_rotation:
             account["status"] = "valid"
             account["last_error"] = ""
+            self._record_session_success(account)
             self.log(launch_message)
             self.status_message.configure(text=launch_message)
             self.toast(self.tr("Launch requested — check Roblox client"), "success")
@@ -2004,6 +2227,11 @@ class App(tk.Tk):
             account["last_error"] = redact_text(error, 500)
             if confirmed_expired:
                 account["status"] = "expired"
+                self._diagnose(
+                    account,
+                    ValidationResult("expired", result.http_status, None, result.error),
+                )
+                self.toast(self.tr("Session ended — sign in again to continue"), "error")
             elif result.cookie_validated and result.user and not unsaved_rotation:
                 account["status"] = "valid"
             elif unsaved_rotation:
@@ -2021,7 +2249,7 @@ class App(tk.Tk):
             self.update_stats()
             self.update_details()
         else:
-            self.update_account_rows()
+            self.update_account_row(account_id)
         self._update_cancel_button()
 
     def _on_cancel_queued(self, account_id: str, generation: int | None = None) -> None:
@@ -2115,6 +2343,10 @@ class App(tk.Tk):
         for key, current in list(self._dialogs.items()):
             if current is dialog:
                 self._dialogs.pop(key, None)
+        if self.relogin_active and not self._closing:
+            # Whether the window ended in a successful relink or was cancelled,
+            # the queue continues instead of silently stalling.
+            self.after(300, self._start_next_relogin)
 
     def open_add_dialog(self, mode: str = "add", account: dict | None = None):
         if account and account["id"] in self.busy_stages:
@@ -2128,6 +2360,42 @@ class App(tk.Tk):
             self.toast(self.tr("Wait for the current operation before relinking"))
             return None
         return self._open_managed_dialog("web", WebLoginDialog, mode, account, bool(auto_open))
+
+    def open_session_doctor(self):
+        return self._open_managed_dialog("doctor", SessionDoctorDialog)
+
+    def relogin_expired(self, accounts: list | None = None) -> None:
+        """Queue one isolated Web login per expired account, preserving entries."""
+        pool = [
+            account for account in (self.accounts if accounts is None else accounts)
+            if account.get("status") == "expired"
+        ]
+        ids = [account["id"] for account in pool if account["id"] not in self.busy_stages]
+        if not ids:
+            self.toast(self.tr("No expired account needs a new sign-in"))
+            return
+        self.relogin_queue = [account_id for account_id in ids
+                              if account_id not in self.relogin_queue]
+        self.relogin_active = True
+        self.log(f"Re-login queue: {len(self.relogin_queue)} account(s)")
+        self._start_next_relogin()
+
+    def _start_next_relogin(self) -> None:
+        if self._closing:
+            self.relogin_active = False
+            return
+        while self.relogin_queue:
+            account_id = self.relogin_queue.pop(0)
+            account = self._find_account(account_id)
+            if not account or account_id in self.busy_stages:
+                continue
+            dialog = self.open_web_login("relink", account, auto_open=True)
+            if dialog is not None:
+                return
+            # A dialog was already open; try again after it closes.
+            self.relogin_queue.insert(0, account_id)
+            return
+        self.relogin_active = False
 
     def open_import_dialog(self):
         return self._open_managed_dialog("import", ImportDialog)

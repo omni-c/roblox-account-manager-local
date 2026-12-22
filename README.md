@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.0.0
+# Roblox Account Manager (RAM) v1.1.0
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.0.0, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current source candidate — v1.1.0 — adding Session Health (session diagnosis, egress-change detection, queued Re-login) on top of the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.0.0
+## What is included in v1.1.0
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -48,6 +48,20 @@ RAM distinguishes three states:
 
 The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verification, or Roblox security-control bypass functionality. Users in Vietnam should consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
 
+## “Session expired” after switching VPN or network (v1.1.0)
+
+Roblox binds a login session to the IP address that created it. Turning a VPN or proxy off/on, switching Wi-Fi/hotspot, or a new ISP address changes that IP, and Roblox can end the session on the next request (usually `401` from `users.roblox.com/v1/users/authenticated`). Once Roblox has ended a session, **no client can revive it** — `/v1` refresh and `/v2` renewal included. Signing in again on the network you will keep using is the only fix.
+
+RAM v1.1.0 therefore does not promise the impossible. It does three concrete things:
+
+- **It stops provoking the revocation.** RAM stores a short hash of the local egress address (no third-party IP service, no raw address). When the egress changed, *automatic* `/v1` refresh is paused, because a session-replacing POST from the new address is exactly what can finish off a session Roblox is about to revoke. A banner above the list and a **Network changed** row note say so.
+- **It does not cry “Expired” by mistake.** If an account was validated recently, or its egress just moved, a `401` is re-probed up to twice with read-only `GET`s before the row is labelled. Network errors, 429/5xx and CSRF challenges remain `unknown`.
+- **It signs you back in with one click.** Expired rows show **Re-login**; **Re-login expired** queues every expired account, opening one isolated WebView2 login at a time while keeping the account entry, alias, description and BrowserTrackerID. **Session Doctor** explains each account's state, the evidence, and the next step.
+
+Recommended routine: pick one stable network for Roblox, sign in there (preferably through RAM's Web login so no browser keeps a competing copy), never use the same cookie in two places at once, and when you must move networks, use **Session Doctor → Re-login all expired**.
+
+The fingerprint is read from the local routing table only (a UDP `connect()` sends no packet). If an ISP re-numbers the public IP without changing the network adapter, RAM cannot see it — rely on **Last verified** in Details/Session Doctor in that case.
+
 ## Requirements
 
 - Windows 10/11 x64.
@@ -57,7 +71,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 
 ## Install and first run
 
-**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.0.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.1.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
@@ -65,7 +79,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.0.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.0 or v1.1.0.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -117,7 +131,7 @@ To build the Windows onefile executable, run `build_exe.bat`. It installs the pi
 Expected version:
 
 ```text
-1.0.0
+1.1.0
 ```
 
 On Linux with a virtual display, the local source checks are:

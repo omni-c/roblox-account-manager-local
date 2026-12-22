@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.0.0 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.1.0 — Tiếng Việt
 
-Bản **source candidate hiện tại, tăng cứng bảo mật session, parser cookie và storage — v1.0.0**, dành cho Windows x64. Các nhãn làm việc cục bộ trước đây và bản internal 3.x không phải bản phát hành public; tài liệu này không khẳng định đã public release. Gói source **không chứa EXE**, và tài liệu không chứng nhận EXE trên Windows/Roblox.
+Bản **source candidate hiện tại — v1.1.0**, bổ sung *Session Health* (chẩn đoán phiên, phát hiện đổi IP/mạng, hàng đợi Re-login) bên cạnh phần tăng cứng bảo mật session, parser cookie và storage của v1.0.0, dành cho Windows x64. Các nhãn làm việc cục bộ trước đây và bản internal 3.x không phải bản phát hành public; tài liệu này không khẳng định đã public release. Gói source **không chứa EXE**, và tài liệu không chứng nhận EXE trên Windows/Roblox.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,7 +8,7 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.0.0
+## Nội dung trong v1.1.0
 
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
@@ -41,9 +41,33 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - Chỉ replacement được validate chính xác mới được DPAPI-lưu tự động. Add/Import có opt-in lưu unverified riêng, nhưng không override rejection chính thức.
 - RAM **không** cung cấp VPN/proxy/giả IP hoặc cách vượt region/age/security control của Roblox. Người dùng tại Việt Nam cần tuân theo Terms và kênh Roblox-VNG chính thức hiện hành.
 
+## Sự cố “Session expired” khi bật/tắt VPN hoặc đổi mạng (v1.1.0)
+
+Đây là hành vi **phía Roblox**, không phải lỗi hiển thị của app:
+
+1. Khi bạn đăng nhập, Roblox gắn phiên với **địa chỉ IP đã tạo ra phiên đó**.
+2. Tắt/bật VPN, đổi Wi-Fi, đổi hotspot 4G/5G hoặc ISP cấp IP mới ⇒ IP đổi ⇒ Roblox **có thể kết thúc phiên** ngay từ request kế tiếp (thường là `401` từ `users.roblox.com/v1/users/authenticated`).
+3. Phiên đã bị Roblox kết thúc thì **không phần mềm nào hồi sinh được**, kể cả `/v1` refresh hay `/v2` renew. Cách duy nhất là **đăng nhập lại trên đúng mạng bạn sẽ dùng**.
+
+Vì vậy v1.1.0 không hứa “không bao giờ hết hạn” (điều đó là bất khả thi), mà làm đúng ba việc:
+
+- **Không tự đá phiên của bạn:** app ghi lại dấu vết mạng cục bộ (hash 12 ký tự của địa chỉ egress, **không** gọi dịch vụ IP bên thứ ba, không lưu IP thô). Khi phát hiện mạng/IP đã đổi, app **tạm dừng** refresh `/v1` tự động — vì refresh từ IP mới chính là request dễ làm phiên chết hẳn. Banner đầu danh sách và dòng **Network changed** trên từng tài khoản nói rõ điều này.
+- **Không báo “Expired” oan:** nếu một tài khoản vừa hợp lệ gần đây (hoặc vừa đổi mạng) mà bị `401`, app tự kiểm tra lại tối đa 2 lần bằng `GET` chỉ-đọc trước khi gán nhãn `expired`. Lỗi mạng/429/5xx/CSRF vẫn là `unknown`, không bao giờ bị đổi thành `expired`.
+- **Đăng nhập lại chỉ một cú bấm:** hàng `Expired` có nút **Re-login**; nút **Re-login expired** đưa toàn bộ danh sách vào hàng đợi, mở lần lượt từng cửa sổ WebView2 và **giữ nguyên tài khoản, bí danh, mô tả, BrowserTrackerID**. Cửa sổ **Session Doctor** giải thích từng tài khoản đang ở trạng thái nào, vì sao, và nên làm gì tiếp.
+
+Quy trình khuyến nghị để không gặp lại:
+
+1. Chọn **một mạng cố định** cho Roblox (VPN luôn bật, hoặc luôn tắt) và đăng nhập trên chính mạng đó.
+2. Đăng nhập bằng **Web login của app** (profile WebView2 riêng, tự xóa) thay vì copy cookie từ browser đang mở. Nếu vẫn copy tay: **đăng xuất khỏi browser** sau khi copy, vì Roblox xoay vòng giá trị mới nhất và có thể đăng xuất bản cũ.
+3. Đừng dùng cùng một cookie ở hai nơi cùng lúc (browser + app, hoặc hai máy).
+4. Khi buộc phải đổi mạng: mở **Session Doctor → Re-login all expired**; đăng nhập lại trên mạng sẽ dùng lâu dài.
+5. Bật `session_maintenance` chỉ khi bạn hiểu `/v1/session/refresh` **thay thế** phiên hiện tại; app đã tự dừng refresh khi mạng đổi, nhưng request đang bay thì không thu hồi được.
+
+Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến cục bộ** (`connect()` UDP không gửi gói tin), nên không có request nào ra ngoài. Nếu ISP đổi IP công khai mà card mạng không đổi, app không phát hiện được — khi đó hãy dựa vào mốc **Last verified** trong Details/Session Doctor.
+
 ## Cài đặt
 
-**Package source không chứa EXE hay file SHA-256. Nếu dùng candidate v1.0.0 được cung cấp riêng, phải so hash đúng artifact; candidate không phải bản được chứng nhận Windows/Roblox.**
+**Package source không chứa EXE hay file SHA-256. Nếu dùng candidate v1.1.0 được cung cấp riêng, phải so hash đúng artifact; candidate không phải bản được chứng nhận Windows/Roblox.**
 
 1. Sao lưu `%LOCALAPPDATA%\RobloxAccountManager\` trước khi nâng cấp.
 2. Đọc `VERIFICATION.md`, cài Python 3.12 x64 và dependencies được pin, rồi chạy các lệnh kiểm tra trong phần **Build và test từ source**.
@@ -51,7 +75,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 4. Mở **Settings → Session safety**, đọc cảnh báo trước khi bật maintenance. Nên giữ `/v2` ở chế độ `ask`.
 5. Dùng tài khoản disposable để test Web login/launch đầu tiên.
 
-Nếu sau này có EXE Windows, chỉ tải EXE và `.sha256` từ cùng một release rồi so sánh hash trước khi chạy. Không được gọi EXE internal 3.x cũ là v1.0.0.
+Nếu sau này có EXE Windows, chỉ tải EXE và `.sha256` từ cùng một release rồi so sánh hash trước khi chạy. Không được gọi EXE internal 3.x cũ là v1.0.0 hay v1.1.0.
 
 Yêu cầu: Windows 10/11 x64; .NET Framework 4.7.2+ và Edge WebView2 Runtime Evergreen cho Web login; Roblox client cho tính năng launch.
 
@@ -76,7 +100,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.0.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.1.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

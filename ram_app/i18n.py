@@ -552,12 +552,164 @@ DIALOG_TRANSLATIONS = {
     },
 }
 
+# Session-health vocabulary (v1.1.0).  Source strings double as keys; long
+# advice is translated where it is most useful and falls back to English.
+EN.update({
+    "Last verified: {value}": "Last verified: {value}",
+    "{valid} valid   •   {expired} expired   •   {checked} not checked": (
+        "{valid} valid   •   {expired} expired   •   {checked} not checked"
+    ),
+})
+
+SESSION_TRANSLATIONS = {
+    "vi": {
+        "Session Doctor": "Bác sĩ phiên",
+        "Re-login expired": "Đăng nhập lại phiên hết hạn",
+        "Re-login all expired": "Đăng nhập lại tất cả phiên hết hạn",
+        "Re-check all": "Kiểm tra lại tất cả",
+        "Refresh": "Làm mới",
+        "Network changed": "Đã đổi mạng/IP",
+        "Session ended — sign in again to continue": (
+            "Phiên đã kết thúc — hãy đăng nhập lại để tiếp tục"
+        ),
+        "No expired account needs a new sign-in": (
+            "Không có tài khoản hết hạn nào cần đăng nhập lại"
+        ),
+        "Last verified: {value}": "Xác minh lần cuối: {value}",
+        "{valid} valid   •   {expired} expired   •   {checked} not checked": (
+            "{valid} hợp lệ   •   {expired} hết hạn   •   {checked} chưa kiểm tra"
+        ),
+        "Network changed since these sessions were verified — Roblox may end them. Automatic refresh is paused; sign in again after you settle on one network.": (
+            "Mạng/IP đã đổi kể từ lần xác minh các phiên này — Roblox có thể kết thúc "
+            "chúng. Tự động làm mới phiên đang tạm dừng; hãy đăng nhập lại sau khi bạn "
+            "dùng một mạng cố định."
+        ),
+        "Roblox ties every login session to the IP address that created it. Turning a VPN/proxy on or off, or switching network, changes that IP and can end the session. No app can revive it — signing in again on the network you will keep using is the fix.": (
+            "Roblox gắn mỗi phiên đăng nhập với địa chỉ IP đã tạo ra nó. Bật/tắt VPN "
+            "hoặc proxy, hay đổi mạng, sẽ đổi IP đó và có thể làm phiên kết thúc. Không "
+            "app nào hồi sinh được phiên đã bị hủy — cách sửa là đăng nhập lại trên "
+            "đúng mạng bạn sẽ dùng."
+        ),
+        "Network: not recorded yet — a verified session records it automatically.": (
+            "Mạng: chưa ghi nhận — phiên được xác minh sẽ tự động ghi lại."
+        ),
+        "Network: the local routing table is unreadable, so change detection is unavailable.": (
+            "Mạng: không đọc được bảng định tuyến cục bộ nên không phát hiện được thay đổi."
+        ),
+        "Network: changed since the last verified session (VPN or network switch).": (
+            "Mạng: đã đổi kể từ lần xác minh gần nhất (VPN hoặc đổi mạng)."
+        ),
+        "Network: unchanged since the last verified session.": (
+            "Mạng: không đổi kể từ lần xác minh gần nhất."
+        ),
+        "Nothing to show yet. Add an account first.": (
+            "Chưa có gì để hiển thị. Hãy thêm tài khoản trước."
+        ),
+        "Showing the first {shown} of {total} accounts.": (
+            "Đang hiển thị {shown}/{total} tài khoản đầu tiên."
+        ),
+        "Checking… the row updates when Roblox answers. Press Refresh to see it here.": (
+            "Đang kiểm tra… danh sách sẽ cập nhật khi Roblox trả lời. Bấm Làm mới để xem ở đây."
+        ),
+        "Checking every account… press Refresh when it finishes.": (
+            "Đang kiểm tra tất cả tài khoản… bấm Làm mới khi xong."
+        ),
+        "Session valid": "Phiên còn hiệu lực",
+        "Session ended — sign in again": "Phiên đã kết thúc — hãy đăng nhập lại",
+        "Session ended after a network change": "Phiên bị kết thúc sau khi đổi mạng/IP",
+        "Session ended shortly after it worked": "Phiên bị kết thúc ngay sau khi vừa hoạt động",
+        "Network problem — try again": "Lỗi mạng — hãy thử lại",
+        "Roblox rate limit — try again later": "Roblox giới hạn tần suất — thử lại sau",
+        "Roblox asked for a challenge — try again": "Roblox yêu cầu xác minh — hãy thử lại",
+        "Ambiguous cookie response — nothing was changed": (
+            "Phản hồi cookie mâu thuẫn — chưa thay đổi gì"
+        ),
+        "Cookie rotated; the new value is unverified": (
+            "Cookie đã xoay vòng; giá trị mới chưa được xác minh"
+        ),
+        "Session state is inconclusive": "Chưa xác định được trạng thái phiên",
+        "Network changed since this session was verified": (
+            "Mạng/IP đã đổi kể từ lần xác minh phiên này"
+        ),
+        "Roblox ties a login session to the IP address that created it. Turning a VPN/proxy off or on, switching Wi-Fi/hotspot, or a new ISP address changes that IP and can end the session. Keep one network while using the app, or sign in again on the network you will keep using.": (
+            "Roblox gắn phiên đăng nhập với địa chỉ IP đã tạo ra nó. Bật/tắt VPN hoặc "
+            "proxy, đổi Wi-Fi/điểm phát sóng, hay ISP cấp IP mới đều làm đổi IP đó và có "
+            "thể kết thúc phiên. Hãy dùng một mạng cố định khi dùng app, hoặc đăng nhập "
+            "lại trên đúng mạng bạn sẽ dùng."
+        ),
+        "Sign in again with Re-login; the account entry, alias and description are kept.": (
+            "Hãy đăng nhập lại bằng nút Đăng nhập lại; tài khoản, bí danh và mô tả được giữ nguyên."
+        ),
+        "Do not use the same cookie in a browser at the same time: Roblox rotates the newest value and can sign out the older copy.": (
+            "Đừng dùng cùng một cookie ở trình duyệt cùng lúc: Roblox xoay vòng giá trị mới "
+            "nhất và có thể đăng xuất bản cũ."
+        ),
+        "Roblox did not answer clearly (network, 429, 5xx or a CSRF challenge). This is not proof that the cookie expired. Try again later.": (
+            "Roblox chưa trả lời rõ ràng (mạng, 429, 5xx hoặc thử thách CSRF). Đây không "
+            "phải bằng chứng cookie đã hết hạn. Hãy thử lại sau."
+        ),
+        "Roblox rotated the cookie, but the newest value was not validated, so it was not saved. Check again before launching.": (
+            "Roblox đã xoay vòng cookie nhưng giá trị mới chưa được xác minh nên chưa được "
+            "lưu. Hãy kiểm tra lại trước khi khởi chạy."
+        ),
+        "Roblox returned conflicting session-cookie headers. Nothing was saved or marked expired; try again.": (
+            "Roblox trả về các header cookie phiên mâu thuẫn. Không có gì được lưu hay bị "
+            "đánh dấu hết hạn; hãy thử lại."
+        ),
+        "No action needed.": "Không cần làm gì.",
+        "This session was verified on a different egress address than the current one. Roblox may end the session when it is used from the new address, so automatic session refresh stays paused. Sign in again after you settle on one network to pin the session to that address.": (
+            "Phiên này được xác minh trên một địa chỉ mạng khác với hiện tại. Roblox có thể "
+            "kết thúc phiên khi nó được dùng từ địa chỉ mới, nên tự động làm mới phiên đang "
+            "tạm dừng. Hãy đăng nhập lại sau khi chọn một mạng cố định để gắn phiên với địa "
+            "chỉ đó."
+        ),
+    },
+    "ja": {
+        "Session Doctor": "セッション診断",
+        "Re-login expired": "期限切れを再ログイン",
+        "Re-login all expired": "期限切れをすべて再ログイン",
+        "Re-check all": "すべて再確認", "Refresh": "更新",
+        "Network changed": "ネットワーク変更", "Session valid": "セッション有効",
+        "Session ended — sign in again": "セッション終了・再ログインしてください",
+        "Session ended after a network change": "ネットワーク変更後にセッションが終了しました",
+        "Network changed since this session was verified": "このセッションの確認後にネットワークが変わりました",
+        "Last verified: {value}": "最終確認: {value}",
+        "Network problem — try again": "ネットワークの問題・再試行してください",
+    },
+    "ko": {
+        "Session Doctor": "세션 진단",
+        "Re-login expired": "만료 계정 다시 로그인",
+        "Re-login all expired": "만료 계정 모두 다시 로그인",
+        "Re-check all": "모두 다시 확인", "Refresh": "새로 고침",
+        "Network changed": "네트워크 변경됨", "Session valid": "세션 유효",
+        "Session ended — sign in again": "세션 종료 — 다시 로그인하세요",
+        "Session ended after a network change": "네트워크 변경 후 세션이 종료되었습니다",
+        "Network changed since this session was verified": "이 세션 확인 후 네트워크가 변경되었습니다",
+        "Last verified: {value}": "마지막 확인: {value}",
+        "Network problem — try again": "네트워크 문제 — 다시 시도하세요",
+    },
+    "zh": {
+        "Session Doctor": "会话诊断",
+        "Re-login expired": "重新登录过期账户",
+        "Re-login all expired": "重新登录全部过期账户",
+        "Re-check all": "全部重新检查", "Refresh": "刷新",
+        "Network changed": "网络已更改", "Session valid": "会话有效",
+        "Session ended — sign in again": "会话已结束 — 请重新登录",
+        "Session ended after a network change": "网络更改后会话被结束",
+        "Network changed since this session was verified": "此会话验证后网络已更改",
+        "Last verified: {value}": "最后验证：{value}",
+        "Network problem — try again": "网络问题 — 请重试",
+    },
+}
+
 CATALOGS = {"en": EN, "vi": VI, "ja": JA, "ko": KO, "zh": ZH}
 for _code, _entries in EXTRA_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 for _code, _entries in DETAIL_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 for _code, _entries in DIALOG_TRANSLATIONS.items():
+    CATALOGS[_code].update(_entries)
+for _code, _entries in SESSION_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 
 

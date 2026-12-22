@@ -1,8 +1,15 @@
-# Verification — v1.0.0 current source candidate (2026-12-21)
+# Verification — v1.1.0 current source candidate (2026-12-22)
 
 ## Status and publication boundary
 
-This document describes the **current `1.0.0` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
+This document describes the **current `1.1.0` source candidate**.
+
+## v1.1.0 delta (unverified on real Roblox)
+
+- Added `ram_app/session_health.py` with tests for the local egress fingerprint (including that no packet is sent and failures degrade to "unknown"), the TTL tracker, failure classification, the automatic-probe gate, and the bounded rejection re-check.
+- Added Tk integration tests for recorded verification state, maintenance pausing after an egress change, launch-to-Re-login, the sequential Re-login queue, and the Session Doctor dialog.
+- Ruff, compilation and the non-Tk tests (`core`, `session_health`, `session_maintenance`, `browser`, `public_settings`) pass in this working copy on Linux/Python 3.11 **without Tk**; Tk-dependent tests could not run in this environment and must be executed by CI on Windows or under Xvfb. No live Roblox request, real cookie, Windows DPAPI/WebView2 or game join was performed, so no claim is made that a specific reported `Expired` row is repaired or preventable.
+- The egress fingerprint is a local heuristic. It cannot detect an ISP-side public-IP change that leaves the network adapter unchanged, and it cannot stop Roblox from revoking a session. It exists to avoid provoking revocation and to explain a rejection accurately. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
 
 The source package contains exactly **53 reviewed files** and no EXE. Any separately supplied executable is an unsigned candidate tied only to its own exact SHA-256 and delivery guide.
 
@@ -37,7 +44,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.0.0
+1.1.0
 ```
 
 ## What the 203 tests cover
@@ -61,7 +68,7 @@ These are synthetic fake-HTTP/fake-launcher/fake-window/Tk tests. They do not co
 - Source/docs/CI/build text is reviewed while generated outputs are excluded. No private key, AWS access-key pattern, real-looking cookie value, local account-data file, forbidden artifact, or symlink may be present. Test credentials must be explicitly synthetic.
 - Production review checks for `eval`/`exec`, `shell=True`, disabled TLS verification, and Python theme evaluation. Reviewed subprocess calls must use fixed argument arrays without a shell.
 - Static local import-closure review must reach all local application/helper modules. `RobloxAccountManager.spec` explicitly includes i18n/customization/settings modules and collects WebView2, Python.NET/clr_loader, and EdgeChromium assets. Static review is not EXE archive inspection.
-- `build_exe.bat` and CI require version `1.0.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
+- `build_exe.bat` and CI require version `1.1.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
 - Recursive PyInstaller archive inspection, exact notices/licenses comparison, PE/unsigned-status checks, and `--version` on the exact delivered EXE are separate artifact gates recorded externally.
 
 ## Verification limitations

@@ -6,9 +6,11 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from .account_row import format_timestamp
 from .core import (
     CookieError,
     ValidationResult,
+    account_display_name,
     normalize_cookie,
     redact_text,
     safe_exception,
@@ -16,6 +18,7 @@ from .core import (
     validation_covers_cookie,
     validation_rejects_cookie,
 )
+from .session_health import describe_account, network_changed_since_valid
 from .widgets import Dialog
 
 REFRESH_LABELS = {
@@ -499,7 +502,244 @@ class ImportDialog(Dialog):
 
 
 
+
+class SessionDoctorDialog(Dialog):
+    """Explain exactly why a session ended and offer the one action that helps.
+
+    The dialog never claims it can revive a revoked cookie: it shows the stored
+    evidence (when the session was last verified, on which egress), the concrete
+    next step, and a one-click Re-login that keeps the account entry.
+    """
+
+    max_rows = 40
+
+    def __init__(self, app):
+        self.closed = False
+        super().__init__(app, "Session Doctor", 660, 620, scroll=True)
+        self.header(
+            "Session Doctor",
+            "Roblox ties every login session to the IP address that created it. "
+            "Turning a VPN/proxy on or off, or switching network, changes that IP "
+            "and can end the session. No app can revive it — signing in again on "
+            "the network you will keep using is the fix.",
+        )
+        self.network_var = tk.StringVar(value="")
+        network_label = tk.Label(
+            self.body, textvariable=self.network_var, bg=self.colors["bg"],
+            fg=self.colors["muted"], font=("Segoe UI", 8), justify="left", anchor="w",
+        )
+        network_label._ram_i18n_skip = True
+        self.track_wrap(network_label).pack(fill="x", pady=(0, 4))
+        self.summary_var = tk.StringVar(value="")
+        summary_label = tk.Label(
+            self.body, textvariable=self.summary_var, bg=self.colors["bg"],
+            fg=self.colors["text"], font=("Segoe UI", 9, "bold"), justify="left", anchor="w",
+        )
+        summary_label._ram_i18n_skip = True
+        self.track_wrap(summary_label).pack(fill="x", pady=(0, 6))
+        self.list_frame = tk.Frame(self.body, bg=self.colors["bg"])
+        self.list_frame.pack(fill="x")
+        self.result_var = tk.StringVar(value="")
+        result_label = tk.Label(
+            self.body, textvariable=self.result_var, bg=self.colors["bg"],
+            fg=self.colors["muted"], font=("Segoe UI", 8), justify="left", anchor="w",
+        )
+        result_label._ram_i18n_skip = True
+        self.track_wrap(result_label).pack(fill="x", pady=(8, 0))
+        footer = self.footer
+        self.button(footer, "Refresh", self.render, "ghost", True).pack(side="left")
+        self.button(footer, "Close", self.close, "secondary", True).pack(side="right")
+        self.relogin_all_btn = self.button(
+            footer, "Re-login all expired", self._relogin_all, "primary", True,
+        )
+        self.relogin_all_btn.pack(side="right", padx=(6, 0))
+        self.button(footer, "Re-check all", self._check_all, "panel", True).pack(
+            side="right", padx=(6, 0),
+        )
+        self.localize()
+        self.render()
+
+    # ------------------------------------------------------------------
+    # Rendering
+    # ------------------------------------------------------------------
+    def _network_text(self) -> str:
+        fingerprint = ""
+        try:
+            fingerprint = self.app.network_fingerprint()
+        except Exception:
+            fingerprint = ""
+        accounts = list(getattr(self.app, "accounts", []))
+        recorded = [account for account in accounts if account.get("valid_network")]
+        if not recorded:
+            return self.tr("Network: not recorded yet — a verified session records it automatically.")
+        if not fingerprint:
+            return self.tr("Network: the local routing table is unreadable, so change detection is unavailable.")
+        if any(network_changed_since_valid(account, fingerprint) for account in recorded):
+            return self.tr(
+                "Network: changed since the last verified session (VPN or network switch)."
+            )
+        return self.tr("Network: unchanged since the last verified session.")
+
+    def render(self) -> None:
+        if self.closed or not self.exists():
+            return
+        for child in self.list_frame.winfo_children():
+            child.destroy()
+        accounts = list(getattr(self.app, "accounts", []))
+        fingerprint = ""
+        try:
+            fingerprint = self.app.network_fingerprint()
+        except Exception:
+            fingerprint = ""
+        self.network_var.set(self._network_text())
+        valid = sum(account.get("status") == "valid" for account in accounts)
+        expired = sum(account.get("status") == "expired" for account in accounts)
+        self.summary_var.set(self.tr(
+            "{valid} valid   •   {expired} expired   •   {checked} not checked",
+            valid=valid, expired=expired, checked=len(accounts) - valid - expired,
+        ))
+        if not accounts:
+            self.label("Nothing to show yet. Add an account first.", True).pack(
+                fill="x", pady=10,
+            )
+            return
+        for account in accounts[: self.max_rows]:
+            try:
+                self._render_account(account, fingerprint)
+            except Exception as exc:
+                self.label(redact_text(f"Could not render this row: {exc}", 200), True).pack(
+                    fill="x", pady=2,
+                )
+        if len(accounts) > self.max_rows:
+            self.label(self.tr(
+                "Showing the first {shown} of {total} accounts.",
+                shown=self.max_rows, total=len(accounts),
+            ), True).pack(fill="x", pady=(6, 0))
+
+    def _render_account(self, account: dict, fingerprint: str) -> None:
+        diagnosis = describe_account(account, fingerprint)
+        color = {
+            "ok": self.colors["green"],
+            "warn": self.colors["amber"],
+            "error": self.colors["red"],
+        }.get(diagnosis.severity, self.colors["muted"])
+        card = tk.Frame(
+            self.list_frame, bg=self.colors["panel"], highlightthickness=1,
+            highlightbackground=self.colors["border"],
+        )
+        card.pack(fill="x", pady=3)
+        inner = tk.Frame(card, bg=self.colors["panel"])
+        inner.pack(fill="x", padx=10, pady=8)
+        head = tk.Frame(inner, bg=self.colors["panel"])
+        head.pack(fill="x")
+        name = tk.Label(
+            head, text=account_display_name(account), bg=self.colors["panel"],
+            fg=self.colors["text"], font=("Segoe UI", 9, "bold"),
+        )
+        name._ram_i18n_skip = True
+        name.pack(side="left")
+        status_text = "Valid" if account.get("status") == "valid" else (
+            "Expired" if account.get("status") == "expired" else "Not checked"
+        )
+        tk.Label(
+            head, text=self.tr(status_text), bg=self.colors["panel"], fg=color,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="right")
+        tk.Label(
+            inner, text=self.tr(diagnosis.title), bg=self.colors["panel"], fg=color,
+            font=("Segoe UI", 8, "bold"), justify="left", anchor="w",
+            wraplength=max(200, self.text_wrap - 40),
+        ).pack(fill="x", pady=(4, 1))
+        tk.Label(
+            inner, text=self.tr(diagnosis.advice), bg=self.colors["panel"],
+            fg=self.colors["muted"], font=("Segoe UI", 8), justify="left", anchor="w",
+            wraplength=max(200, self.text_wrap - 40),
+        ).pack(fill="x")
+        details = []
+        if account.get("last_valid_at"):
+            details.append(self.tr(
+                "Last verified: {value}",
+                value=format_timestamp(account["last_valid_at"]),
+            ))
+        if account.get("last_error"):
+            details.append(redact_text(account["last_error"], 160))
+        if details:
+            detail_label = tk.Label(
+                inner, text="\n".join(details), bg=self.colors["panel"],
+                fg=self.colors["muted"], font=("Segoe UI", 8), justify="left", anchor="w",
+                wraplength=max(200, self.text_wrap - 40),
+            )
+            detail_label._ram_i18n_skip = True
+            detail_label.pack(fill="x", pady=(3, 0))
+        actions = tk.Frame(inner, bg=self.colors["panel"])
+        actions.pack(fill="x", pady=(6, 0))
+        self.button(
+            actions, "Check session", lambda: self._check(account), "panel", True,
+        ).pack(side="left")
+        if diagnosis.relogin:
+            self.button(
+                actions, "Re-login", lambda: self._relogin(account), "primary", True,
+            ).pack(side="left", padx=(4, 0))
+        else:
+            self.button(
+                actions, "Relink with Web login",
+                lambda: self._relogin(account), "panel", True,
+            ).pack(side="left", padx=(4, 0))
+        if account.get("status") != "expired":
+            self.button(
+                actions, "Renew current session", lambda: self._renew(account), "ghost", True,
+            ).pack(side="left", padx=(4, 0))
+
+    # ------------------------------------------------------------------
+    # Actions (all run on the Tk main thread; the app owns workers)
+    # ------------------------------------------------------------------
+    def _check(self, account: dict) -> None:
+        self.app.check_accounts([account])
+        self.result_var.set(self.tr(
+            "Checking… the row updates when Roblox answers. Press Refresh to see it here.",
+        ))
+
+    def _check_all(self) -> None:
+        self.app.check_accounts()
+        self.result_var.set(self.tr(
+            "Checking every account… press Refresh when it finishes.",
+        ))
+
+    def _relogin(self, account: dict) -> None:
+        account_id = account.get("id")
+        self.close()
+
+        def open_login() -> None:
+            target = self.app._find_account(account_id)
+            if target is not None and account_id not in self.app.busy_stages:
+                self.app.open_web_login("relink", target, auto_open=True)
+
+        self.app.after(120, open_login)
+
+    def _renew(self, account: dict) -> None:
+        account_id = account.get("id")
+        self.close()
+
+        def renew() -> None:
+            target = self.app._find_account(account_id)
+            if target is not None and account_id not in self.app.busy_stages:
+                self.app.refresh_account(target)
+
+        self.app.after(120, renew)
+
+    def _relogin_all(self) -> None:
+        self.close()
+        self.app.after(120, self.app.relogin_expired)
+
+    def close(self) -> None:
+        self.closed = True
+        super().close()
+
+
 # Public settings live in a separate module to keep dialog workflows focused.
 from .settings_dialog import SettingsDialog
 
-__all__ = ["AddAccountDialog", "ImportDialog", "SettingsDialog", "WebLoginDialog"]
+__all__ = [
+    "AddAccountDialog", "ImportDialog", "SessionDoctorDialog", "SettingsDialog",
+    "WebLoginDialog",
+]

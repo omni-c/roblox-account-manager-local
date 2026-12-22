@@ -59,6 +59,10 @@ class AccountRow(Card):
         self.last_label = tk.Label(right, bg=self.colors["panel"], fg=self.colors["muted"],
                                    font=("Segoe UI", 8), anchor="e")
         self.last_label.pack(anchor="e")
+        # Only shown when the stored session was verified on a different egress.
+        self.note_label = tk.Label(right, bg=self.colors["panel"], fg=self.colors["amber"],
+                                   font=("Segoe UI", 8, "bold"), anchor="e")
+        self.note_label._ram_i18n_skip = True
         buttons = tk.Frame(right, bg=self.colors["panel"])
         buttons.pack(anchor="e", pady=(2, 4))
         self.buttons = buttons
@@ -151,6 +155,23 @@ class AccountRow(Card):
         self.last_label.configure(
             text=self.app.tr("Last check: {value}", value=checked_text),
         )
+        diagnosis = None
+        reader = getattr(self.app, "session_diagnosis", None)
+        if callable(reader):
+            try:
+                diagnosis = reader(account)
+            except Exception:
+                diagnosis = None
+        needs_attention = bool(
+            diagnosis is not None
+            and getattr(diagnosis, "kind", "") in ("network_changed", "expired_network")
+        )
+        if needs_attention:
+            self.note_label.configure(text=self.app.tr("Network changed"))
+            if not self.note_label.winfo_manager():
+                self.note_label.pack(anchor="e")
+        elif self.note_label.winfo_manager():
+            self.note_label.pack_forget()
         busy = account_id in self.app.busy_stages or self.app.store.read_only
         self.launch_btn.configure(state="disabled" if busy else "normal")
         self.relogin_btn.configure(state="disabled" if busy else "normal")
@@ -192,6 +213,7 @@ class AccountRow(Card):
         self.name_label.configure(bg=colors["panel"], fg=colors["text"])
         self.sub_label.configure(bg=colors["panel"], fg=colors["muted"])
         self.last_label.configure(bg=colors["panel"], fg=colors["muted"])
+        self.note_label.configure(bg=colors["panel"], fg=colors["amber"])
         self.status.set_colors(colors)
         self.launch_btn.set_colors(colors)
         self.relogin_btn.set_colors(colors)

@@ -8,7 +8,7 @@
 
 ## Supported versions
 
-Public versioning starts at **1.0.0**, the first GitHub public source candidate. Internal 3.x candidates are historical pre-public material, not supported public releases.
+Public versioning starts at **1.0.0**, the first GitHub public source candidate; **1.1.0** is the current source candidate. Internal 3.x candidates are historical pre-public material, not supported public releases.
 
 Only the latest reviewed public source tag and its explicitly identified candidate are eligible for security fixes. Older executables/ZIPs are not automatically supported or safe to redistribute.
 
@@ -36,7 +36,7 @@ Do not include a real Roblox cookie, password, authentication ticket, CSRF token
 - Web helper success results require the current `dpapi:` envelope; legacy plaintext/base64 decryption is confined to AccountStore migration.
 - Conflicting duplicate cookie headers, ambiguous Domain/Path scope, duplicate security attributes, malformed expiry and combined credentials are inconclusive, not first/last-wins rotation or authoritative expiration. Validation, launch, maintenance and manual renewal stop before using an ambiguous replacement candidate.
 - Theme JSON is data-only. PNG imports are copied into a local asset vault and checked for path, signature, size, dimensions, and decodability; a broken imported copy is removed.
-- Automatic `/v1` maintenance is opt-in in public v1.0.0 defaults because it can sign out another browser/tool using the same cookie. Opt-out stops new periodic/queued calls, but cannot recall a request already in flight.
+- Automatic `/v1` maintenance is opt-in in public v1.0.0+ defaults because it can sign out another browser/tool using the same cookie. It is additionally paused while the local egress differs from the last verified session, since a session-replacing POST from a new address is the request most likely to finish off a session Roblox is about to revoke. Opt-out stops new periodic/queued calls, but cannot recall a request already in flight.
 - RAM does not intend to bypass Roblox account, region, age, rate-limit, or other security controls.
 
 ## Verification limitation

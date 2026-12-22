@@ -46,7 +46,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -131,49 +131,55 @@ def get_config_dir() -> Path:
     return path
 
 
+# Compiled once: redaction runs on every diagnostic, log line and error label.
+# Roblox can change the cookie format without notice, so named cookie fields are
+# redacted regardless of value shape. Arbitrary future formats in free prose
+# cannot be identified reliably; only known opaque forms are covered there.
+_COOKIE_KEY = r"(?:cookie|cookie_enc|cookie_meta_enc|\.ROBLOSECURITY)"
+_REDACTION_RULES = (
+    (re.compile(r"_\|WARNING:[^\s;\"']+"), "<redacted-cookie>"),
+    # Quoted JSON/header values may contain spaces and escaped quotes.
+    (re.compile(rf"(?i)({_COOKIE_KEY}[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")"),
+     r"\1<redacted-cookie>\3"),
+    (re.compile(rf"(?i)({_COOKIE_KEY}[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')"),
+     r"\1<redacted-cookie>\3"),
+    (re.compile(r"(?i)(clientAssertion[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")"),
+     r"\1<redacted>\3"),
+    (re.compile(r"(?i)(clientAssertion[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')"),
+     r"\1<redacted>\3"),
+    (re.compile(r"(?i)(\.ROBLOSECURITY\s*[:=]\s*)([^\s,;\"'<>}]+)"),
+     r"\1<redacted-cookie>"),
+    # Unquoted names include Cookie/Set-Cookie headers and cookie=... .
+    # Do not consume the .ROBLOSECURITY name before its own pattern runs.
+    (re.compile(r"(?i)(\b(?:cookie|cookie_enc|cookie_meta_enc)\s*[:=]\s*)"
+                r"(?!\.ROBLOSECURITY\b)([^\s,;\"'<>}]+)"),
+     r"\1<redacted-cookie>"),
+    (re.compile(r"(?i)(rbx-authentication-ticket|x-csrf-token)(\s*[:=]\s*)([^\s,;\"'<>]+)"),
+     r"\1\2<redacted>"),
+    (re.compile(r"(?i)(gameinfo:)([^+\s]+)"), r"\1<redacted-ticket>"),
+    (re.compile(r"(?i)(placelauncherurl:)([^+\s]+)"), r"\1<redacted-url>"),
+    (re.compile(r"(?i)(--app\s+-t\s+)([^\s\"']+)"), r"\1<redacted-ticket>"),
+    (re.compile(r"(?i)(authorization\s*[:=]\s*)([^\s,;\"'<>]+)"), r"\1<redacted>"),
+    (re.compile(r"(?i)(clientAssertion[\"']?\s*[:=]\s*[\"']?)([^\s,;\"'<>}]+)"),
+     r"\1<redacted>"),
+)
+# Keep the known prefix in the same match; an optional prefix can otherwise be
+# skipped by the regex engine and leaked before the replacement.
+_KNOWN_OPAQUE_COOKIE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:GgIQAQ\.[A-F0-9]{40,}|[A-F0-9]{40,})(?![A-Za-z0-9_])",
+)
+
+
 def redact_text(value: object, limit: int = 600) -> str:
     """Redact credentials in named contexts and known opaque formats.
 
-    Roblox can change the cookie format without notice, so named cookie fields
-    are redacted regardless of value shape. Arbitrary future formats in free
-    prose cannot be identified reliably; only known opaque forms are covered
-    there. This avoids both plaintext leaks in structured diagnostics and
-    indiscriminate redaction of ordinary prose.
+    Patterns are compiled once at import time; this function is on the hot path
+    for every log line, toast and error label.
     """
     text = "" if value is None else str(value)
-    cookie_key = r"(?:cookie|cookie_enc|cookie_meta_enc|\.ROBLOSECURITY)"
-    patterns = [
-        (r"_\|WARNING:[^\s;\"'<>]+", "<redacted-cookie>"),
-        # Quoted JSON/header values may contain spaces and escaped quotes.
-        (rf"(?i)({cookie_key}[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")",
-         r"\1<redacted-cookie>\3"),
-        (rf"(?i)({cookie_key}[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')",
-         r"\1<redacted-cookie>\3"),
-        (r"(?i)(clientAssertion[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")", r"\1<redacted>\3"),
-        (r"(?i)(clientAssertion[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')", r"\1<redacted>\3"),
-        (r"(?i)(\.ROBLOSECURITY\s*[:=]\s*)([^\s,;\"'<>}]+)",
-         r"\1<redacted-cookie>"),
-        # Unquoted names include Cookie/Set-Cookie headers and cookie=... .
-        # Do not consume the .ROBLOSECURITY name before its own pattern runs.
-        ((r"(?i)(\b(?:cookie|cookie_enc|cookie_meta_enc)\s*[:=]\s*)"
-          r"(?!\.ROBLOSECURITY\b)([^\s,;\"'<>}]+)"),
-         r"\1<redacted-cookie>"),
-        (r"(?i)(rbx-authentication-ticket|x-csrf-token)(\s*[:=]\s*)([^\s,;\"'<>]+)", r"\1\2<redacted>"),
-        (r"(?i)(gameinfo:)([^+\s]+)", r"\1<redacted-ticket>"),
-        (r"(?i)(placelauncherurl:)([^+\s]+)", r"\1<redacted-url>"),
-        (r"(?i)(--app\s+-t\s+)([^\s\"']+)", r"\1<redacted-ticket>"),
-        (r"(?i)(authorization\s*[:=]\s*)([^\s,;\"'<>]+)", r"\1<redacted>"),
-        (r"(?i)(clientAssertion[\"']?\s*[:=]\s*[\"']?)([^\s,;\"'<>}]+)", r"\1<redacted>"),
-    ]
-    for pattern, replacement in patterns:
-        text = re.sub(pattern, replacement, text)
-    # Keep the known prefix in the same match; an optional prefix can otherwise
-    # be skipped by the regex engine and leaked before the replacement.
-    text = re.sub(
-        r"(?i)(?<![A-Za-z0-9_])(?:GgIQAQ\.[A-F0-9]{40,}|[A-F0-9]{40,})(?![A-Za-z0-9_])",
-        "<redacted-cookie>",
-        text,
-    )
+    for pattern, replacement in _REDACTION_RULES:
+        text = pattern.sub(replacement, text)
+    text = _KNOWN_OPAQUE_COOKIE.sub("<redacted-cookie>", text)
     return text[:limit]
 
 
@@ -296,6 +302,12 @@ def normalize_account(raw: dict) -> dict:
         acc["browser_tracker_id"] = generate_tracker_id()
     acc["alias"] = str(acc.get("alias") or "")[:80]
     acc["description"] = str(acc.get("description") or "")[:500]
+    # Session-health bookkeeping: only a short hash of the local egress address
+    # and timestamps are stored, never the cookie or the address itself.
+    acc["last_valid_at"] = str(acc.get("last_valid_at") or "")[:64]
+    acc["valid_network"] = str(acc.get("valid_network") or "")[:64]
+    acc["session_note"] = str(acc.get("session_note") or "")[:40]
+    acc["session_note_at"] = str(acc.get("session_note_at") or "")[:64]
     return acc
 
 
@@ -715,7 +727,15 @@ class HttpResult:
         return values[0] if values else ""
 
     def _response_cookie_state(self) -> _CookieReplacementState:
-        return _cookie_replacement_state(self.headers, self.url)
+        # Several properties (rotation, invalidation, ambiguity, expiry) read the
+        # same headers for one response. Parse once instead of four times.
+        key = (self.url, tuple((str(name), str(value)) for name, value in self.headers))
+        cached = getattr(self, "_cookie_state_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        state = _cookie_replacement_state(self.headers, self.url)
+        self._cookie_state_cache = (key, state)
+        return state
 
     @property
     def response_rotated_cookie(self) -> str | None:
@@ -1113,6 +1133,15 @@ class RobloxAPI:
         self.timeout = timeout
         self.attempts = max(1, attempts)
         self.sleep = sleep
+        self._opener_cache = None
+
+    def _opener(self):
+        """Build the no-redirect opener once; it is stateless between requests."""
+        opener = self._opener_cache
+        if opener is None:
+            opener = urllib.request.build_opener(_NoRedirect())
+            self._opener_cache = opener
+        return opener
 
     def _request(self, method: str, url: str, cookie: str | None = None,
                  headers: dict | None = None, data: bytes | None = None,
@@ -1125,7 +1154,7 @@ class RobloxAPI:
         if headers:
             request_headers.update(headers)
         request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
-        opener = urllib.request.build_opener(_NoRedirect())
+        opener = self._opener()
         try:
             with opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_BODY_BYTES + 1)

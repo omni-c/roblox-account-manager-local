@@ -5,7 +5,7 @@ A tag or executable is not “release verified” merely because it builds.
 ## First public GitHub repository
 
 - Publish the **complete reviewed source tree or source ZIP**, not a diff against an internal baseline. A diff only applies to an exactly matching base tree; do not apply it to an empty repository.
-- `1.0.0` is the designated first public version. Internal 3.x versions are pre-public history, not earlier GitHub releases.
+- `1.1.0` is the current source candidate; `1.0.0` was the first public source version. Internal 3.x versions are pre-public history, not earlier GitHub releases.
 - Review the complete source and secret scan before pushing. Never include local account data, browser profiles, cookies, tokens, logs, screenshots, old executables, or internal build directories.
 - Do not attach or tag an EXE as verified until its exact hash, archive, commands, and real Windows/Roblox checks are complete.
 

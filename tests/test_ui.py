@@ -1010,6 +1010,108 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(ask.call_args.kwargs.get("default"), messagebox.NO)
         self.assertNotIn(account["id"], self.app.busy_stages)
 
+    def test_check_success_records_the_verified_network(self):
+        from ram_app.core import utc_now_iso
+
+        account = self.add_account()
+        self.app.busy_stages[account["id"]] = "checking"
+        result = ValidationResult("valid", 200, USER, validated_cookie=COOKIE_OLD)
+        self.app._on_check_result(
+            account["id"], "Account", result, fingerprint="egress-a",
+        )
+        self.assertEqual(account["status"], "valid")
+        self.assertEqual(account["valid_network"], "egress-a")
+        self.assertEqual(account["session_note"], "valid")
+        self.assertTrue(account["last_valid_at"])
+        self.assertEqual(account["last_check"][:10], utc_now_iso()[:10])
+
+    def test_expired_after_network_change_is_explained_without_changing_provenance(self):
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        account["valid_network"] = "egress-old"
+        account["last_valid_at"] = "2026-12-22T10:00:00+00:00"
+        self.app.busy_stages[account["id"]] = "checking"
+        result = ValidationResult(
+            "expired", 401, error="not authenticated", rejected_cookies=(COOKIE_OLD,),
+        )
+        self.app._on_check_result(
+            account["id"], "Account", result, fingerprint="egress-new",
+        )
+        self.assertEqual(account["status"], "expired")
+        self.assertEqual(account["session_note"], "expired_network")
+        self.assertEqual(account["last_error"], "not authenticated")
+        diagnosis = self.app.session_diagnosis(account)
+        self.assertIn(diagnosis.kind, {"expired_network", "expired_recent"})
+        self.assertTrue(diagnosis.relogin)
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
+
+    def test_automatic_maintenance_pauses_after_a_network_change(self):
+        self.app.settings["session_maintenance"] = True
+        account = self.add_account()
+        account["valid_network"] = "egress-old"
+        with (
+            mock.patch.object(self.app.egress, "current", return_value="egress-new"),
+            mock.patch("ram_app.ui.maintain_session") as maintain,
+        ):
+            self.app.maintain_sessions()
+        maintain.assert_not_called()
+        self.assertNotIn(account["id"], self.app.busy_stages)
+        self.assertIsNone(self.app.maintenance_thread)
+        self.assertNotEqual(account["status"], "expired")
+
+    def test_launch_offers_relogin_for_a_confirmed_expired_session(self):
+        account = self.add_account()
+        account["status"] = "expired"
+        self.app.place_var.set("12345")
+        with (
+            mock.patch("ram_app.ui.messagebox.askyesno", return_value=True) as ask,
+            mock.patch.object(self.app, "relogin_expired") as relogin,
+        ):
+            self.app.launch_accounts([account])
+        ask.assert_called_once()
+        relogin.assert_called_once()
+        self.assertTrue(self.app.launch_queue.empty())
+        self.assertNotIn(account["id"], self.app.busy_stages)
+
+    def test_relogin_queue_advances_after_each_login_window_closes(self):
+        first = self.add_account("First")
+        second = self.add_account("Second")
+        first["status"] = "expired"
+        second["status"] = "expired"
+        opened = []
+
+        def fake_open(mode, account, auto_open=False):
+            opened.append((mode, account["id"], auto_open))
+            return mock.Mock()
+
+        with mock.patch.object(self.app, "open_web_login", side_effect=fake_open):
+            self.app.relogin_expired([first, second])
+            self.assertEqual(opened, [("relink", first["id"], True)])
+            self.assertEqual(self.app.relogin_queue, [second["id"]])
+            self.app._dialog_closed(mock.Mock())
+            self.assertTrue(self.pump_until(lambda: len(opened) == 2, timeout=2))
+        self.assertEqual(opened[1], ("relink", second["id"], True))
+        self.assertFalse(self.app.relogin_queue)
+        self.app.busy_stages.clear()
+
+    def test_session_doctor_renders_a_diagnosis_and_the_network_state(self):
+        from ram_app.dialogs import SessionDoctorDialog
+
+        account = self.add_account()
+        account["status"] = "expired"
+        account["valid_network"] = "egress-old"
+        account["last_valid_at"] = "2026-12-22T10:00:00+00:00"
+        with mock.patch.object(self.app.egress, "current", return_value="egress-new"):
+            dialog = SessionDoctorDialog(self.app)
+            try:
+                self.assertTrue(dialog.list_frame.winfo_children())
+                self.assertIn("Network", dialog.network_var.get())
+                self.assertIn("expired", dialog.summary_var.get())
+                self.assertEqual(str(dialog.relogin_all_btn.cget("state")), "normal")
+            finally:
+                dialog.close()
+        self.assertNotIn("doctor", self.app._dialogs)
+
     def test_toast_is_single_and_animation_can_be_disabled(self):
         self.app.settings["animations"] = False
         self.app.toast("First")

@@ -2,10 +2,37 @@
 
 ## Publication boundary
 
-- **v1.0.0 is the current source-candidate version.** Earlier local working labels and internal 3.x candidates are not public releases. This file does not assert that a public release or publication has occurred.
+- **v1.1.0 is the current source-candidate version** (v1.0.0 is the previous source candidate). Earlier local working labels and internal 3.x candidates are not public releases. This file does not assert that a public release or publication has occurred.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
 
-## v1.0.0 — current source candidate (2026-12-21)
+## v1.1.0 — session health and network-bound sessions (2026-12-22)
+
+### Added
+
+- **Session Doctor** dialog: per-account diagnosis (what happened, what to do), last verified time, and the exact next action. Bulk **Re-login all expired** opens one isolated WebView2 login at a time and keeps each account entry, alias, description and BrowserTrackerID.
+- **Egress tracking without third-party requests:** a 12-character hash of the local routing address is recorded when a session is validated; a UDP `connect()` asks the OS for the route and sends no packet. No IP is stored, no external service is contacted.
+- **Network-changed warning:** a banner above the account list and a per-row **Network changed** note appear when the egress differs from the one that last validated a session.
+- **Queued Re-login** from the account list toolbar, with automatic advance when each login window closes.
+- **Last verified** timestamp in Details and Session Doctor.
+
+### Changed
+
+- Automatic `/v1` session maintenance is **skipped while the egress differs from the last verified session**, and a due pre-launch maintenance is not queued in that state. A session-replacing refresh from a new address is what can finish off a session Roblox is about to revoke; the app now pauses instead of spending the session. Opt-in defaults are unchanged.
+- Launching an account whose session is already confirmed `expired` no longer burns a ticket attempt: the app offers **Re-login** instead, and skips only the expired rows of a mixed selection.
+- Re-login/renew actions are available where a diagnosis is shown, and the Session Doctor re-renders on demand.
+
+### Fixed
+
+- A single transient `401` no longer immediately labels a recently validated account as `expired`: the check runs up to two bounded, read-only identity re-probes first. Network/429/5xx/CSRF results still never become `expired`.
+- Redaction patterns are compiled once instead of on every log/diagnostic call.
+- Response `Set-Cookie` state is parsed once per response instead of once per property, and the no-redirect opener is built once per API instance.
+
+### Verification boundary
+
+- New pure-logic tests cover the fingerprint, tracker caching, diagnosis classification, egress-change gating, and bounded re-checks; new Tk integration tests cover health recording, maintenance pausing, launch-to-relogin, the queue, and the Session Doctor. Suite totals must be re-measured by CI on Windows/Xvfb — this entry does not assert a live Roblox result.
+- The fingerprint is a local heuristic: an ISP-side public-IP change without an adapter change is invisible. It does not, and cannot, prevent Roblox from revoking a session server-side.
+
+## v1.0.0 — previous source candidate (2026-12-21)
 
 ### Added
 

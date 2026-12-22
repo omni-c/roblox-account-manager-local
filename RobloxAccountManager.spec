@@ -28,6 +28,7 @@ a = Analysis(
         "ram_app.i18n",
         "ram_app.customization",
         "ram_app.settings_dialog",
+        "ram_app.session_health",
     ],
     hookspath=[],
     hooksconfig={},
