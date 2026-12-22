@@ -777,6 +777,113 @@ SESSION_TRANSLATIONS = {
     },
 }
 
+# Running-sessions vocabulary (v1.3.0).  Process names, PIDs and account names
+# are data and never pass through the translator.
+EN.update({
+    "{count} accounts": "{count} accounts",
+        "{count} valid": "{count} valid",
+        "{count} expired": "{count} expired",
+        "{count} running": "{count} running",
+        "{total} client(s) · {matched} matched to an account · {memory} RAM": "{total} client(s) · {matched} matched to an account · {memory} RAM",
+        "up {value}": "up {value}",
+        "Ended the Roblox client (PID {pid})": "Ended the Roblox client (PID {pid})",
+})
+
+RUNNING_TRANSLATIONS = {
+    "vi": {
+        "Sessions": "Phiên chạy",
+        "Running sessions": "Phiên Roblox đang chạy",
+        "Roblox clients open on this PC": "Ứng dụng Roblox đang mở trên máy này",
+        "Roblox clients on this PC": "Ứng dụng Roblox trên máy này",
+        "Good morning": "Chào buổi sáng",
+        "Good afternoon": "Chào buổi chiều",
+        "Good evening": "Chào buổi tối",
+        "{count} accounts": "{count} tài khoản",
+        "{count} valid": "{count} hợp lệ",
+        "{count} expired": "{count} hết hạn",
+        "{count} running": "{count} đang chạy",
+        "Scanning…": "Đang quét…",
+        "Could not list processes": "Không liệt kê được tiến trình",
+        "{total} client(s) · {matched} matched to an account · {memory} RAM": "{total} tiến trình · {matched} khớp tài khoản · {memory} RAM",
+        "No Roblox client is running. Launch an account and it appears here.": "Không có tiến trình Roblox nào đang chạy. Khởi chạy một tài khoản và nó sẽ hiện ở đây.",
+        "Unknown account": "Không rõ tài khoản",
+        "matched by last launch": "khớp theo lần khởi chạy cuối",
+        "End client": "Kết thúc",
+        "End all": "Kết thúc tất cả",
+        "Check session": "Kiểm tra phiên",
+        "up {value}": "chạy {value}",
+        "That account is no longer in the list": "Tài khoản đó không còn trong danh sách",
+        "End Roblox client": "Kết thúc tiến trình Roblox",
+        "End the Roblox client (PID {pid}) belonging to {name}?\n\nAny unsaved progress in the game is lost, and RAM cannot reopen it for you automatically.": "Kết thúc tiến trình Roblox (PID {pid}) của {name}?\n\nMọi tiến trình chưa lưu trong game sẽ mất và RAM không thể mở lại giúp bạn.",
+        "an unknown account": "một tài khoản không rõ",
+        "Ended the Roblox client (PID {pid})": "Đã kết thúc tiến trình Roblox (PID {pid})",
+        "Could not end that client": "Không kết thúc được tiến trình đó",
+        "End all Roblox clients": "Kết thúc tất cả tiến trình Roblox",
+        "End {count} Roblox client(s)?\n\nUnsaved game progress is lost.": "Kết thúc {count} tiến trình Roblox?\n\nTiến trình game chưa lưu sẽ mất.",
+        "A running client does not prove the cookie is still valid — use Check session to ask Roblox.": "Tiến trình đang chạy không chứng minh cookie còn hiệu lực — hãy dùng Kiểm tra phiên để hỏi Roblox.",
+    },
+    "ja": {
+        "Sessions": "セッション",
+        "Running sessions": "実行中のセッション",
+        "Roblox clients open on this PC": "このPCで開いているRoblox",
+        "Roblox clients on this PC": "このPCのRoblox",
+        "Good morning": "おはようございます",
+        "Good afternoon": "こんにちは",
+        "Good evening": "こんばんは",
+        "{count} accounts": "{count} アカウント",
+        "{count} valid": "{count} 有効",
+        "{count} expired": "{count} 期限切れ",
+        "{count} running": "{count} 実行中",
+        "Scanning…": "スキャン中…",
+        "Could not list processes": "プロセスを一覧できません",
+        "Unknown account": "不明なアカウント",
+        "matched by last launch": "前回の起動と一致",
+        "End client": "終了",
+        "End all": "すべて終了",
+        "Check session": "セッション確認",
+    },
+    "ko": {
+        "Sessions": "세션",
+        "Running sessions": "실행 중인 세션",
+        "Roblox clients open on this PC": "이 PC에서 열린 Roblox",
+        "Roblox clients on this PC": "이 PC의 Roblox",
+        "Good morning": "좋은 아침입니다",
+        "Good afternoon": "좋은 오후입니다",
+        "Good evening": "좋은 저녁입니다",
+        "{count} accounts": "계정 {count}개",
+        "{count} valid": "유효 {count}개",
+        "{count} expired": "만료 {count}개",
+        "{count} running": "실행 중 {count}개",
+        "Scanning…": "검색 중…",
+        "Could not list processes": "프로세스를 나열할 수 없습니다",
+        "Unknown account": "알 수 없는 계정",
+        "matched by last launch": "마지막 실행과 일치",
+        "End client": "종료",
+        "End all": "모두 종료",
+        "Check session": "세션 확인",
+    },
+    "zh": {
+        "Sessions": "会话",
+        "Running sessions": "正在运行的会话",
+        "Roblox clients open on this PC": "此电脑上打开的 Roblox",
+        "Roblox clients on this PC": "此电脑上的 Roblox",
+        "Good morning": "早上好",
+        "Good afternoon": "下午好",
+        "Good evening": "晚上好",
+        "{count} accounts": "{count} 个账户",
+        "{count} valid": "{count} 个有效",
+        "{count} expired": "{count} 个已过期",
+        "{count} running": "{count} 个运行中",
+        "Scanning…": "正在扫描…",
+        "Could not list processes": "无法列出进程",
+        "Unknown account": "未知账户",
+        "matched by last launch": "与上次启动匹配",
+        "End client": "结束",
+        "End all": "全部结束",
+        "Check session": "检查会话",
+    },
+}
+
 CATALOGS = {"en": EN, "vi": VI, "ja": JA, "ko": KO, "zh": ZH}
 for _code, _entries in EXTRA_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
@@ -785,6 +892,8 @@ for _code, _entries in DETAIL_TRANSLATIONS.items():
 for _code, _entries in DIALOG_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 for _code, _entries in SESSION_TRANSLATIONS.items():
+    CATALOGS[_code].update(_entries)
+for _code, _entries in RUNNING_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 
 

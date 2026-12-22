@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.1
+# Roblox Account Manager (RAM) v1.3.0
 
-**Current source candidate — v1.2.1 — adding smart Re-login, smart Launch and an egress guard on top of the v1.1.0 Session Health work and the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
+**Current source candidate — v1.3.0 — a pastel "aurora" dashboard (pill navigation, gradient hero, rounded cards) plus a Running sessions page that shows which Roblox clients are open on this PC, on top of the v1.2.1 egress guard, smart Re-login/Launch and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,8 +10,11 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.2.1
+## What is included in v1.3.0
 
+- **Aurora dashboard:** pill-shaped sidebar, a gradient hero banner with the greeting, live counters (`accounts · valid · expired · running · net <code>`) and one-click *Re-login expired* / *Check all* / *Session Doctor*, plus rounded white cards for the account list, details and the new pages. Everything is drawn with plain Tk canvases — no PIL, no bundled images, and every older theme keeps the same layout.
+- **Running sessions** (new sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
+- **Six built-in themes now (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** Aurora is the default for a fresh install; an untouched `midnight` install is moved to Aurora once (`ui_rev` in `settings.json`) and the theme button still cycles back.
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
 - **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
@@ -22,7 +25,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - Refresh/destructive confirmations default to **No**. Activity redaction covers named cookie fields in headers/JSON and known opaque formats; unknown future formats in arbitrary free prose still require manual review before sharing.
 - Local Web login polling latency is reduced (cookie polling 0.5s; helper-result polling 250ms) without removing exact-cookie validation, DPAPI, host allowlists, backoff, or profile cleanup. This does not promise faster Roblox authentication or permanent sessions.
 - Five selectable UI languages with English fallback and preserved draft input when switching languages.
-- Five built-in themes: Midnight, Catppuccin, Light, Forest, and Sunset.
+- Six built-in themes: Aurora, Midnight, Catppuccin, Light, Forest, and Sunset.
 - Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
 - Optional locally imported PNG logo/header images, with file-signature, path, size, and pixel-dimension checks.
 - Configurable accent color, font family/size, button style/padding, and animation speed.
@@ -66,6 +69,18 @@ RAM does not promise the impossible. It does six concrete things:
 Recommended routine: pick one stable network for Roblox, sign in there (preferably through RAM's Web login so no browser keeps a competing copy), never use the same cookie in two places at once, and when you must move networks, use **Session Doctor → Re-login all expired**.
 
 The fingerprint is read from the local routing table only (a UDP `connect()` sends no packet). If an ISP re-numbers the public IP without changing the network adapter, RAM cannot see it — rely on **Last verified** in Details/Session Doctor in that case.
+
+## Running sessions — what is open right now
+
+**Sessions** in the sidebar answers one question: which Roblox clients are running on this PC?
+
+- `tasklist /fo csv /nh` on Windows (`ps -eo pid=,etime=,rss=,args=` elsewhere) is read on a worker thread; only image names matching `RobloxPlayerBeta`, `RobloxPlayerLauncher` or `RobloxPlayer` are kept, so `RobloxStudioBeta` and unrelated processes are ignored.
+- The list refreshes every four seconds while the page is open (and stops as soon as you leave it). Rows are only rebuilt when the PID set changes, so hovering and scrolling stay stable.
+- A row is matched to an account only through the PID RAM recorded the last time it launched that account (`last_pid`). Anything else is shown as *Unknown account* rather than guessed.
+- **End client** asks first and then terminates that PID (`taskkill /PID … /T /F`, `kill -TERM` elsewhere). It reports the OS error verbatim when Windows refuses. Ending a client does not delete the account or its cookie; it only clears the stale `last_pid` so the row cannot keep claiming a dead session.
+- **Check session** asks Roblox whether the cookie still works. An open client proves nothing about cookie validity — a client can keep running after Roblox already ended the session.
+
+Process names, PIDs and account names are data: they are never translated or redacted into something misleading, and the enumeration never sends anything off the machine.
 
 ## When a VPN is mandatory to reach Roblox
 
@@ -148,7 +163,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.2.1
+1.3.0
 ```
 
 On Linux with a virtual display, the local source checks are:
@@ -170,7 +185,9 @@ ram_app/ui.py               Tk application and worker/event boundaries
 ram_app/dialogs.py          Account/Web/Import workflows
 ram_app/settings_dialog.py  Validated public settings
 ram_app/i18n.py             Five-language catalogs and widget localization
-ram_app/theme.py            Built-in/custom theme manager
+ram_app/theme.py            Built-in/custom theme manager + gradient stops
+ram_app/ui_kit.py           Gradient canvas, rounded cards, pill buttons
+ram_app/sessions.py         Roblox process enumeration, matching, kill
 ram_app/customization.py    Data-only theme/PNG validation
 ram_app/widgets.py          Buttons, cards, scrolling, dialogs
 tests/                      Fake-HTTP, storage, helper, and Tk tests

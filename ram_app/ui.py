@@ -8,6 +8,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import replace
@@ -88,7 +89,15 @@ from .session_maintenance import (
     maintenance_due,
     write_maintenance_result_metadata,
 )
-from .theme import THEMES, ThemeManager
+from .sessions import (
+    format_memory,
+    list_roblox_processes,
+    match_processes,
+    terminate,
+)
+from .sessions import summarize as summarize_sessions
+from .theme import THEMES, ThemeManager, theme_gradient
+from .ui_kit import GradientCanvas, PillButton, RoundCard, gradient_color, pill_buttons
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
 from .workflow import (
     OUTCOME_SIGNED_IN,
@@ -97,6 +106,13 @@ from .workflow import (
     launch_summary,
     relogin_skip_reason,
 )
+
+
+def _pid(value) -> int:
+    try:
+        return int(str(value).strip() or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class App(tk.Tk):
@@ -151,6 +167,13 @@ class App(tk.Tk):
         self._paused_network_log: set[tuple[str, str]] = set()
         self._paused_network_fingerprint = ""
         self._doctor_refresh_after = None
+        self.sessions_rows: list = []
+        self.session_cards: dict = {}
+        self.session_signature: tuple = ()
+        self.session_refreshing = False
+        self._sessions_timer = None
+        self._sessions_primed = False
+        self.hero_subtitle = ""
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -432,9 +455,14 @@ class App(tk.Tk):
         self.content = tk.Frame(self.main, bg=c["bg"])
         self.content.pack(fill="both", expand=True)
         self._build_accounts_page()
+        self._build_sessions_page()
         self._build_activity_page()
         self.show_page(self.current_page)
         self.localize_tree(self)
+        self._localize_pills()
+        if not self._sessions_primed:
+            self._sessions_primed = True
+            self.after(800, self.refresh_sessions)
 
     def _build_sidebar(self) -> None:
         c = self.theme.colors
@@ -458,6 +486,9 @@ class App(tk.Tk):
         self.nav_accounts = ModernButton(self.sidebar, "  Accounts", lambda: self.show_page("accounts"),
                                          c, "ghost", True, anchor="w")
         self.nav_accounts.pack(fill="x", padx=8, pady=1)
+        self.nav_sessions = ModernButton(self.sidebar, "  Sessions", lambda: self.show_page("sessions"),
+                                         c, "ghost", True, anchor="w")
+        self.nav_sessions.pack(fill="x", padx=8, pady=1)
         self.nav_activity = ModernButton(self.sidebar, "  Activity", lambda: self.show_page("activity"),
                                          c, "ghost", True, anchor="w")
         self.nav_activity.pack(fill="x", padx=8, pady=1)
@@ -549,6 +580,7 @@ class App(tk.Tk):
     def _build_accounts_page(self) -> None:
         c = self.theme.colors
         self.accounts_page = tk.Frame(self.content, bg=c["bg"])
+        self._build_hero()
         launch_card = Card(self.accounts_page, c)
         launch_card.pack(fill="x", padx=12, pady=(6, 6))
         inner = tk.Frame(launch_card, bg=c["panel"])
@@ -644,23 +676,360 @@ class App(tk.Tk):
         scrollbar.pack(side="right", fill="y")
         self.refresh_log_text()
 
+    # ------------------------------------------------------------------
+    # Hero banner (pastel gradient + one-click actions)
+    # ------------------------------------------------------------------
+    def _build_hero(self) -> None:
+        c = self.theme.colors
+        stops = theme_gradient(self.theme.name)
+        self.hero = tk.Frame(self.accounts_page, bg=c["bg"], height=110)
+        self.hero.pack(fill="x", padx=12, pady=(8, 6))
+        self.hero.pack_propagate(False)
+        self.hero_canvas = GradientCanvas(self.hero, c["bg"], stops)
+        self.hero_canvas.pack(fill="both", expand=True)
+        blend = gradient_color(stops, 0.45)
+        self.hero_relogin = PillButton(
+            self.hero_canvas, "Re-login expired", self.relogin_expired, c, "primary", True,
+            background=blend,
+        )
+        self.hero_check = PillButton(
+            self.hero_canvas, "Check all", self.check_accounts, c, "soft", True,
+            background=blend,
+        )
+        self.hero_doctor = PillButton(
+            self.hero_canvas, "Session Doctor", self.open_session_doctor, c, "soft", True,
+            background=blend,
+        )
+        self.hero_canvas.add_overlay(self._paint_hero)
+
+    def _localize_pills(self) -> None:
+        """PillButton draws its own text, so localize_tree cannot reach it."""
+        for pill in pill_buttons():
+            pill.localize(self.translator)
+
+    def _hero_greeting(self) -> str:
+        hour = time.localtime().tm_hour
+        if hour < 12:
+            return self.tr("Good morning")
+        if hour < 18:
+            return self.tr("Good afternoon")
+        return self.tr("Good evening")
+
+    def _paint_hero(self, canvas) -> None:
+        c = self.theme.colors
+        width = max(1, canvas.winfo_width())
+        height = max(1, canvas.winfo_height())
+        if width <= 4:
+            return
+        canvas.create_text(
+            26, height * 0.36, text=self._hero_greeting(), anchor="w",
+            fill=c["text"], font=self.theme.font(16, True),
+        )
+        canvas.create_text(
+            26, height * 0.66, text=self.hero_subtitle, anchor="w",
+            fill=c["muted"], font=self.theme.font(9),
+        )
+        for index, button in enumerate(
+            (self.hero_relogin, self.hero_check, self.hero_doctor),
+        ):
+            canvas.create_window(
+                width - 22, 14 + index * 32, anchor="ne", window=button,
+            )
+
+    def _refresh_hero(self, force: bool = False) -> None:
+        """Rebuild the hero subtitle only when it changed (gradients cost paint)."""
+        if not hasattr(self, "hero_canvas"):
+            return
+        total = len(self.accounts)
+        valid = sum(account.get("status") == "valid" for account in self.accounts)
+        expired = sum(account.get("status") == "expired" for account in self.accounts)
+        running = len(self.sessions_rows)
+        fingerprint = self.network_fingerprint()
+        parts = [
+            self.tr("{count} accounts", count=total),
+            self.tr("{count} valid", count=valid),
+            self.tr("{count} expired", count=expired),
+            self.tr("{count} running", count=running),
+            f"net {fingerprint}" if fingerprint else "net ?",
+        ]
+        subtitle = "   ·   ".join(parts)
+        if force or subtitle != self.hero_subtitle:
+            self.hero_subtitle = subtitle
+            self.hero_canvas.redraw()
+
+    # ------------------------------------------------------------------
+    # Running sessions page
+    # ------------------------------------------------------------------
+    def _build_sessions_page(self) -> None:
+        c = self.theme.colors
+        self.sessions_page = tk.Frame(self.content, bg=c["bg"])
+        header = RoundCard(self.sessions_page, c, radius=20, pad=16)
+        header.pack(fill="x", padx=12, pady=(10, 8))
+        head = header.body
+        tk.Label(
+            head, text="Roblox clients on this PC", bg=c["panel"], fg=c["text"],
+            font=self.theme.font(11, True), anchor="w",
+        ).pack(side="left")
+        self.sessions_summary = tk.Label(
+            head, text="", bg=c["panel"], fg=c["muted"], font=self.theme.font(8), anchor="w",
+        )
+        self.sessions_summary.pack(side="left", padx=(12, 0))
+        self.sessions_end_all_btn = PillButton(
+            head, "End all", self.end_all_sessions, c, "danger", True, background=c["panel"],
+        )
+        self.sessions_end_all_btn.pack(side="right")
+        self.sessions_refresh_btn = PillButton(
+            head, "Refresh", self.refresh_sessions, c, "soft", True, background=c["panel"],
+        )
+        self.sessions_refresh_btn.pack(side="right", padx=(0, 8))
+        hint = tk.Label(
+            self.sessions_page,
+            text=self.tr(
+                "A running client does not prove the cookie is still valid — "
+                "use Check session to ask Roblox.",
+            ),
+            bg=c["bg"], fg=c["muted"], font=self.theme.font(8), anchor="w", justify="left",
+        )
+        hint.pack(fill="x", padx=16, pady=(0, 6))
+        self.sessions_scroll = ScrollFrame(self.sessions_page, c)
+        self.sessions_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.sessions_body = self.sessions_scroll.interior
+        self.session_cards = {}
+        self.session_signature = ()
+        self.sessions_empty = tk.Label(
+            self.sessions_body, text="", bg=c["bg"], fg=c["muted"],
+            font=self.theme.font(9), anchor="w", justify="left",
+        )
+        self._render_sessions()
+
+    def _cancel_sessions_refresh(self) -> None:
+        if self._sessions_timer is not None:
+            try:
+                self.after_cancel(self._sessions_timer)
+            except (tk.TclError, ValueError):
+                pass
+            self._after_ids.discard(self._sessions_timer)
+            self._sessions_timer = None
+
+    def _schedule_sessions_refresh(self) -> None:
+        self._cancel_sessions_refresh()
+        if self._closing or self.current_page != "sessions":
+            return
+        try:
+            self._sessions_timer = self.after(4000, self._sessions_tick)
+        except tk.TclError:
+            self._sessions_timer = None
+
+    def _sessions_tick(self) -> None:
+        self._sessions_timer = None
+        if self._closing or self.current_page != "sessions":
+            return
+        self.refresh_sessions()
+        self._schedule_sessions_refresh()
+
+    def refresh_sessions(self) -> None:
+        """List Roblox processes off the UI thread (tasklist/ps can take ~100ms)."""
+        if self._closing or self.session_refreshing:
+            return
+        self.session_refreshing = True
+        self.sessions_summary.configure(text=self.tr("Scanning…"))
+        threading.Thread(
+            target=self._sessions_worker, daemon=True, name="roblox-sessions",
+        ).start()
+
+    def _sessions_worker(self) -> None:
+        try:
+            processes = list_roblox_processes()
+        except Exception as exc:
+            self.post_event(self._on_sessions_failed, safe_exception(exc))
+            return
+        self.post_event(self._on_sessions_loaded, processes)
+
+    def _on_sessions_failed(self, message: str) -> None:
+        self.session_refreshing = False
+        self.sessions_summary.configure(text=self.tr("Could not list processes"))
+        self.log(f"Session scan failed: {redact_text(message, 200)}", "warning")
+
+    def _on_sessions_loaded(self, processes) -> None:
+        self.session_refreshing = False
+        self.sessions_rows = match_processes(processes, self.accounts)
+        summary = summarize_sessions(self.sessions_rows)
+        self.sessions_summary.configure(text=self.tr(
+            "{total} client(s) · {matched} matched to an account · {memory} RAM",
+            total=summary["total"], matched=summary["matched"],
+            memory=format_memory(summary["memory_kb"]),
+        ))
+        signature = tuple(
+            (row.process.pid, row.account_id, row.name) for row in self.sessions_rows
+        )
+        if signature != self.session_signature:
+            self.session_signature = signature
+            self._render_sessions()
+        self._refresh_hero()
+
+    def _render_sessions(self) -> None:
+        if not hasattr(self, "sessions_body") or not self.sessions_body.winfo_exists():
+            return
+        for child in self.sessions_body.winfo_children():
+            child.destroy()
+        self.session_cards = {}
+        if not self.sessions_rows:
+            self.sessions_empty = tk.Label(
+                self.sessions_body,
+                text=self.tr(
+                    "No Roblox client is running. Launch an account and it appears here.",
+                ),
+                bg=self.theme.colors["bg"], fg=self.theme.colors["muted"],
+                font=self.theme.font(9), anchor="w", justify="left",
+            )
+            self.sessions_empty.pack(fill="x", pady=12)
+            self.sessions_end_all_btn.configure(state="disabled")
+            return
+        self.sessions_end_all_btn.configure(state="normal")
+        for row in self.sessions_rows:
+            self._render_session_row(row)
+
+    def _render_session_row(self, row) -> None:
+        c = self.theme.colors
+        card = RoundCard(self.sessions_body, c, radius=16, pad=12, parent_bg=c["bg"])
+        card.pack(fill="x", pady=4)
+        body = card.body
+        head = tk.Frame(body, bg=c["panel"])
+        head.pack(fill="x")
+        name = row.name or self.tr("Unknown account")
+        colour = c["text"] if row.matched else c["muted"]
+        tk.Label(
+            head, text=name, bg=c["panel"], fg=colour,
+            font=self.theme.font(10, True), anchor="w",
+        ).pack(side="left")
+        if row.matched:
+            tk.Label(
+                head, text=self.tr("matched by last launch"), bg=c["panel"],
+                fg=c["green"], font=self.theme.font(7, True),
+            ).pack(side="left", padx=(8, 0))
+        actions = tk.Frame(head, bg=c["panel"])
+        actions.pack(side="right")
+        PillButton(
+            actions, "End client", lambda pid=row.process.pid, who=name: self.end_process(pid, who),
+            c, "danger", True, background=c["panel"],
+        ).pack(side="right")
+        if row.matched:
+            PillButton(
+                actions, "Check session",
+                lambda account_id=row.account_id: self.check_session_of(account_id),
+                c, "soft", True, background=c["panel"],
+            ).pack(side="right", padx=(0, 6))
+        meta = [f"PID {row.process.pid}"]
+        if row.process.image:
+            meta.append(row.process.image)
+        if row.process.elapsed:
+            meta.append(self.tr("up {value}", value=row.process.elapsed))
+        if row.process.memory_kb:
+            meta.append(format_memory(row.process.memory_kb))
+        tk.Label(
+            body, text="   ·   ".join(meta), bg=c["panel"], fg=c["muted"],
+            font=self.theme.font(8), anchor="w", justify="left",
+        ).pack(fill="x", pady=(4, 0))
+        self.session_cards[row.process.pid] = card
+
+    def check_session_of(self, account_id: str) -> None:
+        account = self._find_account(account_id)
+        if account is None:
+            self.toast(self.tr("That account is no longer in the list"))
+            return
+        self.check_accounts([account])
+
+    def end_process(self, pid: int, name: str = "") -> None:
+        if not messagebox.askyesno(
+            "End Roblox client",
+            self.tr(
+                "End the Roblox client (PID {pid}) belonging to {name}?\n\n"
+                "Any unsaved progress in the game is lost, and RAM cannot reopen it "
+                "for you automatically.",
+                pid=pid, name=name or self.tr("an unknown account"),
+            ),
+            icon="warning", default=messagebox.NO, parent=self,
+        ):
+            return
+        threading.Thread(
+            target=self._end_process_worker, args=(pid,), daemon=True,
+            name=f"end-roblox-{pid}",
+        ).start()
+
+    def _end_process_worker(self, pid: int) -> None:
+        ok, message = terminate(pid)
+        self.post_event(self._after_end_process, pid, ok, message)
+
+    def _after_end_process(self, pid: int, ok: bool, message: str) -> None:
+        if ok:
+            self.log(redact_text(message, 200))
+            self.toast(self.tr("Ended the Roblox client (PID {pid})", pid=pid), "success")
+            for account in self.accounts:
+                if _pid(account.get("last_pid")) == _pid(pid):
+                    account["last_pid"] = 0
+                    self._save_accounts()
+                    break
+        else:
+            self.log(f"Could not end PID {pid}: {redact_text(message, 200)}", "error")
+            self.toast(redact_text(message, 200) or self.tr("Could not end that client"), "error")
+        self.session_signature = ()
+        self.refresh_sessions()
+
+    def end_all_sessions(self) -> None:
+        pids = [row.process.pid for row in self.sessions_rows]
+        if not pids:
+            return
+        if not messagebox.askyesno(
+            "End all Roblox clients",
+            self.tr(
+                "End {count} Roblox client(s)?\n\nUnsaved game progress is lost.",
+                count=len(pids),
+            ),
+            icon="warning", default=messagebox.NO, parent=self,
+        ):
+            return
+        for pid in pids:
+            threading.Thread(
+                target=self._end_process_worker, args=(pid,), daemon=True,
+                name=f"end-roblox-{pid}",
+            ).start()
+
     def show_page(self, page: str) -> None:
         self.current_page = page
+        for name, frame in (
+            ("accounts", self.accounts_page),
+            ("sessions", self.sessions_page),
+            ("activity", self.activity_page),
+        ):
+            if name != page:
+                frame.pack_forget()
         if page == "activity":
-            self.accounts_page.pack_forget()
             self.activity_page.pack(fill="both", expand=True)
             self.page_title.configure(text="Activity")
             self.page_subtitle.configure(text="Redacted local events")
             self.search_entry.configure(state="disabled")
             self.refresh_log_text()
+        elif page == "sessions":
+            self.sessions_page.pack(fill="both", expand=True)
+            self.page_title.configure(text="Running sessions")
+            self.page_subtitle.configure(text="Roblox clients open on this PC")
+            self.search_entry.configure(state="disabled")
+            self.refresh_sessions()
         else:
-            self.activity_page.pack_forget()
             self.accounts_page.pack(fill="both", expand=True)
             self.page_title.configure(text="Accounts")
             self.page_subtitle.configure(text="Sessions and launches")
             self.search_entry.configure(state="normal")
+        if page == "sessions":
+            self._schedule_sessions_refresh()
+        else:
+            self._cancel_sessions_refresh()
         c = self.theme.colors
-        for button, name in ((self.nav_accounts, "accounts"), (self.nav_activity, "activity")):
+        for button, name in (
+            (self.nav_accounts, "accounts"),
+            (self.nav_sessions, "sessions"),
+            (self.nav_activity, "activity"),
+        ):
             active = page == name
             button.kind = "primary" if active else "nav"
             button.set_colors(c)
@@ -700,6 +1069,9 @@ class App(tk.Tk):
         # Refresh data-bearing rows/details so their static fragments use the
         # new language without running account names or diagnostics through tr().
         self.update_account_rows()
+        self._render_sessions()
+        self._localize_pills()
+        self._refresh_hero(force=True)
         self.status_message.configure(text=self.tr("Ready"))
         self.save_settings(self.settings)
 
@@ -816,9 +1188,23 @@ class App(tk.Tk):
             self._doctor_refresh_after = self.after(delay, self._run_doctor_refresh)
         except tk.TclError:
             self._doctor_refresh_after = None
+        self.sessions_rows: list = []
+        self.session_cards: dict = {}
+        self.session_signature: tuple = ()
+        self.session_refreshing = False
+        self._sessions_timer = None
+        self._sessions_primed = False
+        self.hero_subtitle = ""
 
     def _run_doctor_refresh(self) -> None:
         self._doctor_refresh_after = None
+        self.sessions_rows: list = []
+        self.session_cards: dict = {}
+        self.session_signature: tuple = ()
+        self.session_refreshing = False
+        self._sessions_timer = None
+        self._sessions_primed = False
+        self.hero_subtitle = ""
         if self._closing:
             return
         for dialog in list(self._dialogs.values()):
@@ -1000,6 +1386,7 @@ class App(tk.Tk):
         self.localize_tree(self.sidebar)
         self.localize_tree(self.statusbar)
         self.localize_tree(self.launch_selected_btn)
+        self._refresh_hero()
 
     def _refresh_network_banner(self) -> None:
         """Explain a moved egress once, instead of letting it silently kill rows."""

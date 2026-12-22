@@ -46,7 +46,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -68,7 +68,9 @@ USER_AGENT = (
 MAX_BODY_BYTES = 2_000_000
 MAX_AVATAR_BYTES = 3_000_000
 
-BUILTIN_THEMES = frozenset({"midnight", "catppuccin", "light", "forest", "sunset"})
+BUILTIN_THEMES = frozenset(
+    {"aurora", "midnight", "catppuccin", "light", "forest", "sunset"}
+)
 LANGUAGE_CODES = frozenset({"en", "vi", "ja", "ko", "zh"})
 
 DEFAULT_SETTINGS = {
@@ -81,7 +83,8 @@ DEFAULT_SETTINGS = {
     "check_on_startup": False,
     # Public builds are opt-in: /v1 refresh can replace a browser session.
     "session_maintenance": False,
-    "theme": "midnight",
+    "theme": "aurora",  # pastel dashboard; the theme button still cycles
+    "ui_rev": 0,  # bumped when a redesign should migrate untouched installs
     "sidebar_visible": True,
     "animations": True,
     "language": "en",
@@ -521,6 +524,16 @@ class AccountStore:
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)
+        # v1.3.0 redesign: an untouched "midnight" install moves to the pastel
+        # "aurora" palette once. Any explicit choice (including cycling back to
+        # midnight) is preserved because "ui_rev" is then already 1.
+        try:
+            ui_rev = int(settings.get("ui_rev", 0))
+        except (TypeError, ValueError):
+            ui_rev = 0
+        if ui_rev < 1 and str(settings.get("theme", "")) == "midnight":
+            settings["theme"] = "aurora"
+        settings["ui_rev"] = 1
         theme = str(settings.get("theme", "midnight"))
         custom_name = theme.removeprefix("custom:") if theme.startswith("custom:") else ""
         if theme not in BUILTIN_THEMES and not (custom_name and clean_theme_name(custom_name)):

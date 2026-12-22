@@ -2,8 +2,24 @@
 
 ## Publication boundary
 
-- **v1.2.1 is the current source-candidate version** (v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
+- **v1.3.0 is the current source-candidate version** (v1.2.1, v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.0 — aurora dashboard + Running sessions (2026-12-22)
+
+### Added
+
+- **Running sessions page** (`ram_app/sessions.py`, sidebar → *Sessions*): enumerates the Roblox clients actually running on the PC via `tasklist /fo csv /nh` (Windows) or `ps -eo pid=,etime=,rss=,args=` (elsewhere), keeping only `RobloxPlayerBeta` / `RobloxPlayerLauncher` / `RobloxPlayer` images (`RobloxStudioBeta` excluded). Each row shows PID, image, uptime and working set, and is matched to a stored account **only** through that account's recorded `last_pid`; anything else is labelled *Unknown account* instead of guessed.
+- **Refresh and end-session actions:** the list refreshes every four seconds while the page is open and stops as soon as you leave it; rows are only rebuilt when the PID set changes, so hover and scroll stay stable. *Check session* validates the matched account. *End client* / *End all* confirm first, then `taskkill /PID … /T /F` (`kill -TERM` elsewhere), and surface the OS error verbatim when the kill fails. A successful end clears the stale `last_pid`; the account and its cookie are untouched.
+- **Aurora dashboard:** pill-shaped sidebar navigation, a gradient hero banner with the greeting, live counters (accounts / valid / expired / running / `net <code>`) and one-click *Re-login expired* / *Check all* / *Session Doctor*, plus rounded white cards. Drawn entirely with Tk canvases (`ram_app/ui_kit.py`) — no Pillow, no bundled imagery, no extra dependency, and older themes keep the new layout.
+- **`ram_app/ui_kit.py`:** `GradientCanvas` (resize-aware gradient + stipple light blobs + overlay hooks), `RoundCard` (rounded surface exposing a normal `.body` Frame), `PillButton` (canvas pill with the Button API subset the app uses, plus `localize()`), and the `mix` / `gradient_color` / `rounded_points` / `hex_to_rgb` helpers.
+- **Six built-in themes:** `aurora` joins Midnight, Catppuccin, Light, Forest and Sunset, with per-theme hero gradients (`ram_app.theme.THEME_GRADIENTS`). Aurora is the default for a fresh install.
+- **One-time appearance migration:** an untouched `midnight` install moves to `aurora` exactly once, tracked by the new `ui_rev` setting; the theme button still cycles back, and an explicit choice is never overridden again.
+- **Translations:** new UI strings (page, hero greeting, counters, session rows, confirmations) in all five catalogs; `PillButton` text is retranslated on a language switch through `_localize_pills()`.
+
+### Verification boundary
+
+- 25 non-Tk tests cover process parsing/matching/kill commands, and Tk tests cover the page wiring, card reuse, confirmation flow, failure logging and language switch. The real `tasklist`/`taskkill` behaviour of a specific Windows machine, whether Roblox ends a session when a client dies, and the visual result on your monitor are **not** tested here.
 
 ## v1.2.1 — egress guard for mandatory-VPN networks (2026-12-22)
 

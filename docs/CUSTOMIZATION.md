@@ -4,7 +4,19 @@ RAM customization is **data-only**. Theme JSON and PNG files are never evaluated
 
 ## Built-in themes
 
-`midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes.
+`aurora`, `midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes. **Aurora** is the default for a fresh install: it is the pastel palette the v1.3.0 dashboard was drawn for.
+
+The dashboard layout (pill navigation, gradient hero, rounded cards) is the same in every theme. The only theme-specific part is the hero gradient, chosen by `ram_app.theme.theme_gradient(name)`:
+
+| Theme | Hero gradient |
+| --- | --- |
+| aurora | soft pink → lavender → ice blue |
+| light | near-white → light lavender |
+| sunset | warm peach → rose |
+| catppuccin | mauve → blue |
+| midnight, forest | dark, low-contrast (the layout stays flat and readable) |
+
+A custom theme without an entry in `THEME_GRADIENTS` falls back to `DEFAULT_GRADIENT`, so no theme can end up with an unpainted banner.
 
 ## JSON themes
 
@@ -86,6 +98,19 @@ app.apply_settings()
 ```
 
 `ThemeManager.register_theme()` is also available for standalone Tk integrations. Both APIs call the same validator as JSON themes; they do not evaluate strings as code.
+
+## UI kit (source API)
+
+`ram_app/ui_kit.py` holds the drawing helpers the v1.3.0 layout is built from. They are plain Tk and need no Pillow, image files, or extra dependencies:
+
+| Helper | What it does |
+| --- | --- |
+| `GradientCanvas(parent, background, stops)` | Vertical gradient plus two dithered light blobs; redraws on resize. `add_overlay(hook)` / `clear_overlays()` paint content on top and re-run it on every repaint. |
+| `RoundCard(parent, colors, radius=..., pad=...)` | Rounded surface with a normal `Frame` in `.body`, so ordinary widgets size the card. |
+| `PillButton(parent, text, command, colors, kind, small, background=...)` | Pill-shaped button drawn on a canvas; supports the used Button API (`configure`/`config`, `cget("text")`, `invoke`, `state`, `set_colors`) and `localize(translator)` so a language switch retranslates the drawn label. |
+| `mix`, `gradient_color`, `rounded_points`, `hex_to_rgb` | Colour and geometry helpers; out-of-range ratios and radii are clamped instead of raising. |
+
+Pill buttons are canvases, so `localize_tree()` cannot reach their text; the app calls `_localize_pills()` after a language change. If you add your own pill button, keep a reference or call `ui_kit.pill_buttons()` — destroyed widgets are skipped automatically.
 
 ## PNG logo/header images
 

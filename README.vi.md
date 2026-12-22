@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.1 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.3.0 — Tiếng Việt
 
-Bản **source candidate hiện tại — v1.2.1**, bổ sung *Re-login thông minh* và *Launch thông minh* bên cạnh *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
+Bản **source candidate hiện tại — v1.3.0**, giao diện mới **aurora** (sidebar dạng pill, banner gradient, card bo tròn) và mục **Phiên chạy** xem tiến trình Roblox nào đang mở trên máy, bên cạnh *egress guard* + *Re-login/Launch thông minh* của v1.2.1, *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,8 +8,11 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.2.1
+## Nội dung trong v1.3.0
 
+- **Giao diện aurora:** sidebar dạng pill, banner gradient có lời chào, dòng đếm sống động (`tài khoản · hợp lệ · hết hạn · đang chạy · net <mã>`) và 3 nút nhanh *Re-login expired* / *Check all* / *Session Doctor*; danh sách tài khoản, khung chi tiết và các trang mới đều là card trắng bo tròn. Tất cả vẽ bằng canvas của Tk — không cần PIL, không kèm ảnh, và theme cũ vẫn giữ nguyên bố cục mới.
+- **Mục Phiên chạy (mới)** trong sidebar: liệt kê tiến trình Roblox đang chạy trên máy — PID, tên file (`RobloxPlayerBeta.exe`), thời gian chạy và RAM — khớp với tài khoản qua `last_pid` đã lưu, kèm nút *Kiểm tra phiên* cho tài khoản khớp và *Kết thúc* (có xác nhận) để đóng một hoặc tất cả tiến trình. Tiến trình đang chạy **không** chứng minh cookie còn hiệu lực; app nói rõ điều đó và *Kiểm tra phiên* mới là bước hỏi Roblox.
+- **6 theme có sẵn (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** Aurora là mặc định cho cài mới; máy đang để `midnight` được chuyển sang Aurora một lần (`ui_rev` trong `settings.json`) và nút đổi theme vẫn quay lại được.
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
 - Backup dùng snapshot đã bảo vệ rõ ràng hoặc bỏ qua khi main không hợp lệ; legacy cookie/metadata được migrate sang DPAPI, unknown account field được giữ nguyên, và backup legacy dùng để recovery được mã hoá trước khi sử dụng. Main hợp lệ nhưng không thể bảo vệ sẽ mở read-only thay vì âm thầm khôi phục backup cũ.
@@ -18,7 +21,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - Các hộp xác nhận refresh/thay thế/lưu unverified/xóa tài khoản mặc định **No**. Redaction phủ các field cookie trong header/JSON và định dạng opaque đã biết; vẫn phải review thủ công log trước khi chia sẻ vì không thể đoán mọi định dạng cookie tương lai trong văn bản tự do.
 - Polling cục bộ khi đăng nhập giảm từ 2 giây xuống 0,5 giây và polling kết quả helper từ 500ms xuống 250ms. Vẫn giữ validate đúng cookie, DPAPI, host allowlist, backoff và xóa profile tạm. Đây **không** phải cam kết Roblox đăng nhập nhanh hơn hoặc session không bao giờ hết hạn.
 - 5 ngôn ngữ: **English, Tiếng Việt, 日本語, 한국어, 中文（简体）**; đổi ngôn ngữ không xóa nội dung đang nhập.
-- 5 theme có sẵn: Midnight, Catppuccin, Light, Forest, Sunset.
+- 6 theme có sẵn: Aurora, Midnight, Catppuccin, Light, Forest, Sunset.
 - Theme tùy chỉnh bằng **JSON dữ liệu** hoặc API trong source; app không chạy file Python từ theme.
 - Ảnh PNG logo/header tùy chọn, được kiểm tra chữ ký file, đường dẫn, dung lượng và số pixel.
 - Tùy chỉnh màu nhấn, font/cỡ chữ, kiểu/khoảng đệm nút, tốc độ animation.
@@ -67,6 +70,18 @@ Quy trình khuyến nghị để không gặp lại:
 5. Bật `session_maintenance` chỉ khi bạn hiểu `/v1/session/refresh` **thay thế** phiên hiện tại; app đã tự dừng refresh khi mạng đổi, nhưng request đang bay thì không thu hồi được.
 
 Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến cục bộ** (`connect()` UDP không gửi gói tin), nên không có request nào ra ngoài. Nếu ISP đổi IP công khai mà card mạng không đổi, app không phát hiện được — khi đó hãy dựa vào mốc **Last verified** trong Details/Session Doctor.
+
+## Mục Phiên chạy — xem cái gì đang mở
+
+Bấm **Phiên chạy (Sessions)** ở sidebar để biết tiến trình Roblox nào đang chạy trên máy:
+
+- App đọc `tasklist /fo csv /nh` (Windows) hoặc `ps -eo pid=,etime=,rss=,args=` (Linux/macOS) trong một worker thread; chỉ giữ tiến trình có tên khớp `RobloxPlayerBeta`, `RobloxPlayerLauncher`, `RobloxPlayer` — `RobloxStudioBeta` và tiến trình lạ bị bỏ qua.
+- Danh sách tự làm mới mỗi 4 giây khi đang mở trang (rời trang là dừng ngay). Dòng chỉ được dựng lại khi tập PID thay đổi, nên rê chuột và vị trí cuộn không bị nhảy.
+- Một dòng chỉ được gán cho tài khoản khi PID trùng `last_pid` mà app đã lưu lúc launch; còn lại hiện *Không rõ tài khoản*, không đoán bừa.
+- **Kết thúc (End client)** hỏi trước rồi mới kill PID đó (`taskkill /PID … /T /F`, hoặc `kill -TERM`). Nếu Windows từ chối, app hiện nguyên văn lỗi. Kết thúc tiến trình **không** xoá tài khoản hay cookie; nó chỉ xoá `last_pid` cũ để dòng đó không tiếp tục “nhận vơ” một phiên đã chết.
+- **Kiểm tra phiên (Check session)** mới là bước hỏi Roblox xem cookie còn dùng được hay không.
+
+Tên tiến trình, PID và tên tài khoản là dữ liệu: app không dịch và không redact chúng thành nội dung sai, và bước liệt kê này không gửi gì ra khỏi máy.
 
 ## Bắt buộc phải dùng VPN mới vào được Roblox (ví dụ ở Việt Nam)
 
@@ -119,7 +134,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.1`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.3.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

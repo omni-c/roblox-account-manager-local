@@ -1,8 +1,8 @@
-# Verification — v1.2.1 current source candidate (2026-12-22)
+# Verification — v1.3.0 current source candidate (2026-12-22)
 
 ## Status and publication boundary
 
-This document describes the **current `1.2.1` source candidate**.
+This document describes the **current `1.3.0` source candidate**.
 
 ## v1.2.0 published evidence (measured, added after the tag)
 
@@ -19,6 +19,17 @@ lock or game join was performed by CI, and the EXE has not been run on a physica
 maintainer. The hash in the release is the authoritative artifact identity: verify it before running.
 Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
 public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
+
+## v1.3.0 delta (unverified on real Roblox)
+
+What the tests do cover:
+
+- `tests/test_sessions.py` (25 tests): Roblox image filtering (`RobloxStudioBeta` excluded), `tasklist` CSV parsing including quoted `"812,345 K"` memory, `ps` parsing, PID matching against `last_pid`, summarising, memory formatting, `kill_command` per platform, and `list_roblox_processes` / `terminate` against a fake runner.
+- `tests/test_ui_kit.py`: colour math (clamping, endpoints, single-stop gradients), rounded-point geometry, and — on a display — `PillButton` (`cget("text")`, `invoke`, disabled state, palette, `localize`), `RoundCard.body`, and `GradientCanvas` overlay repaint.
+- `tests/test_running_sessions_ui.py` (Tk): page switching and nav state, hero presence, rows matched through `last_pid`, card reuse when the PID set is unchanged, background refresh landing rows, the confirmation before ending a client, `last_pid` cleared after a successful end, the failure path kept as an error log, *End all* asking once, and pill/nav/page-title text following a language switch.
+- `tests/test_public_settings.py` / `test_core.py`: invalid themes still fall back to `midnight`; a legacy untouched `midnight` install is migrated to `aurora` exactly once.
+
+What the tests do **not** cover: the real `tasklist.exe`/`taskkill.exe` output on your machine, whether Windows allows terminating a given client, whether Roblox actually ends a session when a client is killed, VPN provider behaviour, or a live Roblox validation. An open client listing is local process data, not proof of cookie validity.
 
 ## v1.2.1 delta (unverified on real Roblox)
 
@@ -73,7 +84,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.2.1
+1.3.0
 ```
 
 ## What the 203 tests cover

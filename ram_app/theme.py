@@ -16,6 +16,23 @@ from .customization import (
     normalize_theme_definition,
 )
 
+# Soft gradients per theme name; ui_kit draws them behind the hero surfaces.
+THEME_GRADIENTS = {
+    "aurora": ("#FDEFF6", "#F1E9FF", "#E6F3FF"),
+    "light": ("#F3F6FB", "#EDF3FA", "#E8F1FB"),
+    "sunset": ("#1B1218", "#251820", "#30202B"),
+    "catppuccin": ("#11111B", "#181825", "#1E1E2E"),
+    "midnight": ("#101214", "#17191D", "#1E2126"),
+    "forest": ("#0E1713", "#14231C", "#1B2C23"),
+}
+
+DEFAULT_GRADIENT = ("#FDEFF6", "#F1E9FF", "#E6F3FF")
+
+
+def theme_gradient(name: str) -> tuple[str, str, str]:
+    return THEME_GRADIENTS.get(name, DEFAULT_GRADIENT)
+
+
 THEMES = {
     # Graphite is intentionally neutral: dark gray surfaces with a restrained
     # slate accent, rather than the previous high-saturation navy/cyan panels.
@@ -50,6 +67,16 @@ THEMES = {
         "text": "#E4F0E8", "muted": "#9AB5A4", "accent": "#72C69A",
         "accent_hover": "#9BDAB8", "on_accent": "#102019", "green": "#8FD3A7",
         "red": "#E59A9A", "amber": "#D8BC78", "purple": "#B7A5D8",
+    },
+    # Pastel "aurora": soft lavender surfaces, white cards, ink text and a
+    # periwinkle accent. Pairs with THEME_GRADIENTS for the hero surfaces.
+    "aurora": {
+        "label": "Aurora",
+        "bg": "#FBF7FD", "sidebar": "#F5EFFB", "panel": "#FFFFFF",
+        "panel_alt": "#F3EEFB", "input": "#FFFFFF", "border": "#E7E1F2",
+        "text": "#1D1B26", "muted": "#6E6A7C", "accent": "#6C5CE7",
+        "accent_hover": "#8577F0", "on_accent": "#FFFFFF", "green": "#2E9E6B",
+        "red": "#D6455D", "amber": "#B4780F", "purple": "#9B7BD4",
     },
     "sunset": {
         "label": "Sunset",
