@@ -6,7 +6,7 @@
 
 The source and an independent clean copy passed compilation, Ruff, **165 synthetic fake-HTTP/storage/helper/Tk tests**, and the `1.0.0` version check on Linux/Xvfb. Their pre-gate recursive diff was empty. This is source-candidate evidence, **not release-verified Windows/Roblox behavior**.
 
-**No v1.0.0 Windows executable has been built or verified.** This package contains no v1.0.0 EXE or EXE SHA-256 sidecar. There has been no GitHub CI run, release, or publication. Historical internal 3.x executables do not contain this source and must not be renamed or represented as v1.0.0.
+**No v1.0.0 Windows executable has been built or verified.** This package contains no v1.0.0 EXE or EXE SHA-256 sidecar. GitHub Actions CI run **#2** on the private repository passed on Windows with Python **3.12.10 x64**: dependency installation, compilation, Ruff, the `1.0.0` version gate, **165 tests in 17.006s**, and the secret-pattern check all succeeded. The run emitted only a non-fatal Node.js 20 deprecation warning for `actions/checkout@v4` and `actions/setup-python@v5`. **No release or public publication has been made.** Historical internal 3.x executables do not contain this source and must not be renamed or represented as v1.0.0.
 
 No real Roblox credential was accessed. No real WebView2/.NET login, Windows GUI/DPI, DPAPI, named mutex/cookie-share lock, refresh/rate-limit, protocol/direct launch, or game join has been tested. The root cause of the reported “Session expired” problem remains unconfirmed. Mocks, Xvfb, a source version check, or Wine cannot prove that the problem is fixed.
 
