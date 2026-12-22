@@ -1100,7 +1100,7 @@ class UiIntegrationTests(unittest.TestCase):
 
     def test_relogin_queue_advances_after_each_login_window_closes(self):
         first = self.add_account("First")
-        second = self.add_account("Second")
+        second = self.add_account("Second", COOKIE_NEW)
         first["status"] = "expired"
         second["status"] = "expired"
         from ram_app.dialogs import WebLoginDialog
@@ -1207,13 +1207,11 @@ class UiIntegrationTests(unittest.TestCase):
             self.app._start_next_relogin()
         open_login.assert_not_called()
         self.assertFalse(self.app.relogin_queue)
-        self.assertEqual(
-            self.app.relogin_progress.outcomes.get(account["id"]), "skipped",
-        )
+        self.assertEqual(self.app.last_relogin_summary["skipped"], 1)
 
     def test_relogin_finish_launches_the_accounts_that_signed_in(self):
         signed = self.add_account("Signed")
-        stuck = self.add_account("Stuck")
+        stuck = self.add_account("Stuck", COOKIE_NEW)
         signed["status"] = "valid"
         stuck["status"] = "expired"
         self.app.relogin_progress.enqueue([signed["id"], stuck["id"]])
@@ -1245,9 +1243,12 @@ class UiIntegrationTests(unittest.TestCase):
 
     def test_dialog_close_records_the_relogin_outcome(self):
         account = self.add_account()
-        account["status"] = "valid"
+        account["status"] = "expired"
         self.app.relogin_progress.enqueue([account["id"]])
-        self.app.relogin_progress.take_next(self.app._find_account)
+        self.assertEqual(
+            self.app.relogin_progress.take_next(self.app._find_account), account["id"],
+        )
+        account["status"] = "valid"  # the login window just succeeded
         self.app._dialog_closed(mock.Mock())
         self.assertEqual(
             self.app.relogin_progress.outcomes.get(account["id"]), "signed_in",

@@ -145,6 +145,7 @@ class App(tk.Tk):
         # third-party request. Cached briefly so repaints stay cheap.
         self.egress = EgressTracker()
         self.relogin_progress = ReloginQueue()
+        self.last_relogin_summary: dict | None = None
         self.pending_launch_ids: set[str] = set()
         self._batch_expired_prompts = 0
         self._paused_network_log: set[tuple[str, str]] = set()
@@ -2623,6 +2624,7 @@ class App(tk.Tk):
     def _finish_relogin(self) -> None:
         """Report the run honestly, then honour a pending launch intent."""
         summary = self.relogin_progress.summary()
+        self.last_relogin_summary = dict(summary)
         self.relogin_progress = ReloginQueue()
         ready = [
             account for account in self.accounts
