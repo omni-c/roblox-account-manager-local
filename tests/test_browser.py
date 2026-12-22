@@ -8,6 +8,7 @@ from unittest import mock
 
 import web_login_helper
 from ram_app.browser_login import BrowserLoginManager
+from ram_app.core import SimpleCrypto
 
 COOKIE = "_|WARNING:-DO-NOT-SHARE-THIS.--browser-cookie_abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -48,6 +49,16 @@ class BrowserExtractionTests(unittest.TestCase):
                 self.assertFalse(web_login_helper._inside_config(root / "other.json", "web-login-", ".json"))
                 with self.assertRaises(ValueError):
                     web_login_helper.run(root / "other.json", root / "webview-a")
+
+    def test_default_local_cookie_poll_is_subsecond_without_network(self):
+        window = mock.Mock()
+        window.get_cookies.return_value = []
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, True]
+        result = web_login_helper.capture_validated_cookie(window, stop)
+        self.assertIsNone(result)
+        stop.wait.assert_called_once_with(0.5)
+        window.get_cookies.assert_called_once_with()
 
 
 class BrowserManagerTests(unittest.TestCase):
@@ -105,6 +116,38 @@ class BrowserManagerTests(unittest.TestCase):
         self.assertNotIn("cookie", result)
         self.assertIsNone(self.manager.process)
         self.assertIsNone(self.manager.result_path)
+
+    def test_success_result_rejects_legacy_plaintext_with_production_crypto(self):
+        crypto = SimpleCrypto(allow_insecure_dev=False)
+        crypto.use_dpapi = False  # Exercise legacy decrypt without enabling dev encryption.
+        manager = BrowserLoginManager(self.root, crypto)
+        manager.result_path = self.root / "web-login-legacy.json"
+        for stored in (
+            COOKIE,
+            "b64:" + base64.b64encode(COOKIE.encode()).decode(),
+            "dev-only:" + base64.b64encode(COOKIE.encode()).decode(),
+        ):
+            with self.subTest(stored=stored[:12]):
+                manager.result_path.write_text(json.dumps({"ok": True, "cookie_enc": stored}))
+                result = manager._read_result()
+                self.assertFalse(result["ok"])
+                self.assertNotIn("cookie", result)
+
+    @mock.patch("ram_app.browser_login.subprocess.Popen")
+    def test_success_result_rejects_unexpected_fields(self, popen):
+        process = mock.Mock()
+        process.poll.return_value = None
+        popen.return_value = process
+        self.manager.start()
+        self.manager.result_path.write_text(json.dumps({
+            "ok": True,
+            "cookie_enc": self.manager.crypto.encrypt(COOKIE),
+            "unexpected": "not part of the login result contract",
+        }))
+        result = self.manager.poll()
+        self.assertFalse(result["ok"])
+        self.assertNotIn("cookie", result)
+        self.assertIsNone(self.manager.process)
 
     @mock.patch("ram_app.browser_login.subprocess.Popen")
     def test_cancel_terminates_helper_and_cleans_files(self, popen):

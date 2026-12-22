@@ -189,7 +189,7 @@ class AddAccountDialog(Dialog):
                 f"{result.error or 'Cookie rotated or could not be validated; the newest cookie is not confirmed.'}\n\n"
                 "This may be a network/429 error or a recent rotation, not a dead cookie. "
                 "Save temporarily with Not checked status?",
-                parent=self,
+                default=messagebox.NO, parent=self,
             )
             if not save:
                 self._set_result(self.tr("Cancelled; the cookie was not saved."), "muted")
@@ -216,12 +216,15 @@ class AddAccountDialog(Dialog):
 
 
 class WebLoginDialog(Dialog):
-    def __init__(self, app, mode: str = "add", account: dict | None = None):
+    def __init__(self, app, mode: str = "add", account: dict | None = None,
+                 auto_open: bool = False):
         self.mode = mode
         self.account = account
         self.closed = False
         self.owns_browser = False
         self.busy = False
+        self._auto_open_job = None
+        self._poll_job = None
         super().__init__(app, "Roblox Web login", 540, 440, scroll=True)
         self.header(
             "Sign in with Roblox",
@@ -252,6 +255,14 @@ class WebLoginDialog(Dialog):
         self.open_btn = self.button(footer, "Open secure Roblox login", self._open, "primary", True)
         self.open_btn.pack(side="right")
         self.localize()
+        if auto_open:
+            # The explicit Re-login click is consent to open the isolated browser.
+            # Defer until the dialog is registered; never auto-start on app launch.
+            self._auto_open_job = self.app.after(0, self._auto_open)
+
+    def _auto_open(self) -> None:
+        self._auto_open_job = None
+        self._open()
 
     def _set_result(self, text: str, color: str = "muted") -> None:
         self.result_var.set(text)
@@ -267,16 +278,18 @@ class WebLoginDialog(Dialog):
             self.busy = True
             self.open_btn.configure(state="disabled")
             self._set_result(self.tr("Opening WebView2... Complete login and 2FA in the new window."), "muted")
-            self.app.after(400, self._poll)
+            self._poll_job = self.app.after(100, self._poll)
         except Exception as exc:
             self._set_result(safe_exception(exc), "red")
 
     def _poll(self) -> None:
+        self._poll_job = None
         if self.closed or not self.exists() or not self.owns_browser:
             return
         result = self.app.browser.poll()
         if result is None:
-            self.app.after(500, self._poll)
+            # Local result-file polling only; Roblox validation keeps its own backoff.
+            self._poll_job = self.app.after(250, self._poll)
             return
         self.owns_browser = False
         self.busy = False
@@ -324,6 +337,16 @@ class WebLoginDialog(Dialog):
 
     def close(self) -> None:
         self.closed = True
+        # Tk after callbacks retain the dialog and its StringVars. Cancel them
+        # explicitly so teardown cannot run Variable.__del__ after root destroy.
+        for attribute in ("_auto_open_job", "_poll_job"):
+            job = getattr(self, attribute)
+            if job is not None:
+                try:
+                    self.app.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attribute, None)
         if self.owns_browser:
             self.app.browser.cancel()
             self.owns_browser = False

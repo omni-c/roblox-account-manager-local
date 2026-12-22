@@ -1,6 +1,6 @@
 # Roblox Account Manager (RAM) v1.0.0
 
-**First public source candidate — v1.0.0, targeting Windows x64.** Public versioning starts at `1.0.0`; internal 3.x candidates predate the GitHub repository and are not public releases. This package contains **source only**, not a certified EXE.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.0.0, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -12,6 +12,13 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 
 ## What is included in v1.0.0
 
+- Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
+- Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
+- Account backups use an explicit protected snapshot or are skipped for an invalid main file. Legacy cookie/metadata is migrated to DPAPI, unknown account fields round-trip, and a recovered legacy backup is re-encrypted before use. A valid main that cannot be protected opens read-only rather than restoring an older backup.
+- Web login helper success results accept only the current `dpapi:` envelope; legacy plaintext/base64 decryption is confined to explicit AccountStore migration.
+- Check/launch callbacks carry worker generations so stale results/progress/prompts cannot overwrite newer account state.
+- Refresh/destructive confirmations default to **No**. Activity redaction covers named cookie fields in headers/JSON and known opaque formats; unknown future formats in arbitrary free prose still require manual review before sharing.
+- Local Web login polling latency is reduced (cookie polling 0.5s; helper-result polling 250ms) without removing exact-cookie validation, DPAPI, host allowlists, backoff, or profile cleanup. This does not promise faster Roblox authentication or permanent sessions.
 - Five selectable UI languages with English fallback and preserved draft input when switching languages.
 - Five built-in themes: Midnight, Catppuccin, Light, Forest, and Sunset.
 - Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
@@ -50,7 +57,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 
 ## Install and first run
 
-**The current package contains source only. No v1.0.0 EXE or EXE SHA-256 sidecar is included.**
+**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.0.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
@@ -86,9 +93,9 @@ See [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) for the JSON schema, code API
 
 - Data directory: `%LOCALAPPDATA%\RobloxAccountManager\`.
 - Files include `accounts.json`, `settings.json`, backups, local assets, and optional custom themes.
-- Cookies and maintenance metadata are encrypted using DPAPI for the current Windows user. Frozen builds do not fall back to plaintext storage.
+- Cookies and maintenance metadata are encrypted using DPAPI for the current Windows user. Frozen builds do not fall back to plaintext storage. New backups require an explicit protected snapshot; invalid main files never replace a known-good backup.
 - Maintenance metadata is bound to the exact cookie with a SHA-256 fingerprint inside the encrypted payload.
-- Credentialed requests use exact HTTPS Roblox host allowlists. Cookies, tickets, CSRF tokens, and client assertions are redacted from Activity/exported logs.
+- Credentialed requests use exact HTTPS Roblox host allowlists. Cookies, tickets, CSRF tokens, and client assertions are redacted from Activity/exported logs. Redaction is defensive: arbitrary future cookie formats in free prose cannot be recognized reliably, so review every export before sharing.
 - Web login uses a separate helper process; cookies are not passed on its command line. Temporary WebView profiles/results are cleaned up.
 - RAM has no telemetry or crash-report upload in this source. Activity logs stay local unless you explicitly export them.
 
@@ -141,7 +148,7 @@ docs/                       Customization, i18n, and release guides
 
 ## Verification and release
 
-See [VERIFICATION.md](VERIFICATION.md) for exact commands, test counts, clean-copy diffs, artifact hashes, and untested boundaries. See [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before tagging a release. Do not describe mocks, Wine, or a `--version` check as proof of a live Roblox fix.
+See [VERIFICATION.md](VERIFICATION.md) for exact commands, test coverage, and untested boundaries. Exact clean-replay results and artifact hashes belong to a separate hash-specific delivery guide. See [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before tagging a release. Do not describe mocks, Wine, or a `--version` check as proof of a live Roblox fix.
 
 ## Contributing and security
 

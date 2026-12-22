@@ -179,6 +179,12 @@ def _error_text(*values: object) -> str:
 def _outcome(validation: ValidationResult, fallback_cookie: str,
              refresh: ApiResult, refresh_succeeded: bool,
              original_cookie: str) -> MaintenanceResult:
+    if getattr(validation, "cookie_ambiguous", False):
+        return MaintenanceResult(
+            "unknown", cookie=None,
+            error=_error_text(validation.error, refresh.error, "Ambiguous cookie scope; validation stopped."),
+            http_status=validation.http_status or refresh.status,
+        )
     raw_candidate = validation.rotated_cookie or validation.validated_cookie or fallback_cookie
     malformed_candidate = False
     try:
@@ -250,6 +256,12 @@ def maintain_session(api: RobloxAPI, cookie: str) -> MaintenanceResult:
     except Exception as exc:
         refreshed = ApiResult(False, error=safe_exception(exc))
 
+    if getattr(refreshed, "cookie_ambiguous", False):
+        return MaintenanceResult(
+            "unknown", cookie=None,
+            error=_error_text(refreshed.error, "Ambiguous cookie scope; maintenance stopped."),
+            http_status=refreshed.status,
+        )
     candidate = (refreshed.value if refreshed.ok and refreshed.value else "") or refreshed.rotated_cookie
     probe_cookie = candidate or original
     try:

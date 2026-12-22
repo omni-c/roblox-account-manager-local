@@ -132,13 +132,32 @@ def get_config_dir() -> Path:
 
 
 def redact_text(value: object, limit: int = 600) -> str:
-    """Loại cookie/ticket/CSRF khỏi log và exception trước khi hiển thị/lưu."""
+    """Redact credentials in named contexts and known opaque formats.
+
+    Roblox can change the cookie format without notice, so named cookie fields
+    are redacted regardless of value shape. Arbitrary future formats in free
+    prose cannot be identified reliably; only known opaque forms are covered
+    there. This avoids both plaintext leaks in structured diagnostics and
+    indiscriminate redaction of ordinary prose.
+    """
     text = "" if value is None else str(value)
+    cookie_key = r"(?:cookie|cookie_enc|cookie_meta_enc|\.ROBLOSECURITY)"
     patterns = [
         (r"_\|WARNING:[^\s;\"'<>]+", "<redacted-cookie>"),
-        (r"(?i)\.ROBLOSECURITY=([^\s;\"'<>]+)", ".ROBLOSECURITY=<redacted-cookie>"),
+        # Quoted JSON/header values may contain spaces and escaped quotes.
+        (rf"(?i)({cookie_key}[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")",
+         r"\1<redacted-cookie>\3"),
+        (rf"(?i)({cookie_key}[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')",
+         r"\1<redacted-cookie>\3"),
         (r"(?i)(clientAssertion[\"']?\s*[:=]\s*\")((?:\\.|[^\"\\])*)(\")", r"\1<redacted>\3"),
         (r"(?i)(clientAssertion[\"']?\s*[:=]\s*')((?:\\.|[^'\\])*)(')", r"\1<redacted>\3"),
+        (r"(?i)(\.ROBLOSECURITY\s*[:=]\s*)([^\s,;\"'<>}]+)",
+         r"\1<redacted-cookie>"),
+        # Unquoted names include Cookie/Set-Cookie headers and cookie=... .
+        # Do not consume the .ROBLOSECURITY name before its own pattern runs.
+        ((r"(?i)(\b(?:cookie|cookie_enc|cookie_meta_enc)\s*[:=]\s*)"
+          r"(?!\.ROBLOSECURITY\b)([^\s,;\"'<>}]+)"),
+         r"\1<redacted-cookie>"),
         (r"(?i)(rbx-authentication-ticket|x-csrf-token)(\s*[:=]\s*)([^\s,;\"'<>]+)", r"\1\2<redacted>"),
         (r"(?i)(gameinfo:)([^+\s]+)", r"\1<redacted-ticket>"),
         (r"(?i)(placelauncherurl:)([^+\s]+)", r"\1<redacted-url>"),
@@ -148,6 +167,13 @@ def redact_text(value: object, limit: int = 600) -> str:
     ]
     for pattern, replacement in patterns:
         text = re.sub(pattern, replacement, text)
+    # Keep the known prefix in the same match; an optional prefix can otherwise
+    # be skipped by the regex engine and leaked before the replacement.
+    text = re.sub(
+        r"(?i)(?<![A-Za-z0-9_])(?:GgIQAQ\.[A-F0-9]{40,}|[A-F0-9]{40,})(?![A-Za-z0-9_])",
+        "<redacted-cookie>",
+        text,
+    )
     return text[:limit]
 
 
@@ -408,7 +434,14 @@ class SimpleCrypto:
 # Atomic storage + backup, không ghi đè file hỏng một cách âm thầm
 # ---------------------------------------------------------------------------
 
-def _atomic_write_bytes(path: Path, data: bytes, backup: bool = False) -> None:
+def _atomic_write_bytes(path: Path, data: bytes, backup: bool = False,
+                        backup_data: bytes | None = None) -> None:
+    """Atomically replace ``path`` and optionally write an explicit snapshot.
+
+    The caller decides whether a backup is safe and supplies its exact bytes.
+    This low-level writer never reads/copies the previous file: doing so could
+    turn readable but invalid JSON or legacy plaintext into a new backup.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_name = ""
     try:
@@ -418,15 +451,9 @@ def _atomic_write_bytes(path: Path, data: bytes, backup: bool = False) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if backup and path.exists():
-            # Không thay backup tốt bằng file hỏng. Backup cũng phải được ghi atomic;
-            # lỗi backup của một file main hợp lệ sẽ dừng save thay vì mất recovery point.
-            try:
-                previous = path.read_bytes()
-                json.loads(previous.decode("utf-8"))
-            except Exception:
-                previous = None
-            if previous is not None:
-                _atomic_write_bytes(path.with_suffix(path.suffix + ".bak"), previous)
+            if backup_data is None:
+                raise ValueError("An explicit backup snapshot is required")
+            _atomic_write_bytes(path.with_suffix(path.suffix + ".bak"), backup_data)
         for attempt in range(3):
             try:
                 os.replace(temp_name, str(path))
@@ -509,11 +536,14 @@ class AccountStore:
             except Exception as exc:
                 raise StorageError(f"Could not save settings: {safe_exception(exc)}") from exc
 
-    def _read_account_file(self, path: Path) -> list:
+    def _read_account_list(self, path: Path) -> list:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
             raise ValueError("accounts.json must contain a list")  # noqa: TRY004
-        accounts = [normalize_account(item) for item in raw]
+        return [normalize_account(item) for item in raw]
+
+    def _read_account_file(self, path: Path) -> list:
+        accounts = self._read_account_list(path)
         seen = set()
         for acc in accounts:
             if acc["id"] in seen:
@@ -521,17 +551,60 @@ class AccountStore:
             seen.add(acc["id"])
         return accounts
 
+    @staticmethod
+    def _serialize_accounts(accounts: list) -> bytes:
+        return json.dumps(accounts, ensure_ascii=False, indent=2).encode("utf-8")
+
+    def _protect_account_secrets(self, accounts: list) -> bool:
+        """Migrate every legacy credential field; return whether bytes changed."""
+        changed = False
+        for acc in accounts:
+            for field_name in ("cookie_enc", "cookie_meta_enc"):
+                stored = acc.get(field_name, "")
+                if not stored or not self.crypto.needs_migration(stored):
+                    continue
+                # Legacy decrypt is deliberately confined to this storage
+                # migration path. Web/helper transport has a stricter policy.
+                encrypted = self.crypto.encrypt(self.crypto.decrypt(stored))
+                if (not isinstance(encrypted, str)
+                        or self.crypto.needs_migration(encrypted)):
+                    raise SecurityError("Credential protection did not produce DPAPI data.")
+                acc[field_name] = encrypted
+                changed = True
+        return changed
+
+    def _migrate_loaded_accounts(self, path: Path, accounts: list) -> list:
+        """Re-encrypt a recovered legacy file without creating another backup."""
+        protected = [dict(acc) for acc in accounts]
+        if self._protect_account_secrets(protected):
+            _atomic_write_bytes(path, self._serialize_accounts(protected))
+        return protected
+
     def load_accounts(self) -> list:
         with self._lock:
             main_error: Exception = ValueError("accounts.json could not be read")
             try:
-                return self._read_account_file(self.accounts_path)
+                accounts = self._read_account_file(self.accounts_path)
             except FileNotFoundError as exc:
                 main_error = exc
                 if not self.backup_path.exists():
                     return []
             except Exception as exc:
                 main_error = exc
+            else:
+                # A readable, valid main is newer evidence than its backup. If
+                # protection/migration fails, never silently substitute older
+                # accounts or label the valid main as corrupt evidence.
+                try:
+                    return self._migrate_loaded_accounts(self.accounts_path, accounts)
+                except Exception as exc:
+                    self.read_only = True
+                    self.warning = (
+                        "Could not protect the valid accounts.json. The app opened in "
+                        "read-only mode to avoid overwriting data or restoring an older "
+                        f"backup. Restore protection and restart the app. Details: {safe_exception(exc)}"
+                    )
+                    return []
             # Main thiếu/hỏng nhưng backup còn đọc được: recover, không coi là danh sách rỗng.
             try:
                 accounts = self._read_account_file(self.backup_path)
@@ -543,15 +616,16 @@ class AccountStore:
                         evidence = f" The corrupt file was preserved at {corrupt_copy.name}."
                     except Exception:
                         evidence = " Could not copy the corrupt file; the original was left unchanged."
+                accounts = self._migrate_loaded_accounts(self.backup_path, accounts)
                 reason = "missing" if not self.accounts_path.exists() else "corrupt"
                 self.warning = f"accounts.json was {reason}; restored from backup.{evidence}"
                 return accounts
-            except Exception:
+            except Exception as exc:
                 self.read_only = True
                 self.warning = (
-                    "Could not read accounts.json or its backup. The app opened in read-only mode "
-                    "to avoid overwriting data. Restore the file and restart the app. "
-                    f"Details: {safe_exception(main_error)}"
+                    "Could not read or protect accounts.json and its backup. The app opened "
+                    "in read-only mode to avoid overwriting data. Restore the file and restart "
+                    f"the app. Main: {safe_exception(main_error)} Backup: {safe_exception(exc)}"
                 )
                 return []
 
@@ -559,21 +633,50 @@ class AccountStore:
         with self._lock:
             if self.read_only:
                 raise StorageError(self.warning or "Storage is in read-only mode.")
-            serializable = []
-            seen_ids = set()
-            for original in accounts:
-                acc = normalize_account(original)
-                if acc["id"] in seen_ids:
-                    raise StorageError("Duplicate internal account ID; saving stopped.")
-                seen_ids.add(acc["id"])
-                stored = acc.get("cookie_enc", "")
-                if stored and self.crypto.needs_migration(stored):
-                    # Giải mã legacy rồi bắt buộc ghi lại DPAPI; lỗi sẽ dừng save.
-                    acc["cookie_enc"] = self.crypto.encrypt(self.crypto.decrypt(stored))
-                serializable.append(acc)
-            data = json.dumps(serializable, ensure_ascii=False, indent=2).encode("utf-8")
             try:
-                _atomic_write_bytes(self.accounts_path, data, backup=True)
+                serializable = []
+                seen_ids = set()
+                for original in accounts:
+                    acc = normalize_account(original)
+                    if acc["id"] in seen_ids:
+                        raise StorageError("Duplicate internal account ID; saving stopped.")
+                    seen_ids.add(acc["id"])
+                    serializable.append(acc)
+                self._protect_account_secrets(serializable)
+                data = self._serialize_accounts(serializable)
+            except StorageError:
+                raise
+            except Exception as exc:
+                raise StorageError(f"Could not protect accounts: {safe_exception(exc)}") from exc
+
+            # Snapshot and skip are separate decisions. Invalid main evidence is
+            # never copied over a known-good backup; protection errors on a
+            # valid main fail the save before either file is replaced.
+            write_backup = False
+            backup_data = b""
+            if self.accounts_path.exists():
+                try:
+                    previous_accounts = self._read_account_list(self.accounts_path)
+                except OSError as exc:
+                    raise StorageError(
+                        f"Could not read the existing accounts file: {safe_exception(exc)}",
+                    ) from exc
+                except Exception:
+                    previous_accounts = None
+                if previous_accounts is not None:
+                    try:
+                        self._protect_account_secrets(previous_accounts)
+                        backup_data = self._serialize_accounts(previous_accounts)
+                        write_backup = True
+                    except Exception as exc:
+                        raise StorageError(
+                            f"Could not protect the accounts backup: {safe_exception(exc)}",
+                        ) from exc
+            try:
+                _atomic_write_bytes(
+                    self.accounts_path, data,
+                    backup=write_backup, backup_data=backup_data,
+                )
             except Exception as exc:
                 raise StorageError(f"Could not save accounts.json: {safe_exception(exc)}") from exc
 
@@ -581,6 +684,14 @@ class AccountStore:
 # ---------------------------------------------------------------------------
 # HTTP/API Roblox
 # ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class _CookieReplacementState:
+    replacement: str | None = None
+    invalidated: bool = False
+    expires_at: str = ""
+    ambiguous: bool = False
+
 
 @dataclass
 class HttpResult:
@@ -603,20 +714,28 @@ class HttpResult:
         values = self.header_all(name)
         return values[0] if values else ""
 
+    def _response_cookie_state(self) -> _CookieReplacementState:
+        return _cookie_replacement_state(self.headers, self.url)
+
     @property
     def response_rotated_cookie(self) -> str | None:
         """Rotation in this response only, excluding rotations carried by retries."""
-        return extract_rotated_cookie(self.headers)
+        return self._response_cookie_state().replacement
 
     @property
     def response_cookie_invalidated(self) -> bool:
-        """Whether Roblox deleted or expired the session cookie in this response."""
-        return _cookie_replacement(self.headers)[1]
+        """Whether an unambiguous, applicable header deleted the session cookie."""
+        return self._response_cookie_state().invalidated
+
+    @property
+    def response_cookie_ambiguous(self) -> bool:
+        """Whether conflicting/malformed scope prevents a safe cookie decision."""
+        return self._response_cookie_state().ambiguous
 
     @property
     def response_cookie_expires_at(self) -> str:
         """UTC expiry attached to this response's session Set-Cookie, if any."""
-        return _cookie_replacement_details(self.headers)[2]
+        return self._response_cookie_state().expires_at
 
     @property
     def rotated_cookie_expires_at(self) -> str:
@@ -648,6 +767,8 @@ class ValidationResult:
     # invalidation evidence during this chain. A rejected replacement must not
     # expire an unprobed older cookie merely because both share one result.
     rejected_cookies: tuple[str, ...] = ()
+    # Keep last to preserve the existing positional constructor order.
+    cookie_ambiguous: bool = False
 
     def __post_init__(self) -> None:
         if self.status == "valid" and not self.user:
@@ -734,6 +855,9 @@ class ApiResult:
     cookie_invalidated: bool = False
     # Expiry of rotated_cookie/value when supplied by the final response.
     cookie_expires_at: str = ""
+    # Conflicting/malformed cookie scope is inconclusive, not proof of expiry.
+    # Keep this last to preserve the legacy positional constructor order.
+    cookie_ambiguous: bool = False
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -741,66 +865,180 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _cookie_replacement_details(headers: Iterable) -> tuple[str | None, bool, str]:
-    """Return ``(replacement, invalidated, expires_at)`` for session Set-Cookie.
+@dataclass(frozen=True)
+class _CookieCandidate:
+    scope: tuple[str, bool, str]
+    replacement: str | None = None
+    invalidated: bool = False
+    expires_at: str = ""
+    malformed: bool = False
 
-    The cookie name is anchored and case-sensitive; a similarly named cookie
-    cannot become a credential. Empty/deleted values, Max-Age <= 0 and past
-    Expires are explicit invalidation evidence. Max-Age takes precedence over
-    Expires as required by RFC 6265. Malformed values remain inconclusive and
-    are never sent or saved. Expiry is returned as a UTC ISO timestamp.
+    def semantic(self) -> tuple:
+        return self.replacement, self.invalidated, self.expires_at, self.malformed
+
+
+def _default_cookie_path(request_path: str) -> str:
+    if not request_path.startswith("/") or request_path.count("/") == 1:
+        return "/"
+    return request_path.rsplit("/", 1)[0] or "/"
+
+
+def _cookie_path_matches(request_path: str, cookie_path: str) -> bool:
+    if request_path == cookie_path:
+        return True
+    if not request_path.startswith(cookie_path):
+        return False
+    return cookie_path.endswith("/") or request_path[len(cookie_path):].startswith("/")
+
+
+def _cookie_domain_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def _cookie_replacement_state(headers: Iterable, url: str = "") -> _CookieReplacementState:
+    """Resolve session Set-Cookie headers without order-dependent ambiguity.
+
+    Only headers applicable to the HTTPS request's Domain/Path participate.
+    Identical duplicates in one scope are safe. Different values, deletion versus
+    rotation, malformed applicable values, or multiple applicable scopes are
+    inconclusive. The caller must not turn that state into expiry or a save.
     """
     items = headers.items() if hasattr(headers, "items") else headers
+    session_headers = []
     for key, value in items:
-        if key.lower() != "set-cookie":
+        if str(key).lower() != "set-cookie":
             continue
-        match = re.match(r"^\s*\.ROBLOSECURITY=([^;]*)", str(value))
-        if not match:
+        parts = str(value).split(";")
+        name, separator, _candidate = parts[0].partition("=")
+        if name.strip() == COOKIE_NAME:
+            session_headers.append((separator, parts))
+    if not session_headers:
+        return _CookieReplacementState()
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        request_path = parsed.path or "/"
+    except Exception:
+        return _CookieReplacementState(ambiguous=True)
+    if (parsed.scheme != "https" or host not in _CREDENTIAL_HOSTS
+            or not request_path.startswith("/")):
+        return _CookieReplacementState(ambiguous=True)
+
+    now = datetime.now(UTC)
+    applicable = []
+    for separator, parts in session_headers:
+        if not separator:
+            return _CookieReplacementState(ambiguous=True)
+        candidate = parts[0].partition("=")[2].strip()
+        attributes = {}
+        malformed_attributes = False
+        for attribute in parts[1:]:
+            key, has_value, attribute_value = attribute.strip().partition("=")
+            key = key.strip().lower()
+            if key in attributes and key in {"domain", "path", "max-age", "expires"}:
+                # Last-attribute-wins would make scope/deletion depend on header
+                # text order. Unknown extension attributes remain ignorable.
+                return _CookieReplacementState(ambiguous=True)
+            attributes[key] = attribute_value.strip() if has_value else ""
+
+        domain_attribute = attributes.get("domain", "").strip()
+        host_only = not domain_attribute
+        domain = host if host_only else domain_attribute.lstrip(".").lower().rstrip(".")
+        # Never accept a parent/public suffix or an unrelated Domain. Host-only
+        # cookies remain distinct from Domain cookies in the scope key.
+        if not domain or (domain != "roblox.com" and not domain.endswith(".roblox.com")):
             continue
-        candidate = match.group(1).strip()
-        max_age = re.search(r"(?i)(?:^|;)\s*Max-Age\s*=\s*\"?(-?\d+)\"?", str(value))
-        expires = re.search(r"(?i)(?:^|;)\s*Expires\s*=\s*([^;]+)", str(value))
-        now = datetime.now(UTC)
-        max_age_seconds: int | None = None
-        if max_age:
-            try:
-                max_age_seconds = int(max_age.group(1))
-            except ValueError:
-                max_age_seconds = None
+        if not host_only and not _cookie_domain_matches(host, domain):
+            continue
+        path_attribute = attributes.get("path", "").strip()
+        cookie_path = (
+            path_attribute if path_attribute.startswith("/")
+            else _default_cookie_path(request_path)
+        )
+        if not _cookie_path_matches(request_path, cookie_path):
+            continue
+
+        max_age_seconds = None
+        max_age = attributes.get("max-age")
+        if max_age is not None:
+            normalized_age = max_age.strip()
+            if (len(normalized_age) >= 2 and normalized_age[0] == normalized_age[-1]
+                    and normalized_age[0] in {"\"", "'"}):
+                normalized_age = normalized_age[1:-1]
+            if re.fullmatch(r"-?\d+", normalized_age):
+                try:
+                    max_age_seconds = int(normalized_age)
+                except ValueError:
+                    malformed_attributes = True
+            else:
+                malformed_attributes = True
         expires_at = ""
         expired = False
         if max_age_seconds is not None:
             if max_age_seconds <= 0:
                 expired = True
             else:
-                expires_at = (now + timedelta(seconds=max_age_seconds)).isoformat(timespec="seconds")
-        elif expires:
+                try:
+                    expires_at = (now + timedelta(seconds=max_age_seconds)).isoformat(timespec="seconds")
+                except OverflowError:
+                    expires_at = ""
+        elif "expires" in attributes:
+            raw_expires = attributes["expires"].strip()
+            if not raw_expires:
+                malformed_attributes = True
+            else:
+                try:
+                    moment = email.utils.parsedate_to_datetime(raw_expires)
+                    if moment.tzinfo is None:
+                        moment = moment.replace(tzinfo=UTC)
+                    moment = moment.astimezone(UTC)
+                    expired = moment <= now
+                    expires_at = moment.isoformat(timespec="seconds")
+                except (TypeError, ValueError, OverflowError):
+                    malformed_attributes = True
+
+        invalidated = bool(
+            not candidate or candidate.lower() in {"deleted", "logout", "loggedout"} or expired
+        )
+        replacement = None
+        # A comma is not a cookie-octet and can indicate two combined headers.
+        # Never reinterpret that ambiguous value as one credential.
+        malformed = malformed_attributes or "," in candidate
+        if invalidated:
+            expires_at = ""
+        else:
             try:
-                moment = email.utils.parsedate_to_datetime(expires.group(1).strip())
-                if moment.tzinfo is None:
-                    moment = moment.replace(tzinfo=UTC)
-                moment = moment.astimezone(UTC)
-                expired = moment <= now
-                expires_at = moment.isoformat(timespec="seconds")
-            except (TypeError, ValueError, OverflowError):
-                pass
-        if (not candidate or candidate.lower() in {"deleted", "logout", "loggedout"}
-                or expired):
-            return None, True, ""
-        try:
-            return normalize_cookie(candidate), False, expires_at
-        except CookieError:
-            return None, False, ""
-    return None, False, ""
+                replacement = normalize_cookie(candidate)
+            except CookieError:
+                malformed = True
+        applicable.append(_CookieCandidate(
+            (domain, host_only, cookie_path), replacement, invalidated, expires_at, malformed,
+        ))
+
+    if not applicable:
+        return _CookieReplacementState()
+    if len({entry.scope for entry in applicable}) != 1:
+        return _CookieReplacementState(ambiguous=True)
+    first = applicable[0]
+    if first.malformed or any(entry.semantic() != first.semantic() for entry in applicable[1:]):
+        return _CookieReplacementState(ambiguous=True)
+    return _CookieReplacementState(
+        first.replacement, first.invalidated, first.expires_at,
+    )
 
 
-def _cookie_replacement(headers: Iterable) -> tuple[str | None, bool]:
-    replacement, invalidated, _expires_at = _cookie_replacement_details(headers)
+def _cookie_replacement_details(headers: Iterable, url: str = "") -> tuple[str | None, bool, str]:
+    state = _cookie_replacement_state(headers, url)
+    return state.replacement, state.invalidated, state.expires_at
+
+
+def _cookie_replacement(headers: Iterable, url: str = "") -> tuple[str | None, bool]:
+    replacement, invalidated, _expires_at = _cookie_replacement_details(headers, url)
     return replacement, invalidated
 
 
-def extract_rotated_cookie(headers: Iterable) -> str | None:
-    return _cookie_replacement(headers)[0]
+def extract_rotated_cookie(headers: Iterable, url: str = "") -> str | None:
+    return _cookie_replacement(headers, url)[0]
 
 
 def _host_allowed(url: str, cookie: str | None, extra_hosts: Iterable[str] = ()) -> bool:
@@ -916,7 +1154,8 @@ class RobloxAPI:
             attempt_cookie = kwargs.get("cookie")
             result = self._request(method, url, **kwargs)
             result.request_cookie = attempt_cookie
-            rotation = result.response_rotated_cookie
+            ambiguous = result.response_cookie_ambiguous
+            rotation = None if ambiguous else result.response_rotated_cookie
             if rotation:
                 carried_rotation = rotation
                 carried_expiry = result.response_cookie_expires_at
@@ -927,7 +1166,8 @@ class RobloxAPI:
                 result.cookie_update = carried_rotation
                 result.cookie_expiry_update = carried_expiry
             retryable = (
-                not result.response_cookie_invalidated
+                not ambiguous
+                and not result.response_cookie_invalidated
                 and (result.status == 0 or result.status in {408, 429, 500, 502, 503, 504})
             )
             if not retryable or attempt + 1 >= attempts:
@@ -945,6 +1185,8 @@ class RobloxAPI:
 
     def _validate_endpoint(self, url: str, cookie: str) -> tuple[HttpResult, dict | None, str]:
         result = self._retry("GET", url, cookie=cookie)
+        if result.response_cookie_ambiguous:
+            return result, None, "Cookie replacement scope is ambiguous; state is inconclusive."
         if result.response_cookie_invalidated:
             if url == IDENTITY_URL:
                 return result, None, "expired"
@@ -981,6 +1223,12 @@ class RobloxAPI:
         for _round in range(max(1, max_rounds)):
             result = self.validate_cookie(current)
             latest = result
+            if getattr(result, "cookie_ambiguous", False):
+                # A later ambiguous response invalidates the safety of chasing
+                # any rotation carried by an earlier retry.
+                result.rotated_cookie = None
+                result.cookie_expires_at = ""
+                return result
             candidate = result.rotated_cookie or result.validated_cookie or current
             try:
                 candidate = normalize_cookie(candidate)
@@ -1020,6 +1268,11 @@ class RobloxAPI:
         primary_url = IDENTITY_URL
         fallback_url = LEGACY_VALIDATION_URL
         primary, user, error = self._validate_endpoint(primary_url, original)
+        if primary.response_cookie_ambiguous:
+            return ValidationResult(
+                "unknown", primary.status, None, error,
+                cookie_ambiguous=True,
+            )
         tested_cookie = primary.request_cookie or original
         rotation = primary.rotated_cookie
         primary_expiry = primary.rotated_cookie_expires_at
@@ -1060,6 +1313,11 @@ class RobloxAPI:
         if transient or primary.status in (404, 405) or "parse" in error.lower():
             current_cookie = rotation or original
             fallback, fallback_user, fallback_error = self._validate_endpoint(fallback_url, current_cookie)
+            if fallback.response_cookie_ambiguous:
+                return ValidationResult(
+                    "unknown", fallback.status or primary.status, None,
+                    fallback_error or error, cookie_ambiguous=True,
+                )
             fallback_tested = fallback.request_cookie or current_cookie
             fallback_rotation = fallback.rotated_cookie
             combined_rotation = fallback_rotation or rotation
@@ -1098,6 +1356,12 @@ class RobloxAPI:
         )
         token = result.header("x-csrf-token").strip()
         rotated = result.rotated_cookie
+        if result.response_cookie_ambiguous:
+            return ApiResult(
+                False, status=result.status,
+                error="Cookie replacement scope is ambiguous; CSRF state is inconclusive.",
+                rotated_cookie=rotated, cookie_ambiguous=True,
+            )
         if result.response_cookie_invalidated:
             return ApiResult(
                 False, status=result.status,
@@ -1136,6 +1400,8 @@ class RobloxAPI:
                 headers=request_headers, data=data,
             )
             result.request_cookie = current_cookie
+            if result.response_cookie_ambiguous:
+                return result, latest_rotation, current_cookie
             if result.response_cookie_invalidated:
                 return result, latest_rotation, current_cookie
             rotation = result.response_rotated_cookie
@@ -1162,6 +1428,12 @@ class RobloxAPI:
             headers={"Referer": REFERER_URL, "Accept": "application/json"},
         )
         rotated = result.rotated_cookie
+        if result.response_cookie_ambiguous:
+            return ApiResult(
+                False, status=result.status,
+                error="client-assertion: cookie replacement scope is ambiguous; state is inconclusive.",
+                rotated_cookie=rotated, cookie_ambiguous=True,
+            )
         if result.response_cookie_invalidated:
             return ApiResult(
                 False, status=result.status,
@@ -1206,6 +1478,11 @@ class RobloxAPI:
             return ApiResult(False, error=str(exc))
 
         assertion_result = self.get_client_assertion(current_cookie)
+        if assertion_result.cookie_ambiguous:
+            return ApiResult(
+                False, status=assertion_result.status, error=assertion_result.error,
+                rotated_cookie=assertion_result.rotated_cookie, cookie_ambiguous=True,
+            )
         if assertion_result.cookie_invalidated:
             return ApiResult(
                 False, status=assertion_result.status, error=assertion_result.error,
@@ -1238,6 +1515,12 @@ class RobloxAPI:
         if ticket_rotation:
             latest_rotation = ticket_rotation
         current_cookie = newest_cookie
+        if last.response_cookie_ambiguous:
+            return ApiResult(
+                False, status=last.status,
+                error="authentication-ticket: cookie replacement scope is ambiguous; state is inconclusive.",
+                rotated_cookie=latest_rotation, cookie_ambiguous=True, warnings=tuple(warnings),
+            )
         ticket = last.header("rbx-authentication-ticket").strip()
         raw_auth_error = _is_auth_error(last)
         auth_rejected = assertion_rejected or raw_auth_error
@@ -1287,6 +1570,12 @@ class RobloxAPI:
             headers={"Referer": REFERER_URL},
             data=b"",
         )
+        if last.response_cookie_ambiguous:
+            return ApiResult(
+                False, status=last.status,
+                error="Cookie replacement scope is ambiguous during rotation maintenance; state is inconclusive.",
+                rotated_cookie=latest_rotation, cookie_ambiguous=True,
+            )
         final_rotation = last.response_rotated_cookie
         raw_auth_error = _is_auth_error(last)
         if last.response_cookie_invalidated:
@@ -1328,6 +1617,12 @@ class RobloxAPI:
             headers={"Referer": REFERER_URL},
             data=b"",
         )
+        if last.response_cookie_ambiguous:
+            return ApiResult(
+                False, status=last.status,
+                error="Cookie replacement scope is ambiguous during refresh; renewal is unconfirmed.",
+                rotated_cookie=latest_rotation, cookie_ambiguous=True,
+            )
         final_rotation = last.response_rotated_cookie
         tested_cookie = last.request_cookie or original_cookie
         raw_auth_error = _is_auth_error(last)
@@ -1926,6 +2221,10 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
 
     def apply_validation(validation: ValidationResult) -> ValidationResult:
         nonlocal user, auth_error, cookie_validated, rejected_cookies
+        if getattr(validation, "cookie_ambiguous", False):
+            auth_error = False
+            cookie_validated = False
+            return validation
         probe_cookie = current_cookie
         accept_rotated(validation.rotated_cookie)
         if validation.ok:
@@ -1958,10 +2257,15 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
             getattr(result, "auth_rejected", False)
             or getattr(result, "auth_error", False)
             or getattr(result, "cookie_invalidated", False)
+            or getattr(result, "cookie_ambiguous", False)
             or result.status == 401
         )
 
     def confirm_rejection(result: ApiResult) -> ValidationResult:
+        if getattr(result, "cookie_ambiguous", False):
+            return ValidationResult(
+                "unknown", result.status, None, result.error, cookie_ambiguous=True,
+            )
         # Use the newest rotation for the probe, never the rejected older cookie.
         accept_rotated(result.rotated_cookie)
         validation = validate_latest_cookie(api, current_cookie)
@@ -1995,6 +2299,11 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
         auth_error = False
         cookie_validated = False
         result = api.refresh_session(current_cookie)
+        if getattr(result, "cookie_ambiguous", False):
+            return False, stage_detail(
+                "refresh", result.status,
+                result.error or "Ambiguous cookie scope; refresh stopped.",
+            ), "refresh_failed", "refresh", result.status
         accept_rotated(result.rotated_cookie)
         if needs_confirmation(result):
             confirmation = confirm_rejection(result)
@@ -2053,6 +2362,12 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
         nonlocal auth_error
         report("ticket", f"{request.account_name}: requesting client assertion and authentication ticket...")
         result = api.get_auth_ticket(current_cookie)
+        if getattr(result, "cookie_ambiguous", False):
+            auth_error = False
+            report_warnings(result)
+            return result, ValidationResult(
+                "unknown", result.status, None, result.error, cookie_ambiguous=True,
+            )
         accept_rotated(result.rotated_cookie)
         confirmation = None
         if needs_confirmation(result):
