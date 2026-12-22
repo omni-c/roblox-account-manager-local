@@ -108,6 +108,7 @@ from .ui_kit import (
     draw_caps_link,
     draw_logo_mark,
     paint_backdrop,
+    pill_buttons,
     tracked,
 )
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
@@ -767,6 +768,11 @@ class App(tk.Tk):
             colour="#3E4B79", anchor="e",
         )
         self._hero_link_items = [first, second]
+
+    def _localize_pills(self) -> None:
+        """PillButton draws its own text, so localize_tree cannot reach it."""
+        for pill in pill_buttons():
+            pill.localize(self.translator)
 
     def _hero_greeting(self) -> str:
         hour = time.localtime().tm_hour
