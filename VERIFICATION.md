@@ -20,6 +20,20 @@ maintainer. The hash in the release is the authoritative artifact identity: veri
 Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
 public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
 
+## v1.3.0 release evidence (measured, 2026-12-22)
+
+| Item | Value |
+| --- | --- |
+| Source commit | `Expect the matched client first in the session list` (branch head tagged `v1.3.0`) |
+| CI run (push) | `51101684071` — compile, Ruff, version `1.3.0`, full suite, secret scan: success |
+| Release run (tag) | `51102059960` — build, `--version` gate, gates, packaging, publish: success |
+| `RobloxAccountManager.exe` | 22,433,929 bytes |
+| `RAM-1.3.0-windows-x64.zip` | 22,205,147 bytes |
+| `RAM-1.3.0-windows-x64.exe.sha256` | 92 bytes |
+| `RAM-1.3.0-source.zip` | 302,416 bytes |
+
+The sidecar hash itself could not be read back from this sandbox (`release-assets.githubusercontent.com` returned `EOF`), so it is **not** quoted here. Verify a downloaded EXE against the `.sha256` from the same release with `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256`. Sizes are metadata from the release API, not a hash.
+
 ## v1.3.0 delta (unverified on real Roblox)
 
 What the tests do cover:
