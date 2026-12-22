@@ -18,6 +18,7 @@ from .customization import (
 
 # Soft gradients per theme name; ui_kit draws them behind the hero surfaces.
 THEME_GRADIENTS = {
+    "sam": ("#DFE7FB", "#E9EEFB", "#D7E2FA"),
     "aurora": ("#FDEFF6", "#F1E9FF", "#E6F3FF"),
     "light": ("#F3F6FB", "#EDF3FA", "#E8F1FB"),
     "sunset": ("#1B1218", "#251820", "#30202B"),
@@ -34,6 +35,17 @@ def theme_gradient(name: str) -> tuple[str, str, str]:
 
 
 THEMES = {
+    # "Sam" — Milkinside-style glass blue: near-black navy type on white glass
+    # cards, royal-blue accent, soft periwinkle canvas. Pairs with the deep blue
+    # petal backdrop painted by ui_kit.paint_backdrop for the hero/welcome card.
+    "sam": {
+        "label": "Sam (glass blue)",
+        "bg": "#E9EEFB", "sidebar": "#F5F8FF", "panel": "#FFFFFF",
+        "panel_alt": "#EDF2FE", "input": "#F8FAFF", "border": "#D3DEF6",
+        "text": "#050A2E", "muted": "#5C688F", "accent": "#1E4DC6",
+        "accent_hover": "#2B5BE0", "on_accent": "#FFFFFF", "green": "#0F9D63",
+        "red": "#D6455D", "amber": "#B4912B", "purple": "#6C5CE7",
+    },
     # Graphite is intentionally neutral: dark gray surfaces with a restrained
     # slate accent, rather than the previous high-saturation navy/cyan panels.
     "midnight": {

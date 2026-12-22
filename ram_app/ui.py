@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -96,8 +97,19 @@ from .sessions import (
     terminate,
 )
 from .sessions import summarize as summarize_sessions
-from .theme import THEMES, ThemeManager, theme_gradient
-from .ui_kit import GradientCanvas, PillButton, RoundCard, gradient_color, pill_buttons
+from .theme import THEMES, ThemeManager
+from .ui_kit import (
+    SAM_BACKDROP,
+    SAM_CARD,
+    SAM_INK,
+    GlassCard,
+    PillButton,
+    RoundCard,
+    draw_caps_link,
+    draw_logo_mark,
+    paint_backdrop,
+    tracked,
+)
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
 from .workflow import (
     OUTCOME_SIGNED_IN,
@@ -173,7 +185,9 @@ class App(tk.Tk):
         self.session_refreshing = False
         self._sessions_timer = None
         self._sessions_primed = False
-        self.hero_subtitle = ""
+        self._hero_state = None
+        self.hero_stats = ()
+        self.welcome_overlay = None
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -460,6 +474,7 @@ class App(tk.Tk):
         self.show_page(self.current_page)
         self.localize_tree(self)
         self._localize_pills()
+        self._refresh_hero(force=True)
         if not self._sessions_primed:
             self._sessions_primed = True
             self.after(800, self.refresh_sessions)
@@ -559,6 +574,8 @@ class App(tk.Tk):
         )
         self.language_box.pack(side="left", padx=(0, 6), pady=14)
         self.language_box.bind("<<ComboboxSelected>>", self._language_changed)
+        self.help_btn = ModernButton(controls, "?", self.show_welcome, c, "panel", True)
+        self.help_btn.pack(side="left", padx=(0, 6), pady=14)
         theme_label = self.theme.available_themes()[self.theme.name]["label"]
         self.theme_btn = ModernButton(controls, f"Theme: {theme_label}",
                                       self.cycle_theme, c, "panel", True)
@@ -677,35 +694,79 @@ class App(tk.Tk):
         self.refresh_log_text()
 
     # ------------------------------------------------------------------
-    # Hero banner (pastel gradient + one-click actions)
+    # Hero — the "Introducing" glass card on the blue petal backdrop
     # ------------------------------------------------------------------
     def _build_hero(self) -> None:
-        c = self.theme.colors
-        stops = theme_gradient(self.theme.name)
-        self.hero = tk.Frame(self.accounts_page, bg=c["bg"], height=110)
-        self.hero.pack(fill="x", padx=12, pady=(8, 6))
+        self.hero = tk.Frame(self.accounts_page, bg=SAM_BACKDROP[0], height=224)
+        self.hero.pack(fill="x", padx=12, pady=(8, 8))
         self.hero.pack_propagate(False)
-        self.hero_canvas = GradientCanvas(self.hero, c["bg"], stops)
+        self.hero_canvas = tk.Canvas(
+            self.hero, highlightthickness=0, bd=0, bg=SAM_BACKDROP[0],
+        )
         self.hero_canvas.pack(fill="both", expand=True)
-        blend = gradient_color(stops, 0.45)
-        self.hero_relogin = PillButton(
-            self.hero_canvas, "Re-login expired", self.relogin_expired, c, "primary", True,
-            background=blend,
-        )
-        self.hero_check = PillButton(
-            self.hero_canvas, "Check all", self.check_accounts, c, "soft", True,
-            background=blend,
-        )
-        self.hero_doctor = PillButton(
-            self.hero_canvas, "Session Doctor", self.open_session_doctor, c, "soft", True,
-            background=blend,
-        )
-        self.hero_canvas.add_overlay(self._paint_hero)
+        self.hero_canvas.bind("<Configure>", lambda _event: self._paint_hero(self.hero_canvas))
 
-    def _localize_pills(self) -> None:
-        """PillButton draws its own text, so localize_tree cannot reach it."""
-        for pill in pill_buttons():
-            pill.localize(self.translator)
+        self.hero_card = GlassCard(
+            self.hero_canvas, radius=24, pad=18, width=468, height=180,
+        )
+        body = self.hero_card.body
+        head = tk.Frame(body, bg=SAM_CARD)
+        head.pack(fill="x")
+        mark = tk.Canvas(head, width=58, height=46, bg=SAM_CARD, highlightthickness=0, bd=0)
+        mark.pack(side="left")
+        draw_logo_mark(mark, 29, 23, 38)
+        titles = tk.Frame(head, bg=SAM_CARD)
+        titles.pack(side="left", padx=(8, 0), fill="x", expand=True)
+        self.hero_title = tk.Label(
+            titles, text="", bg=SAM_CARD, fg=SAM_INK,
+            font=("Segoe UI", 13, "bold"), anchor="w",
+        )
+        self.hero_title.pack(anchor="w")
+        self.hero_subtitle_label = tk.Label(
+            titles, text="", bg=SAM_CARD, fg="#4A5578",
+            font=("Segoe UI", 8), anchor="w", justify="left",
+        )
+        self.hero_subtitle_label.pack(anchor="w")
+
+        actions = tk.Frame(body, bg=SAM_CARD)
+        actions.pack(fill="x", pady=(12, 4))
+        self.hero_relogin = PillButton(
+            actions, "Re-login expired", self.relogin_expired, self.theme.colors,
+            "ink", True, background=SAM_CARD, caps=True,
+        )
+        self.hero_relogin.pack(side="left")
+        self.hero_check = PillButton(
+            actions, "Check all", self.check_accounts, self.theme.colors,
+            "glass", True, background=SAM_CARD, caps=True,
+        )
+        self.hero_check.pack(side="left", padx=6)
+        self.hero_sessions = PillButton(
+            actions, "Sessions", lambda: self.show_page("sessions"),
+            self.theme.colors, "glass", True, background=SAM_CARD, caps=True,
+        )
+        self.hero_sessions.pack(side="left")
+
+        self.hero_links = tk.Canvas(
+            body, height=20, bg=SAM_CARD, highlightthickness=0, bd=0,
+        )
+        self.hero_links.pack(fill="x")
+        self.hero_links.bind("<Configure>", lambda _event: self._draw_hero_links())
+        self._hero_link_items = []
+        self._draw_hero_links()
+
+    def _draw_hero_links(self) -> None:
+        canvas = self.hero_links
+        canvas.delete("all")
+        first = draw_caps_link(
+            canvas, 0, 10, self.tr("Session Doctor"), self.open_session_doctor,
+            colour="#3E4B79", anchor="w",
+        )
+        width = canvas.winfo_width() if canvas.winfo_width() > 4 else 300
+        second = draw_caps_link(
+            canvas, width, 10, self.tr("Activity log"), lambda: self.show_page("activity"),
+            colour="#3E4B79", anchor="e",
+        )
+        self._hero_link_items = [first, second]
 
     def _hero_greeting(self) -> str:
         hour = time.localtime().tm_hour
@@ -716,28 +777,32 @@ class App(tk.Tk):
         return self.tr("Good evening")
 
     def _paint_hero(self, canvas) -> None:
-        c = self.theme.colors
         width = max(1, canvas.winfo_width())
         height = max(1, canvas.winfo_height())
-        if width <= 4:
+        if width <= 4 or height <= 4:
             return
-        canvas.create_text(
-            26, height * 0.36, text=self._hero_greeting(), anchor="w",
-            fill=c["text"], font=self.theme.font(16, True),
-        )
-        canvas.create_text(
-            26, height * 0.66, text=self.hero_subtitle, anchor="w",
-            fill=c["muted"], font=self.theme.font(9),
-        )
-        for index, button in enumerate(
-            (self.hero_relogin, self.hero_check, self.hero_doctor),
-        ):
-            canvas.create_window(
-                width - 22, 14 + index * 32, anchor="ne", window=button,
+        canvas.delete("all")
+        paint_backdrop(canvas, width, height)
+        canvas.create_window(26, height / 2, anchor="w", window=self.hero_card)
+        if width < 720:
+            return
+        stats = getattr(self, "hero_stats", ())
+        if not stats:
+            return
+        base_x = width - 30 - 72 * (len(stats) - 1)
+        for index, (label, value) in enumerate(stats):
+            x = base_x + index * 72
+            canvas.create_text(
+                x, height * 0.40, text=str(value), fill="#FFFFFF",
+                font=("Segoe UI", 21, "bold"), anchor="w",
+            )
+            canvas.create_text(
+                x, height * 0.40 + 24, text=tracked(label.upper()), fill="#C0CDE4",
+                font=("Segoe UI", 7, "bold"), anchor="w",
             )
 
     def _refresh_hero(self, force: bool = False) -> None:
-        """Rebuild the hero subtitle only when it changed (gradients cost paint)."""
+        """Update the hero copy/stat block only when something actually changed."""
         if not hasattr(self, "hero_canvas"):
             return
         total = len(self.accounts)
@@ -745,17 +810,61 @@ class App(tk.Tk):
         expired = sum(account.get("status") == "expired" for account in self.accounts)
         running = len(self.sessions_rows)
         fingerprint = self.network_fingerprint()
-        parts = [
+        subtitle = "   ·   ".join((
             self.tr("{count} accounts", count=total),
-            self.tr("{count} valid", count=valid),
-            self.tr("{count} expired", count=expired),
             self.tr("{count} running", count=running),
             f"net {fingerprint}" if fingerprint else "net ?",
-        ]
-        subtitle = "   ·   ".join(parts)
-        if force or subtitle != self.hero_subtitle:
-            self.hero_subtitle = subtitle
-            self.hero_canvas.redraw()
+        ))
+        stats = (
+            (self.tr("valid"), valid),
+            (self.tr("expired"), expired),
+            (self.tr("open"), running),
+        )
+        state = (self._hero_greeting(), subtitle, stats)
+        if not force and state == getattr(self, "_hero_state", None):
+            return
+        self._hero_state = state
+        self.hero_title.configure(text=state[0])
+        self.hero_subtitle_label.configure(text=subtitle)
+        self.hero_stats = stats
+        self._draw_hero_links()
+        self._paint_hero(self.hero_canvas)
+
+    # ------------------------------------------------------------------
+    # Welcome card (the reference shot, as a real window)
+    # ------------------------------------------------------------------
+    def show_welcome(self) -> None:
+        existing = getattr(self, "welcome_overlay", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    return
+            except tk.TclError:
+                pass
+        from .welcome import WelcomeOverlay
+        self.welcome_overlay = WelcomeOverlay(
+            self, self.theme.colors, translator=self.translator,
+            on_start=self._welcome_start, on_signin=self._welcome_signin,
+            on_repo=self._open_project_page, on_close=self._welcome_closed,
+        )
+
+    def _welcome_start(self) -> None:
+        self.show_page("accounts")
+        self.toast(self.tr("Welcome aboard — pick an account when you are ready"))
+
+    def _welcome_signin(self) -> None:
+        self.open_web_login("add")
+
+    def _welcome_closed(self) -> None:
+        self.welcome_overlay = None
+
+    def _open_project_page(self) -> None:
+        url = "https://github.com/omni-c/roblox-account-manager-local"
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            self.log(f"Could not open {url}: {safe_exception(exc)}", "warning")
 
     # ------------------------------------------------------------------
     # Running sessions page
@@ -1071,6 +1180,7 @@ class App(tk.Tk):
         self.update_account_rows()
         self._render_sessions()
         self._localize_pills()
+        self._draw_hero_links()
         self._refresh_hero(force=True)
         self.status_message.configure(text=self.tr("Ready"))
         self.save_settings(self.settings)
@@ -1188,23 +1298,9 @@ class App(tk.Tk):
             self._doctor_refresh_after = self.after(delay, self._run_doctor_refresh)
         except tk.TclError:
             self._doctor_refresh_after = None
-        self.sessions_rows: list = []
-        self.session_cards: dict = {}
-        self.session_signature: tuple = ()
-        self.session_refreshing = False
-        self._sessions_timer = None
-        self._sessions_primed = False
-        self.hero_subtitle = ""
 
     def _run_doctor_refresh(self) -> None:
         self._doctor_refresh_after = None
-        self.sessions_rows: list = []
-        self.session_cards: dict = {}
-        self.session_signature: tuple = ()
-        self.session_refreshing = False
-        self._sessions_timer = None
-        self._sessions_primed = False
-        self.hero_subtitle = ""
         if self._closing:
             return
         for dialog in list(self._dialogs.values()):

@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.3.0
+# Roblox Account Manager (RAM) v1.4.0
 
-**Current source candidate — v1.3.0 — a pastel "aurora" dashboard (pill navigation, gradient hero, rounded cards) plus a Running sessions page that shows which Roblox clients are open on this PC, on top of the v1.2.1 egress guard, smart Re-login/Launch and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
+**Current source candidate — v1.4.0 — a "glass blue" dashboard in the style of the Milkinside *Sam* widget (deep blue petal backdrop, light glass cards, dark pill CTAs, letter-spaced micro labels) with an *Introducing RAM* welcome card, plus the Running sessions page, on top of the v1.2.1 egress guard and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,11 +10,13 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.3.0
+## What is included in v1.4.0
 
-- **Aurora dashboard:** pill-shaped sidebar, a gradient hero banner with the greeting, live counters (`accounts · valid · expired · running · net <code>`) and one-click *Re-login expired* / *Check all* / *Session Doctor*, plus rounded white cards for the account list, details and the new pages. Everything is drawn with plain Tk canvases — no PIL, no bundled images, and every older theme keeps the same layout.
+- **"Sam"-style glass blue design:** the Accounts page now opens on the reference composition — a deep navy → royal-blue backdrop with soft folded petals, and a light glass card carrying the ribbon mark, a greeting, live counters and three actions (*Re-login expired* in a near-black pill, *Check all* and *Sessions* in white glass pills), with letter-spaced micro links to *Session Doctor* and the *Activity log*. Live stat blocks (`valid / expired / open`) sit on the backdrop.
+- **Introducing RAM welcome card:** the same composition as a real window — frameless, draggable, closes with ✕ or Esc, and offers *Get started* (back to Accounts) and *Sign in* (opens the Web login flow) plus a *Visit the repo* link. Reopen it any time from the **?** button in the header; it is not auto-shown, so it never interrupts a session check.
+- **Everything is still plain Tk:** the glass card is a canvas-painted rounded surface with layered shadow rings, the petals are dithered ovals, and the mark is drawn with smoothed lines. No Pillow, no bundled imagery, no new dependency; older themes keep the layout and simply swap the palette.
 - **Running sessions** (new sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
-- **Six built-in themes now (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** Aurora is the default for a fresh install; an untouched `midnight` install is moved to Aurora once (`ui_rev` in `settings.json`) and the theme button still cycles back.
+- **Seven built-in themes (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* is the default for a fresh install; an untouched `midnight`/`aurora` install is moved to Sam once (`ui_rev` in `settings.json`) and the theme button still cycles back.
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
 - **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
@@ -25,7 +27,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - Refresh/destructive confirmations default to **No**. Activity redaction covers named cookie fields in headers/JSON and known opaque formats; unknown future formats in arbitrary free prose still require manual review before sharing.
 - Local Web login polling latency is reduced (cookie polling 0.5s; helper-result polling 250ms) without removing exact-cookie validation, DPAPI, host allowlists, backoff, or profile cleanup. This does not promise faster Roblox authentication or permanent sessions.
 - Five selectable UI languages with English fallback and preserved draft input when switching languages.
-- Six built-in themes: Aurora, Midnight, Catppuccin, Light, Forest, and Sunset.
+- Seven built-in themes: Sam (glass blue), Aurora, Midnight, Catppuccin, Light, Forest, and Sunset.
 - Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
 - Optional locally imported PNG logo/header images, with file-signature, path, size, and pixel-dimension checks.
 - Configurable accent color, font family/size, button style/padding, and animation speed.
@@ -69,6 +71,20 @@ RAM does not promise the impossible. It does six concrete things:
 Recommended routine: pick one stable network for Roblox, sign in there (preferably through RAM's Web login so no browser keeps a competing copy), never use the same cookie in two places at once, and when you must move networks, use **Session Doctor → Re-login all expired**.
 
 The fingerprint is read from the local routing table only (a UDP `connect()` sends no packet). If an ISP re-numbers the public IP without changing the network adapter, RAM cannot see it — rely on **Last verified** in Details/Session Doctor in that case.
+
+## The design language
+
+v1.4.0 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
+
+| Piece | How it is made in Tk |
+| --- | --- |
+| Backdrop | `ui_kit.paint_backdrop()` — navy → royal-blue gradient plus dithered ovals and rim arcs that read as folded 3D petals. |
+| Glass card | `ui_kit.GlassCard` — a canvas-painted rounded surface ringed by four darkening shadow polygons (no Gaussian blur in Tk), with a normal Frame in `.body`. |
+| Dark / white pills | `PillButton(kind="ink" | "glass", caps=True)` — the near-black primary and the white secondary, with letter-spaced upper-case labels. |
+| Ribbon mark | `ui_kit.draw_logo_mark()` — three smoothed lines with a shadow offset for the glass bevel. |
+| Micro links | `ui_kit.draw_caps_link()` — letter-spaced caps text items with hover cursor and click binding. |
+
+Because Tk has no alpha channel, translucency is faked: stipple patterns for the petals, layered polygons for the shadow, and a light `#EFF2FC` card instead of real glass. Nothing here is a screenshot — it is drawn at runtime, so it stays sharp at any window size and needs no asset files.
 
 ## Running sessions — what is open right now
 
@@ -163,7 +179,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.3.0
+1.4.0
 ```
 
 On Linux with a virtual display, the local source checks are:

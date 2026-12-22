@@ -221,14 +221,15 @@ class PillButton(tk.Canvas):
     ``config``, ``cget("text")``, ``state``, ``command`` and ``set_colors``.
     """
 
-    KINDS = ("primary", "soft", "ghost", "danger")
+    KINDS = ("primary", "soft", "ghost", "danger", "ink", "glass")
 
     def __init__(self, parent, text: str, command=None, colors: dict | None = None,
                  kind: str = "primary", small: bool = False, background: str | None = None,
-                 width: int | None = None, **kwargs):
+                 width: int | None = None, caps: bool = False, **kwargs):
         self.colors = dict(colors or {})
         self.kind = kind if kind in self.KINDS else "primary"
         self.small = bool(small)
+        self.caps = bool(caps)
         self._text = str(text or "")
         self._source_text = self._text
         self._command = command
@@ -253,8 +254,22 @@ class PillButton(tk.Canvas):
         _PILLS.add(self)
 
     # -- painting ------------------------------------------------------
+    def _display_text(self) -> str:
+        """Caps labels are letter-spaced the way the reference widget does it."""
+        if self.caps:
+            return tracked(self._text.upper())
+        return self._text
+
     def _palette(self) -> tuple[str, str, str]:
         c = self.colors
+        if self.kind == "ink":
+            return (SAM_INK, SAM_INK, "#FFFFFF") if self._state != "disabled" else (
+                "#3A4260", "#3A4260", "#C9D1E8",
+            )
+        if self.kind == "glass":
+            fill = "#F3F6FE" if self._hover and self._state != "disabled" else "#FFFFFF"
+            text = SAM_INK if self._state != "disabled" else "#8A93B0"
+            return fill, "#D7E0F5", text
         if self._state == "disabled":
             fill = c.get("panel_alt", "#EDEAF5")
             return fill, fill, c.get("muted", "#8B879B")
@@ -284,11 +299,12 @@ class PillButton(tk.Canvas):
         self.configure(width=width, height=self._height)
 
     def _measure_text(self) -> int:
+        text = self._display_text()
         try:
             import tkinter.font as tkfont
-            return int(tkfont.Font(font=self._font).measure(self._text))
+            return int(tkfont.Font(font=self._font).measure(text))
         except Exception:  # noqa: BLE001 - measurement is cosmetic only
-            return max(40, len(self._text) * 7)
+            return max(40, len(text) * 7)
 
     def redraw(self) -> None:
         self.delete("all")
@@ -301,7 +317,7 @@ class PillButton(tk.Canvas):
             width=0 if fill == outline else 1,
         )
         self.create_text(
-            width / 2, height / 2, text=self._text, fill=text_colour,
+            width / 2, height / 2, text=self._display_text(), fill=text_colour,
             font=self._font, anchor="center",
         )
 
@@ -393,13 +409,176 @@ class PillButton(tk.Canvas):
 
 __all__ = [
     "FALLBACK_GRADIENT",
+    "SAM_BACKDROP",
+    "SAM_CARD",
+    "SAM_INK",
+    "SAM_LINK",
+    "GlassCard",
     "GradientCanvas",
     "PillButton",
     "RoundCard",
+    "draw_caps_link",
+    "draw_logo_mark",
     "gradient_color",
     "hex_to_rgb",
     "mix",
+    "paint_backdrop",
     "pill_buttons",
     "rgb_to_hex",
     "rounded_points",
+    "tracked",
 ]
+
+# ---------------------------------------------------------------------------
+# "Sam" glass-blue art direction (Milkinside-style widget, v1.4.0)
+#
+# Tk cannot blur, so the look is built from layered shapes: a deep navy -> royal
+# blue backdrop, big dithered "petals" that read as soft folds, and light glass
+# cards with concentric shadow rings instead of a Gaussian shadow.
+# ---------------------------------------------------------------------------
+SAM_BACKDROP = ("#01040F", "#020B60", "#1E4DC6")
+SAM_CARD = "#EFF2FC"
+SAM_CARD_EDGE = "#FFFFFF"
+SAM_INK = "#050A2E"
+SAM_LINK = "#3E4B79"
+SAM_PETALS = (
+    (-0.34, -0.46, 0.52, 0.72, "#1E4DC6", "gray25"),
+    (0.18, -0.62, 1.06, 0.54, "#2E63C9", "gray25"),
+    (-0.38, 0.32, 0.46, 1.30, "#5A99D3", "gray25"),
+    (0.44, 0.22, 1.28, 1.22, "#1E4DC6", "gray12"),
+    (-0.12, -0.22, 0.72, 0.92, "#628BB2", "gray12"),
+    (0.54, -0.38, 1.22, 0.56, "#A1AED3", "gray12"),
+    (-0.26, 0.54, 0.36, 1.16, "#C0CDE4", "gray12"),
+    (0.28, 0.44, 0.98, 1.08, "#5A99D3", "gray12"),
+)
+SAM_SHADOW_RINGS = ("#071044", "#050C33", "#030822", "#010514")
+
+
+def tracked(text: str, spacing: int = 1) -> str:
+    """Fake letter-spacing for the uppercase micro labels of the design."""
+    words = str(text or "").split(" ")
+    gap = " " * (2 + max(0, spacing))
+    padded = [(" " * max(0, spacing)).join(word) if len(word) > 1 else word for word in words]
+    return gap.join(padded)
+
+
+def paint_backdrop(canvas, width: int, height: int, stops=None) -> None:
+    """Deep blue gradient with soft folded "petals" (the shot's 3D ribbon flower)."""
+    if width <= 2 or height <= 2:
+        return
+    colours = list(stops or SAM_BACKDROP) or list(SAM_BACKDROP)
+    bands = max(24, height // 3)
+    for index in range(bands):
+        ratio = index / max(1, bands - 1)
+        colour = gradient_color(colours, ratio)
+        top = index * height / bands
+        canvas.create_rectangle(0, top, width, top + height / bands + 1,
+                                fill=colour, outline=colour)
+    for left, top, right, bottom, colour, stipple in SAM_PETALS:
+        canvas.create_oval(
+            left * width, top * height, right * width, bottom * height,
+            fill=colour, outline="", stipple=stipple,
+        )
+    # Bright rim arcs: the folds catch light on one edge only.
+    canvas.create_arc(
+        -0.20 * width, -0.30 * height, 0.62 * width, 0.58 * height,
+        start=200, extent=110, style="arc", outline="#C0CDE4", width=2,
+    )
+    canvas.create_arc(
+        0.30 * width, 0.10 * height, 1.10 * width, 1.05 * height,
+        start=20, extent=120, style="arc", outline="#A1AED3", width=2,
+    )
+    canvas.create_oval(
+        -0.18 * width, -0.55 * height, 0.42 * width, 0.18 * height,
+        fill="#FFFFFF", outline="", stipple="gray12",
+    )
+
+
+def draw_logo_mark(canvas, centre_x: float, centre_y: float, size: float,
+                   colour: str = "#F8FAFF", shade: str = "#C6D4F2") -> None:
+    """The glassy ribbon mark: a soft shadowed S-route with a lighter bevel."""
+    half = max(6.0, size / 2)
+    points = (
+        centre_x - half * 0.72, centre_y - half * 0.42,
+        centre_x + half * 0.52, centre_y - half * 0.42,
+        centre_x + half * 0.52, centre_y + half * 0.04,
+        centre_x - half * 0.52, centre_y + half * 0.04,
+        centre_x - half * 0.52, centre_y + half * 0.48,
+        centre_x + half * 0.72, centre_y + half * 0.48,
+    )
+    width = max(3, int(size * 0.22))
+    canvas.create_line(
+        *[value + (2 if index % 2 else 0) for index, value in enumerate(points)],
+        fill="#8FA6D8", width=width, capstyle="round", joinstyle="round",
+        smooth=True, splinesteps=12,
+    )
+    canvas.create_line(
+        *points, fill=colour, width=max(2, width - 2), capstyle="round",
+        joinstyle="round", smooth=True, splinesteps=12,
+    )
+    canvas.create_line(
+        *points[:6], fill=shade, width=max(1, width // 4), capstyle="round",
+        joinstyle="round", smooth=True, splinesteps=12,
+    )
+
+
+def draw_caps_link(canvas, x: float, y: float, text: str, command=None,
+                   colour: str = SAM_LINK, font=("Segoe UI", 7, "bold"),
+                   anchor: str = "center") -> int:
+    """Uppercase tracked link drawn on a canvas; returns the text item id."""
+    item = canvas.create_text(
+        x, y, text=tracked(text.upper()), fill=colour, font=font, anchor=anchor,
+    )
+    if callable(command):
+        canvas.tag_bind(item, "<Button-1>", lambda _event: command())
+        canvas.tag_bind(item, "<Enter>", lambda _event: canvas.configure(cursor="hand2"))
+        canvas.tag_bind(item, "<Leave>", lambda _event: canvas.configure(cursor=""))
+    return item
+
+
+class GlassCard(tk.Frame):
+    """Light glass surface with a faked soft shadow, for the blue backdrops."""
+
+    def __init__(self, parent, radius: int = 26, pad: int = 20,
+                 fill: str = SAM_CARD, width: int | None = None,
+                 height: int | None = None, **kwargs):
+        self.radius = max(0, int(radius))
+        self.pad = max(0, int(pad))
+        self.fill = fill
+        kwargs.setdefault("bg", SAM_INK)
+        kwargs.setdefault("highlightthickness", 0)
+        kwargs.setdefault("bd", 0)
+        super().__init__(parent, **kwargs)
+        if width and height:
+            self.configure(width=width, height=height)
+            self.pack_propagate(False)
+            self.grid_propagate(False)
+        self.canvas = tk.Canvas(self, highlightthickness=0, bd=0, bg=SAM_INK)
+        self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        self.body = tk.Frame(self, bg=fill, highlightthickness=0, bd=0)
+        self.body.pack(fill="both", expand=True, padx=self.pad, pady=self.pad)
+        self.bind("<Configure>", lambda _event: self.redraw())
+
+    def redraw(self) -> None:
+        width = self.winfo_width()
+        height = self.winfo_height()
+        if width <= 4 or height <= 4:
+            return
+        self.canvas.delete("card")
+        inset = self.radius * 0.35
+        for order, colour in enumerate(reversed(SAM_SHADOW_RINGS)):
+            spread = (len(SAM_SHADOW_RINGS) - order) * 2
+            self.canvas.create_polygon(
+                rounded_points(
+                    spread, spread + 4, width - spread, height - spread + 4,
+                    self.radius + spread * 0.5,
+                ),
+                smooth=True, splinesteps=24, fill=colour, outline="", tags="card",
+            )
+        self.canvas.create_polygon(
+            rounded_points(inset, inset, width - inset, height - inset, self.radius),
+            smooth=True, splinesteps=28, fill=self.fill, outline=SAM_CARD_EDGE,
+            width=1, tags="card",
+        )
+        self.canvas.lower()
+        self.body.lift()

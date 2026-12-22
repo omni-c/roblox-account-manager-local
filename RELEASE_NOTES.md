@@ -1,56 +1,51 @@
-# Roblox Account Manager v1.3.0 — the dashboard redesign and a Running sessions page
+# Roblox Account Manager v1.4.0 — the "Sam" glass-blue redesign
 
-v1.3.0 is a look-and-feel release with one new feature. Nothing about cookie
-validation, launch or the egress guard changed; the same rules from v1.2.1 still
-apply, including "keep one VPN exit IP and Re-login instead of Launch when the
-network code changes".
+v1.4.0 rebuilds the look around one reference: the *Sam* agent-widget shot by
+Milkinside (deep blue, one glass card, one dark pill, letter-spaced micro type).
+Behaviour is unchanged — cookie validation, the egress guard, Re-login, launch
+and the Running sessions page all work exactly as in v1.3.0.
 
-## New look: the aurora dashboard
+## What the new face is made of
 
-- **Pill navigation** on the left — *Accounts*, *Sessions*, *Activity* — instead of
-  three flat rows.
-- **Gradient hero banner** on the Accounts page: greeting, live counters
-  (`accounts · valid · expired · running · net <code>`) and three one-click
-  actions — *Re-login expired*, *Check all*, *Session Doctor*.
-- **Rounded cards** for the account list, details and the new page, on a soft
-  pastel background.
-- Everything is drawn with plain Tk canvases (`ram_app/ui_kit.py`): **no Pillow,
-  no bundled images, no new dependency**, and every older theme keeps the new
-  layout. The hero gradient follows the theme, and a custom theme without a
-  gradient falls back to the default one instead of an unpainted banner.
-- **Aurora is the default for a fresh install.** An existing install that never
-  touched its theme moves from `midnight` to `aurora` once (`ui_rev` in
-  `settings.json`); the theme button still cycles back, and a theme you chose
-  yourself is never overridden again.
+| Piece | Implementation (all plain Tk) |
+| --- | --- |
+| Navy → royal-blue backdrop with folded petals | `ui_kit.paint_backdrop()`: gradient bands, dithered ovals, two bright rim arcs |
+| Light glass card | `ui_kit.GlassCard`: rounded canvas surface + four darkening shadow polygons |
+| Near-black primary pill | `PillButton(kind="ink", caps=True)` |
+| White secondary pill | `PillButton(kind="glass", caps=True)` |
+| Ribbon mark | `ui_kit.draw_logo_mark()` |
+| Letter-spaced caps links | `ui_kit.draw_caps_link()` / `ui_kit.tracked()` |
 
-## New page: Running sessions
+No Pillow, no bundled images, no new dependency — and Tk cannot blur, so the
+shadow is four stacked polygons and the petals are stipple patterns rather than
+translucent glass.
 
-Sidebar → **Sessions** answers "which Roblox clients are open on this PC?"
+## Where you see it
 
-- Reads `tasklist /fo csv /nh` on Windows (`ps` elsewhere) on a worker thread,
-  keeping only `RobloxPlayerBeta`, `RobloxPlayerLauncher` and `RobloxPlayer`;
-  `RobloxStudioBeta` and unrelated processes are ignored.
-- Each row: PID, image name, uptime, working set, and the account it belongs to —
-  matched **only** through the `last_pid` RAM recorded when it launched that
-  account. Anything else is *Unknown account* rather than a guess.
-- Refreshes every four seconds while the page is open and stops when you leave
-  it. Rows are rebuilt only when the PID set changes, so hovering and scrolling
-  do not jump.
-- **Check session** asks Roblox whether the matched account's cookie still works.
-- **End client** / **End all** ask first, then `taskkill /PID … /T /F`
-  (`kill -TERM` elsewhere), and show the OS error verbatim when Windows refuses.
-  A successful end clears the stale `last_pid`; the account and its encrypted
-  cookie are not deleted.
+- **Accounts page:** the hero is the reference composition as a working panel —
+  the glass card carries the greeting, `accounts · running · net <code>`, an
+  *ink* pill (*Re-login expired*), two *glass* pills (*Check all*, *Sessions*),
+  and micro links to *Session Doctor* / *Activity log*. Three stat blocks
+  (`valid / expired / open`) sit on the petals.
+- **New “Introducing RAM” card:** the same shot as its own window — frameless,
+  draggable, ✕/Esc to close, *Get started* (back to Accounts), *Sign in* (opens
+  the Web login flow), *Visit the repo*. Reopen it from the **?** button in the
+  header. It never opens itself, so it cannot interrupt a check or a login.
+- **Every page:** the new `sam` palette (near-black navy type on white glass,
+  royal-blue accent, periwinkle canvas) is the default for fresh installs.
 
-> An open client is **not** proof that its cookie is still valid — a client can
-> keep running after Roblox already ended the session. The page says so; *Check
-> session* is the step that actually asks Roblox.
+## Theme migration
 
-## Everything from v1.2.1 is still here
+An untouched `midnight` or `aurora` install moves to `sam` **once**
+(`ui_rev` 2 in `settings.json`). Pick any theme afterwards — the choice sticks,
+and the header theme button still cycles Sam → Aurora → Midnight → … → custom.
 
-Egress guard before launch, the always-visible `net <hash>` code, smart Re-login,
-smart Launch retry, Session Doctor, DPAPI storage, redacted Activity log, five
-languages, JSON-only custom themes — unchanged.
+## Fixed in this build
+
+- **Session Doctor no longer wipes the running-sessions state.** The v1.3.0
+  state initialiser was accidentally duplicated inside the debounced doctor
+  refresh, clearing `sessions_rows` / `session_cards` / `session_signature` and
+  the refresh timer on every doctor repaint. It now lives only in `__init__`.
 
 ## Verify before you trust it
 
@@ -58,15 +53,12 @@ languages, JSON-only custom themes — unchanged.
 python -m compileall -q main.py web_login_helper.py ram_app tests
 python -m ruff check .
 python -m unittest discover -s tests
-python main.py --version   :: expect 1.3.0
+python main.py --version   :: expect 1.4.0
 ```
 
-Windows CI runs exactly those gates, and the release workflow rebuilds the EXE on
-`windows-latest`, compares its `--version` with `ram_app.core.VERSION`, then
-publishes the EXE, its SHA-256 sidecar, a Windows ZIP and a source archive.
-
-Check the hash of the EXE you downloaded against the `.sha256` sidecar from the
-**same** release:
+CI runs those gates on `windows-latest` with a real Tk display, and the release
+workflow rebuilds the EXE, compares its `--version` with `ram_app.core.VERSION`,
+then publishes the EXE, its SHA-256 sidecar, a Windows ZIP and a source archive.
 
 ```powershell
 Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256
@@ -74,9 +66,9 @@ Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256
 
 ## Boundaries
 
-- The tests use fake `tasklist`/`ps`/`taskkill` runners. They do not prove that a
-  specific Windows machine lets RAM terminate a client, that Roblox ends a
-  session when a client dies, or that a VPN keeps its IP.
-- The screenshots-free UI is verified by Tk tests (page wiring, card reuse,
-  confirmation flow, language switch), not by pixel comparison with a design.
+- Fidelity is by construction, not by image diff: there is no screenshot
+  comparison test, and Tk offers no anti-aliased blur/alpha, so petals and
+  shadows are approximations of the reference.
+- Tk tests cover the welcome card, the hero and the sessions page on a real
+  display; they do not prove how it looks on your specific monitor or scaling.
 - The binary is not code-signed; Windows SmartScreen may warn.

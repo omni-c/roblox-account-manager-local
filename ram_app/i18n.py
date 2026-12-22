@@ -884,6 +884,64 @@ RUNNING_TRANSLATIONS = {
     },
 }
 
+# Welcome card + hero stat vocabulary (v1.4.0).
+EN.update({
+    "valid": "valid",
+        "expired": "expired",
+        "open": "open",
+})
+
+WELCOME_TRANSLATIONS = {
+    "vi": {
+        "valid": "hợp lệ",
+        "expired": "hết hạn",
+        "open": "đang mở",
+        "Activity log": "Nhật ký hoạt động",
+        "Introducing RAM": "Giới thiệu RAM",
+        "One window for every Roblox account on this PC. Check sessions, sign in again without losing your alias, and launch the game while one fixed network keeps your cookies alive.": "Một cửa sổ cho mọi tài khoản Roblox trên máy này. Kiểm tra phiên, đăng nhập lại mà không mất bí danh, và mở game khi một đường mạng cố định giữ cookie sống.",
+        "Get started": "Bắt đầu",
+        "Sign in": "Đăng nhập",
+        "Visit the repo": "Xem mã nguồn",
+        "Welcome aboard — pick an account when you are ready": "Chào mừng — chọn một tài khoản khi bạn sẵn sàng",
+    },
+    "ja": {
+        "valid": "有効",
+        "expired": "期限切れ",
+        "open": "起動中",
+        "Activity log": "アクティビティログ",
+        "Introducing RAM": "RAMのご紹介",
+        "One window for every Roblox account on this PC. Check sessions, sign in again without losing your alias, and launch the game while one fixed network keeps your cookies alive.": "このPCのすべてのRobloxアカウントを1つの画面で。セッション確認、別名を保ったままの再ログイン、固定回線でのゲーム起動。",
+        "Get started": "はじめる",
+        "Sign in": "サインイン",
+        "Visit the repo": "リポジトリを見る",
+        "Welcome aboard — pick an account when you are ready": "ようこそ — 準備ができたらアカウントを選択してください",
+    },
+    "ko": {
+        "valid": "유효",
+        "expired": "만료",
+        "open": "실행 중",
+        "Activity log": "활동 로그",
+        "Introducing RAM": "RAM 소개",
+        "One window for every Roblox account on this PC. Check sessions, sign in again without losing your alias, and launch the game while one fixed network keeps your cookies alive.": "이 PC의 모든 Roblox 계정을 한 창에서. 세션 확인, 별명을 유지한 재로그인, 고정된 네트워크로 게임 실행.",
+        "Get started": "시작하기",
+        "Sign in": "로그인",
+        "Visit the repo": "저장소 보기",
+        "Welcome aboard — pick an account when you are ready": "환영합니다 — 준비되면 계정을 선택하세요",
+    },
+    "zh": {
+        "valid": "有效",
+        "expired": "已过期",
+        "open": "运行中",
+        "Activity log": "活动日志",
+        "Introducing RAM": "RAM 介绍",
+        "One window for every Roblox account on this PC. Check sessions, sign in again without losing your alias, and launch the game while one fixed network keeps your cookies alive.": "一个窗口管理此电脑上的所有 Roblox 账户：检查会话、保留别名的重新登录，并在固定网络下启动游戏。",
+        "Get started": "开始使用",
+        "Sign in": "登录",
+        "Visit the repo": "查看源码",
+        "Welcome aboard — pick an account when you are ready": "欢迎 — 准备好后选择一个账户",
+    },
+}
+
 CATALOGS = {"en": EN, "vi": VI, "ja": JA, "ko": KO, "zh": ZH}
 for _code, _entries in EXTRA_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
@@ -894,6 +952,8 @@ for _code, _entries in DIALOG_TRANSLATIONS.items():
 for _code, _entries in SESSION_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 for _code, _entries in RUNNING_TRANSLATIONS.items():
+    CATALOGS[_code].update(_entries)
+for _code, _entries in WELCOME_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 
 

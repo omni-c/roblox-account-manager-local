@@ -17,6 +17,7 @@ try:  # tkinter is absent from some headless Linux images
         hex_to_rgb,
         mix,
         rounded_points,
+        tracked,
     )
     TK_IMPORT_ERROR = ""
 except Exception as exc:  # pragma: no cover - depends on the machine
@@ -52,6 +53,17 @@ class ColorMathTests(unittest.TestCase):
         self.assertNotIn(middle, {"#000000", "#808080", "#ffffff"})
         # A single stop must not divide by zero.
         self.assertEqual(gradient_color(("#123456",), 0.7).lower(), "#123456")
+
+
+class TrackingTests(unittest.TestCase):
+    def test_tracked_letter_spaces_each_word(self):
+        self.assertEqual(tracked("GET STARTED"), "G E T   S T A R T E D")
+        self.assertEqual(tracked("SIGN IN"), "S I G N   I N")
+        self.assertEqual(tracked("A"), "A")
+
+    def test_tracked_keeps_single_char_words_and_empty_input(self):
+        self.assertEqual(tracked(""), "")
+        self.assertEqual(tracked("A B"), "A   B")
 
 
 class RoundedGeometryTests(unittest.TestCase):

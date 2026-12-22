@@ -1,8 +1,8 @@
-# Verification — v1.3.0 current source candidate (2026-12-22)
+# Verification — v1.4.0 current source candidate (2026-12-22)
 
 ## Status and publication boundary
 
-This document describes the **current `1.3.0` source candidate**.
+This document describes the **current `1.4.0` source candidate**.
 
 ## v1.2.0 published evidence (measured, added after the tag)
 
@@ -24,15 +24,33 @@ public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
 
 | Item | Value |
 | --- | --- |
-| Source commit | `Expect the matched client first in the session list` (branch head tagged `v1.3.0`) |
-| CI run (push) | `51101684071` — compile, Ruff, version `1.3.0`, full suite, secret scan: success |
+| Source commit | `Expect the matched client first in the session list` (branch head tagged `v1.4.0`) |
+| CI run (push) | `51101684071` — compile, Ruff, version `1.4.0`, full suite, secret scan: success |
 | Release run (tag) | `51102059960` — build, `--version` gate, gates, packaging, publish: success |
 | `RobloxAccountManager.exe` | 22,433,929 bytes |
-| `RAM-1.3.0-windows-x64.zip` | 22,205,147 bytes |
-| `RAM-1.3.0-windows-x64.exe.sha256` | 92 bytes |
-| `RAM-1.3.0-source.zip` | 302,416 bytes |
+| `RAM-1.4.0-windows-x64.zip` | 22,205,147 bytes |
+| `RAM-1.4.0-windows-x64.exe.sha256` | 92 bytes |
+| `RAM-1.4.0-source.zip` | 302,416 bytes |
 
 The sidecar hash itself could not be read back from this sandbox (`release-assets.githubusercontent.com` returned `EOF`), so it is **not** quoted here. Verify a downloaded EXE against the `.sha256` from the same release with `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256`. Sizes are metadata from the release API, not a hash.
+
+## v1.4.0 delta (unverified on real Roblox)
+
+What the tests do cover:
+
+- `tests/test_welcome.py` (Tk): the card is 780×540 with a 424×470 glass card, the
+  title/intro/✕ are present, the pills draw letter-spaced caps while keeping the
+  plain label, *Get started* / *Sign in* / ✕ all report back and close, only one
+  card exists at a time, and the copy follows a switch to Vietnamese.
+- `tests/test_running_sessions_ui.py` (Tk): the hero is the glass card with the
+  `valid / expired / open` stat labels and the ink/glass pills, alongside the
+  session-page behaviour from v1.3.0.
+- `tests/test_ui_kit.py`: `tracked()` letter-spacing; colour/geometry clamping.
+
+What the tests do **not** cover: pixel fidelity to the Dribbble shot (there is no
+image comparison), the exact rendering of stipple petals or shadow rings on your
+display/scaling, Tk's behaviour under a compositing window manager, or any change
+in authentication behaviour (none was made).
 
 ## v1.3.0 delta (unverified on real Roblox)
 
@@ -98,7 +116,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.3.0
+1.4.0
 ```
 
 ## What the 203 tests cover

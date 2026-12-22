@@ -141,9 +141,17 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app.show_page("accounts")
         self.app.update()
         self.assertTrue(self.app.hero_canvas.winfo_exists())
-        self.assertIn("accounts", self.app.hero_subtitle)
-        for pill in (self.app.hero_relogin, self.app.hero_check, self.app.hero_doctor):
+        self.assertTrue(self.app.hero_card.winfo_exists())
+        self.assertIn("accounts", self.app.hero_subtitle_label.cget("text"))
+        for pill in (self.app.hero_relogin, self.app.hero_check, self.app.hero_sessions):
             self.assertEqual(str(pill.cget("state")), "normal")
+        # The caps pills letter-space what they draw but keep the raw label.
+        self.assertEqual(self.app.hero_relogin.cget("text"), "Re-login expired")
+        self.assertEqual(
+            self.app.hero_relogin._display_text(), "R E - L O G I N   E X P I R E D",
+        )
+        self.assertEqual([label for label, _value in self.app.hero_stats],
+                         ["valid", "expired", "open"])
 
     # -- rendering -----------------------------------------------------
     def test_rows_match_accounts_and_reuse_cards(self):

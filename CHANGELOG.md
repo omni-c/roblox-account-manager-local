@@ -2,8 +2,27 @@
 
 ## Publication boundary
 
-- **v1.3.0 is the current source-candidate version** (v1.2.1, v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
+- **v1.4.0 is the current source-candidate version** (v1.3.0, v1.2.1, v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.0 — glass-blue "Sam" redesign + Introducing RAM card (2026-12-22)
+
+### Added
+
+- **"Sam" art direction** (after the Milkinside *Sam* agent-widget shot): `ui_kit.paint_backdrop()` paints a navy → royal-blue gradient with dithered petals and rim arcs; `ui_kit.GlassCard` is a light glass surface ringed by four darkening shadow polygons (Tk has no blur); `ui_kit.draw_logo_mark()` draws the ribbon mark; `ui_kit.draw_caps_link()` draws letter-spaced upper-case links; `ui_kit.tracked()` fakes letter-spacing for canvas text.
+- **New hero on the Accounts page:** the reference composition as a live panel — glass card with the mark, greeting, `accounts · running · net` line, an *ink* pill (*Re-login expired*), two *glass* pills (*Check all*, *Sessions*), micro links to *Session Doctor* / *Activity log*, and three stat blocks (`valid / expired / open`) on the backdrop.
+- **"Introducing RAM" welcome card** (`ram_app/welcome.py`): a frameless, draggable `Toplevel` with the same backdrop and card, the mark, a short introduction, *Get started* (ink) and *Sign in* (glass) pills, a *Visit the repo* caps link, and ✕/Esc to close. Opened from the new **?** header button. It is deliberately **not** auto-shown, so it cannot interrupt a check, a login window or a CI run.
+- **`sam` theme** (glass blue: near-black navy type on white glass, royal-blue accent, periwinkle canvas) is the default for a fresh install; `ui_rev` 2 moves untouched `midnight`/`aurora` installs to `sam` once, and the theme button still cycles back. Built-in themes are now Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset.
+- **`PillButton` kinds `ink` and `glass`** plus a `caps=True` mode: the near-black primary and white secondary pills of the reference, with letter-spaced labels; `cget("text")` keeps the plain label for tests and translations.
+- Translations for the new vocabulary (stat labels, hero links, welcome card) in all five catalogs.
+
+### Fixed
+
+- **Session state was being reset by Session Doctor refreshes.** The v1.3.0 state initialiser for the running-sessions page had been inserted into `_refresh_session_doctor()` and `_run_doctor_refresh()`, so every debounced doctor repaint cleared `sessions_rows`, `session_cards`, `session_signature` and the refresh timer. The block now lives only in `__init__`, and the hero state is tracked separately.
+
+### Verification boundary
+
+- Tk tests cover the welcome card (size, copy, caps labels, all three actions, language switch, single instance), the hero (glass card, stat labels, raw vs drawn pill text) and the previous sessions page behaviour. Pixel-level fidelity to the shot cannot be asserted automatically: there is no image diff, and Tk draws no true blur, so the shadow and petals are approximations.
 
 ## v1.3.0 — aurora dashboard + Running sessions (2026-12-22)
 

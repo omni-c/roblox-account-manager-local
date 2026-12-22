@@ -4,12 +4,13 @@ RAM customization is **data-only**. Theme JSON and PNG files are never evaluated
 
 ## Built-in themes
 
-`aurora`, `midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes. **Aurora** is the default for a fresh install: it is the pastel palette the v1.3.0 dashboard was drawn for.
+`sam`, `aurora`, `midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes. **Sam** is the default for a fresh install: near-black navy type on white glass cards, royal-blue accent, periwinkle canvas — the palette the v1.4.0 glass-blue dashboard was drawn for. An untouched install is migrated to it once (`ui_rev` in `settings.json`).
 
 The dashboard layout (pill navigation, gradient hero, rounded cards) is the same in every theme. The only theme-specific part is the hero gradient, chosen by `ram_app.theme.theme_gradient(name)`:
 
 | Theme | Hero gradient |
 | --- | --- |
+| sam | periwinkle → pale blue (the hero itself paints its own navy backdrop) |
 | aurora | soft pink → lavender → ice blue |
 | light | near-white → light lavender |
 | sunset | warm peach → rose |
@@ -109,6 +110,13 @@ app.apply_settings()
 | `RoundCard(parent, colors, radius=..., pad=...)` | Rounded surface with a normal `Frame` in `.body`, so ordinary widgets size the card. |
 | `PillButton(parent, text, command, colors, kind, small, background=...)` | Pill-shaped button drawn on a canvas; supports the used Button API (`configure`/`config`, `cget("text")`, `invoke`, `state`, `set_colors`) and `localize(translator)` so a language switch retranslates the drawn label. |
 | `mix`, `gradient_color`, `rounded_points`, `hex_to_rgb` | Colour and geometry helpers; out-of-range ratios and radii are clamped instead of raising. |
+| `paint_backdrop(canvas, w, h)` | The navy → royal-blue backdrop with dithered petals and rim arcs (v1.4.0 "Sam" look). |
+| `GlassCard(parent, radius, pad, width, height)` | Light glass surface with four stacked shadow polygons and a normal `.body` Frame. |
+| `PillButton(..., kind="ink"\|"glass", caps=True)` | The near-black primary and white secondary pills of the reference; `caps` letter-spaces the drawn label while `cget("text")` keeps the plain string. |
+| `draw_logo_mark(canvas, cx, cy, size)` | The ribbon mark, three smoothed lines with a shadow offset. |
+| `draw_caps_link(canvas, x, y, text, command)` / `tracked(text)` | Letter-spaced upper-case links and the letter-spacing helper. |
+
+The welcome card lives in `ram_app/welcome.py` (`WelcomeOverlay`): a frameless, draggable Toplevel built from exactly these helpers. Open it from the **?** button; it is never auto-shown.
 
 Pill buttons are canvases, so `localize_tree()` cannot reach their text; the app calls `_localize_pills()` after a language change. If you add your own pill button, keep a reference or call `ui_kit.pill_buttons()` — destroyed widgets are skipped automatically.
 

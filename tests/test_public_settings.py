@@ -56,6 +56,27 @@ class PublicSettingsTests(unittest.TestCase):
         self.assertEqual(settings["theme_overrides"], {"accent": "#a1b2c3"})
         self.assertEqual(settings["logo_png"], "")
 
+    def test_untouched_midnight_and_aurora_move_to_sam_once(self):
+        for legacy in ("midnight", "aurora"):
+            self.store.settings_path.write_text(
+                json.dumps({"theme": legacy}), encoding="utf-8",
+            )
+            settings = self.store.load_settings()
+            self.assertEqual(settings["theme"], "sam", legacy)
+            self.assertEqual(settings["ui_rev"], 2, legacy)
+
+    def test_theme_choice_is_kept_after_the_migration(self):
+        for choice in ("sam", "aurora", "midnight", "forest", "custom:mine"):
+            self.store.settings_path.write_text(
+                json.dumps({"theme": choice, "ui_rev": 2}), encoding="utf-8",
+            )
+            self.assertEqual(self.store.load_settings()["theme"], choice, choice)
+
+    def test_sam_is_a_builtin_theme(self):
+        self.store.settings_path.write_text(json.dumps({"theme": "sam"}), encoding="utf-8")
+        self.assertEqual(self.store.load_settings()["theme"], "sam")
+        self.assertEqual(DEFAULT_SETTINGS["theme"], "sam")
+
 
 if __name__ == "__main__":
     unittest.main()
