@@ -53,7 +53,7 @@ always contains the EXE, its SHA-256 sidecar, a Windows ZIP and the matching sou
 - [ ] Every local gate above passes on the exact commit to be tagged.
 - [ ] `ram_app/core.py` `VERSION`, `.github/workflows/ci.yml`, `build_exe.bat`, `README.md`, `README.vi.md` and `RELEASE_NOTES.md` all name the same version.
 - [ ] Push the tag (`git tag vX.Y.Z && git push origin vX.Y.Z`) or run the workflow manually with `workflow_dispatch`.
-- [ ] Confirm the workflow's `--version` comparison step passed (it compares the built EXE against the source version).
+- [ ] Confirm the workflow's version step passed: the onefile build has no console, so the EXE is asked to write its own `--version-out` file and that value is compared with the source.
 - [ ] Download the published EXE, run `Get-FileHash ... -Algorithm SHA256`, and compare with the published `.sha256` before announcing.
 - [ ] Only then describe the build as "built by CI"; still do not describe it as Windows/Roblox-certified.
 

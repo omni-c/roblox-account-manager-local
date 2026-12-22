@@ -33,10 +33,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Roblox Account Manager")
     parser.add_argument("--allow-insecure-dev", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="store_true")
+    # A windowed (no-console) build may have no usable stdout, so release
+    # verification can ask the binary to write its version to a file instead.
+    parser.add_argument("--version-out", metavar="PATH", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.version:
         from ram_app.core import VERSION
         print(VERSION)
+        if args.version_out:
+            try:
+                with open(args.version_out, "w", encoding="utf-8") as handle:
+                    handle.write(VERSION + "\n")
+            except OSError as exc:
+                print(f"Could not write {args.version_out}: {exc}", file=sys.stderr)
+                return 1
         return 0
 
     # Không bao giờ cho phép fallback plaintext trong frozen build.

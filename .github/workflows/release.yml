@@ -50,9 +50,18 @@ jobs:
         shell: pwsh
         run: |
           $source = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
-          $binary = (& .\dist\RobloxAccountManager.exe --version).Trim()
-          Write-Host "source=$source binary=$binary"
-          if ($binary -ne $source) { throw "Built EXE reports '$binary' but the source is '$source'" }
+          $exe = "dist\RobloxAccountManager.exe"
+          if (-not (Test-Path $exe)) { throw "PyInstaller did not produce $exe" }
+          $size = (Get-Item $exe).Length
+          if ($size -lt 5MB) { throw "EXE is suspiciously small ($size bytes)" }
+          # The onefile build has no console, so ask the binary itself to write
+          # its version; that proves the packaged code is the packaged version.
+          $out = Join-Path $env:RUNNER_TEMP "exe-version.txt"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--version", "--version-out", $out -Wait -PassThru
+          if (-not (Test-Path $out)) { throw "Built EXE did not write its version (exit $($proc.ExitCode))" }
+          $reported = (Get-Content $out -Raw).Trim()
+          Write-Host "source=$source reported=$reported size=$size exit=$($proc.ExitCode)"
+          if ($reported -ne $source) { throw "Built EXE reports '$reported' but the source is '$source'" }
 
       - name: Gates (compile, lint, full test suite)
         run: |
