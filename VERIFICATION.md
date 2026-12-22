@@ -4,6 +4,22 @@
 
 This document describes the **current `1.2.0` source candidate**.
 
+## v1.2.0 published evidence (measured, added after the tag)
+
+Release: <https://github.com/omni-c/roblox-account-manager-local/releases/tag/v1.2.0> (tag `v1.2.0`, commit `1e7ea0d`).
+
+| Check | Result |
+| --- | --- |
+| CI on `windows-latest` (`CI`, run 51088536854) | ✅ compile, Ruff, version `1.2.0`, 289 tests, secret scan |
+| Release workflow (`Release (Windows EXE + source)`, run 51088536767) | ✅ 2m08s: built the EXE, verified its self-reported `1.2.0`, ran the same gates, packaged and published |
+| Assets | `RobloxAccountManager.exe` (22,403,524 B), `RAM-1.2.0-windows-x64.exe.sha256`, `RAM-1.2.0-windows-x64.zip` (22,167,434 B), `RAM-1.2.0-source.zip` (272,355 B) |
+
+What this does **not** prove: no live Roblox request, real cookie, DPAPI store, WebView2 login, mutex/cookie
+lock or game join was performed by CI, and the EXE has not been run on a physical Windows desktop by the
+maintainer. The hash in the release is the authoritative artifact identity: verify it before running.
+Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
+public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
+
 ## v1.2.0 delta (unverified on real Roblox)
 
 - New `ram_app/workflow.py` with headless tests for queue planning/order, skip reasons, outcome classification and summary counts, plus the launch retry policy — including every case that must **not** be retried (401, ambiguous, rotated credential, rejected cookies, 429, 4xx, non-retryable codes).
