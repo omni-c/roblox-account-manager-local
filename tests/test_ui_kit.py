@@ -148,8 +148,10 @@ class RoundCardTests(unittest.TestCase):
 @HasDisplay
 class GradientCanvasTests(unittest.TestCase):
     def test_overlays_are_repainted_on_resize(self):
+        # A withdrawn root never gets a real geometry (winfo_width() == 1), so
+        # the gradient has nothing to paint; keep this one mapped.
         root = tk.Tk()
-        root.withdraw()
+        root.geometry("320x160+0+0")
         try:
             from ram_app.theme import THEMES
             colors = dict(THEMES["aurora"])

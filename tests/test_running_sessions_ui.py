@@ -66,9 +66,9 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.config_patch.start()
         # Never touch the real tasklist.exe/ps of the machine running the tests.
         self.lister = mock.patch("ram_app.ui.list_roblox_processes", return_value=[])
-        self.lister.start()
+        self.lister_mock = self.lister.start()
         self.terminate = mock.patch("ram_app.ui.terminate", return_value=(True, "Ended PID"))
-        self.terminate.start()
+        self.terminate_mock = self.terminate.start()
         from ram_app.ui import App
         self.app = App(allow_insecure_dev=True)
         crypto = FakeCrypto()
@@ -178,7 +178,7 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.assertEqual(list(self.app.session_cards), [4242])
 
     def test_refresh_runs_in_the_background(self):
-        self.lister.return_value = self.processes(5150)
+        self.lister_mock.return_value = self.processes(5150)
         self.app.show_page("sessions")
         self.assertTrue(self.pump_until(lambda: 5150 in self.app.session_cards))
         self.assertIn("1", self.app.sessions_summary.cget("text"))
@@ -190,7 +190,7 @@ class RunningSessionsUiTests(unittest.TestCase):
             self.app.update()
         ask.assert_called_once()
         self.assertIn("4242", ask.call_args[0][1])
-        self.terminate.assert_not_called()
+        self.terminate_mock.assert_not_called()
 
     def test_end_process_success_clears_the_recorded_pid(self):
         account = self.add_account("Main")
@@ -223,7 +223,7 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app._on_sessions_loaded(self.processes(11, 22))
         with mock.patch("ram_app.ui.messagebox.askyesno", return_value=True) as ask:
             self.app.end_all_sessions()
-            self.assertTrue(self.pump_until(lambda: self.terminate.call_count >= 2))
+            self.assertTrue(self.pump_until(lambda: self.terminate_mock.call_count >= 2))
         ask.assert_called_once()
         self.assertIn("2", ask.call_args[0][1])
 
