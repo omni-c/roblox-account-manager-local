@@ -1,8 +1,8 @@
-# Verification — v1.2.0 current source candidate (2026-12-22)
+# Verification — v1.2.1 current source candidate (2026-12-22)
 
 ## Status and publication boundary
 
-This document describes the **current `1.2.0` source candidate**.
+This document describes the **current `1.2.1` source candidate**.
 
 ## v1.2.0 published evidence (measured, added after the tag)
 
@@ -19,6 +19,12 @@ lock or game join was performed by CI, and the EXE has not been run on a physica
 maintainer. The hash in the release is the authoritative artifact identity: verify it before running.
 Linux/sandbox runs additionally executed 198 headless tests (core, session health, maintenance, browser,
 public settings, i18n fallback, workflow) plus compile/Ruff/import gates.
+
+## v1.2.1 delta (unverified on real Roblox)
+
+- Headless tests: `relogin_skip_reason(force=True)` opens a row that still says `valid`, while a busy row stays skipped; `ReloginQueue` honours the force set for forced rows only.
+- Tk tests: the guard's three branches (sign in first, launch anyway, cancel) and the status-bar egress code.
+- Not proven: whether a given VPN keeps one exit IP, whether Roblox is reachable through it, or whether a reported `401` came from an egress change. CI makes no live Roblox request.
 
 ## v1.2.0 delta (unverified on real Roblox)
 
@@ -67,7 +73,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.2.0
+1.2.1
 ```
 
 ## What the 203 tests cover

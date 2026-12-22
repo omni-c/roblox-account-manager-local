@@ -1,8 +1,8 @@
-# Core authentication and launch notes — v1.2.0
+# Core authentication and launch notes — v1.2.1
 
-Date: 2026-12-22 (v1.2.0); authentication core first documented 2026-12-21. This describes the Python implementation in `ram_app/core.py`, `ram_app/session_maintenance.py` and their UI/helper consumers. It is **not evidence that a particular affected account has been repaired or that the reported root cause is known**.
+Date: 2026-12-22 (v1.2.1); authentication core first documented 2026-12-21. This describes the Python implementation in `ram_app/core.py`, `ram_app/session_maintenance.py` and their UI/helper consumers. It is **not evidence that a particular affected account has been repaired or that the reported root cause is known**.
 
-**v1.2.0 is the single current source-candidate version.** It adds session health on top of v1.0.0: a local egress fingerprint, failure classification, a bounded read-only re-check before an account is labelled expired, a pause of automatic `/v1` maintenance while the egress differs from the last verified session, and a queued/one-click Re-login that preserves the account entry. v1.0.0 remains the previously reviewed source candidate. It includes five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, explicit Web re-login, Last check labeling, No-default consequential confirmations, reduced local polling intervals, and a strict helper result schema. It also hardens cookie-header scope/ambiguity handling, protected backups and legacy migration, helper transport, redaction contexts, and worker-generation guards. Polling changes are not live Roblox performance measurements, and these code-level fixes do not establish the cause of the three reported `Expired` rows.
+**v1.2.1 is the single current source-candidate version.** It adds session health on top of v1.0.0: a local egress fingerprint, failure classification, a bounded read-only re-check before an account is labelled expired, a pause of automatic `/v1` maintenance while the egress differs from the last verified session, and a queued/one-click Re-login that preserves the account entry. v1.0.0 remains the previously reviewed source candidate. It includes five-language UI catalogs, validated data-only themes/PNG customization, presentation settings, explicit Web re-login, Last check labeling, No-default consequential confirmations, reduced local polling intervals, and a strict helper result schema. It also hardens cookie-header scope/ambiguity handling, protected backups and legacy migration, helper transport, redaction contexts, and worker-generation guards. Polling changes are not live Roblox performance measurements, and these code-level fixes do not establish the cause of the three reported `Expired` rows.
 
 Earlier local working labels and the 3.x references below are internal pre-public history, not public releases; they do not certify or establish compatibility with older internal artifacts. No public release is asserted here. Automatic `/v1` maintenance is **opt-in by default** for new/missing settings; an explicit existing opt-in is preserved.
 
@@ -54,6 +54,11 @@ It then validates the exact newest effective credential through the stable ident
 - **One prompt per batch.** `_batch_expired_prompts` bounds the mid-launch recovery prompt so a
   ten-account launch cannot stack ten modals; the remaining accounts are logged for the Re-login
   action instead.
+- **Egress guard before launch (v1.2.1).** When the current fingerprint differs from the one that
+  verified a session, `launch_accounts` asks *Yes = sign in again first / No = launch anyway /
+  Cancel = nothing* before queueing, because that is the moment a session dies. Choosing Yes routes
+  the affected rows through `_queue_relogin(..., force=True)`, so a row that still says `valid` (it
+  was verified elsewhere) is not skipped by `relogin_skip_reason`.
 - **Dialog identity.** `open_web_login` can return the *other* focused dialog; the queue only
   continues for a `WebLoginDialog`, otherwise the account is re-queued and the wait is logged.
 

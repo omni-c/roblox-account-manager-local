@@ -32,6 +32,7 @@ def silent_modals():
     """
     return [
         mock.patch("ram_app.ui.messagebox.askyesno", return_value=False),
+        mock.patch("ram_app.ui.messagebox.askyesnocancel", return_value=None),
         mock.patch("ram_app.ui.messagebox.showinfo"),
         mock.patch("ram_app.ui.messagebox.showwarning"),
         mock.patch("ram_app.ui.messagebox.showerror"),

@@ -1,67 +1,46 @@
-# Roblox Account Manager v1.2.0 — smart re-login, smart launch
+# Roblox Account Manager v1.2.1 — egress guard for networks that need a VPN
 
-**This release contains a Windows x64 executable built by GitHub Actions from this
-exact commit, plus the matching source archive.** The executable is not certified
-as working with a specific Roblox account or game: verify the SHA-256 published
-next to it before running it.
+**This release contains a Windows x64 executable built by GitHub Actions from this exact commit,
+its SHA-256 sidecar, and the matching source archive.** The executable is not certified for a
+specific Roblox account or game: verify the SHA-256 published next to it before running it.
 
-## Why a session ends when you toggle a VPN
+## The problem this release solves
 
-Roblox binds every login session to the IP address that created it. Turning a VPN
-or proxy off/on, switching Wi-Fi/hotspot, or an ISP re-numbering can end the
-session server-side. No client can revive it. RAM therefore (a) stops provoking
-the revocation, (b) explains it accurately, and (c) makes signing in again one
-click — and now finishes the job you started.
+If Roblox is blocked on your connection (for example in Vietnam), a VPN is the only way to load
+`roblox.com`. But Roblox binds a session to the IP that created it, so a VPN that reconnects to a
+different server silently ends your sessions — and the next launch fails with
+`401 User is not authenticated`.
 
-## New in v1.2.0
+v1.2.1 makes that moment explicit instead of expensive:
 
-### Smart Re-login
-- **Re-login feed-back:** each window's outcome is recorded. When the queue drains
-  you get an honest summary — "signed in 2 of 3, 1 still needs a sign-in" — not a
-  silent stop.
-- **Skip what no longer needs you:** an account that became valid (or is busy) is
-  skipped automatically with a logged reason.
-- **Launch-after-login:** if the queue started because you pressed **Launch**, the
-  accounts that signed in successfully are launched automatically once the queue
-  finishes. "Launch → session ended → sign in" now ends with the game opening.
-- One prompt per batch, so a 10-account launch cannot stack 10 modals.
+- **Egress guard before launch.** When the current network differs from the one that verified a
+  session, Launch asks: **Yes** — sign in again first (the game opens afterwards) · **No** — launch
+  anyway · **Cancel** — do nothing. No silent guessing, no wasted ticket attempt.
+- **Forced re-open.** A session can still say `valid` while it was verified on the old network; the
+  queue now re-opens exactly those rows instead of skipping them as "already valid".
+- **Status-bar network code** (`net 3f9a1c2b7d40`). If your VPN reconnects elsewhere the code
+  changes immediately — check it before you press Launch.
+- **Docs in both languages** describing the working recipe: one fixed VPN server, sign in while
+  connected, keep it on, split-tunnel the player and the login window, and sign in again after
+  switching servers.
 
-### Smart Launch
-- **One automatic retry** for transient failures (network error, 5xx, worker
-  error) with a short backoff. Roblox rejections (401/expired, ambiguous cookie,
-  rotated-but-unvalidated credential, 429, 4xx) are never retried: repeating them
-  cannot help and spends your rate limit.
-- **Expired mid-launch:** if the session ends between the check and the ticket,
-  RAM offers the one action that works and remembers the launch intent.
-- **Pre-flight summary** in Activity: how many accounts are ready, expired or
-  unchecked before anything is queued.
+Everything from v1.2.0 is included: honest re-login reporting ("signed in 2 of 3"), launch-after-login,
+one automatic retry for transient launch failures only, expired-mid-launch recovery, the Session
+Doctor with cookie-free report export/copy, and the session-health work from v1.1.0 (no automatic
+`/v1` refresh after an egress change, bounded read-only re-checks before labelling `expired`).
 
-### Session Doctor
-- Refreshes itself as results arrive, shows the short **network code** so two runs
-  can be compared, and its banner is clickable.
-- **Export report** / **Copy report**: a plain-text diagnosis that is safe to
-  share — cookies, tokens and e-mail addresses never enter it.
+## Verification
 
-### Fixes
-- Untranslated strings could render literal `{count}`/`{path}` placeholders in
-  English and other languages; the fallback is now formatted safely.
-- Session Doctor notes no longer stack duplicates on every repaint.
-- Localization of the session-health vocabulary (vi/ja/ko/zh).
-
-## Verification boundary
-
-- CI runs compile, Ruff, the full unit/Tk suite and a version check; this release
-  workflow repeats those gates on Windows and compares `--version` from the built
-  EXE against the source version.
-- No live Roblox request, real cookie, DPAPI/WebView2 or game join is performed by
-  CI, so these gates are code-level evidence, not proof about your account.
-- The egress fingerprint is a local routing heuristic: an ISP-side public-IP
-  change without an adapter change is invisible to it.
+- Windows CI and the release workflow both run: compile, Ruff, version check (`1.2.1`), the full
+  unit/Tk suite, and a secret scan. The workflow also runs the built EXE with `--version-out` and
+  compares the version it reports with the source.
+- No live Roblox request, real cookie, DPAPI store, WebView2 login or game join is performed by CI,
+  so this is code-level evidence, not proof about your account or your VPN provider.
 
 ## Install
 
-1. Download `RAM-1.2.0-windows-x64.zip` (or the bare `RobloxAccountManager.exe`).
-2. Run `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256` and compare it
-   with `RAM-1.2.0-windows-x64.exe.sha256`.
-3. Windows x64, Microsoft Edge WebView2 Runtime and .NET Framework 4.7.2+ are
-   required for the Web login.
+1. Download `RAM-1.2.1-windows-x64.zip` (or the bare `RobloxAccountManager.exe`).
+2. Run `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256` and compare it with
+   `RAM-1.2.1-windows-x64.exe.sha256`.
+3. Windows x64, Microsoft Edge WebView2 Runtime and .NET Framework 4.7.2+ are required for Web login.
+   The binary is unsigned, so SmartScreen may warn; only continue when the hash matches.

@@ -41,6 +41,34 @@ class SkipReasonTests(unittest.TestCase):
         self.assertEqual(wf.relogin_skip_reason(account(status="unknown")), "")
 
 
+class ForcedReopenTests(unittest.TestCase):
+    """A session can say valid while it was verified on another network."""
+
+    def test_valid_rows_are_skipped_by_default(self):
+        self.assertNotEqual(wf.relogin_skip_reason(account(status="valid")), "")
+
+    def test_forced_rows_are_opened_even_when_valid(self):
+        self.assertEqual(wf.relogin_skip_reason(account(status="valid"), force=True), "")
+
+    def test_forced_row_still_respects_busy(self):
+        self.assertIn(
+            "another operation",
+            wf.relogin_skip_reason(account(status="valid"), busy={"1"}, force=True),
+        )
+
+    def test_queue_opens_a_forced_valid_account(self):
+        queue = wf.ReloginQueue()
+        queue.enqueue(["a"], force=["a"])
+        self.assertEqual(queue.take_next(lambda _id: account(_id, status="valid")), "a")
+
+    def test_queue_still_skips_an_unforced_valid_account(self):
+        queue = wf.ReloginQueue()
+        queue.enqueue(["a"])
+        accounts = {"a": account("a", status="valid")}
+        self.assertIsNone(queue.take_next(accounts.get))
+        self.assertEqual(queue.outcomes["a"], wf.OUTCOME_SKIPPED)
+
+
 class OutcomeTests(unittest.TestCase):
     def test_outcome_from_state(self):
         self.assertEqual(wf.relogin_outcome(account(status="valid")), wf.OUTCOME_SIGNED_IN)

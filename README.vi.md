@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.0 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.2.1 — Tiếng Việt
 
-Bản **source candidate hiện tại — v1.2.0**, bổ sung *Re-login thông minh* và *Launch thông minh* bên cạnh *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
+Bản **source candidate hiện tại — v1.2.1**, bổ sung *Re-login thông minh* và *Launch thông minh* bên cạnh *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,7 +8,7 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.2.0
+## Nội dung trong v1.2.1
 
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
@@ -68,6 +68,22 @@ Quy trình khuyến nghị để không gặp lại:
 
 Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến cục bộ** (`connect()` UDP không gửi gói tin), nên không có request nào ra ngoài. Nếu ISP đổi IP công khai mà card mạng không đổi, app không phát hiện được — khi đó hãy dựa vào mốc **Last verified** trong Details/Session Doctor.
 
+## Bắt buộc phải dùng VPN mới vào được Roblox (ví dụ ở Việt Nam)
+
+Roblox bị chặn ở một số nơi, nên bạn buộc phải bật VPN để vào `roblox.com` và để Roblox client kết nối được. Điều đó **không** mâu thuẫn với cách app hoạt động — chỉ cần giữ **một đường ra cố định**:
+
+1. **Chọn đúng một server VPN** (cùng quốc gia/thành phố, cùng exit IP) và bật nó **trước khi đăng nhập**. Tránh "random server", "fastest server" hay VPN tự đổi IP mỗi lần kết nối — đó chính là thứ làm phiên chết.
+2. **Đăng nhập lại một lần khi VPN đang bật** (Web login của app), rồi **không tắt VPN** trong lúc dùng app và mở game.
+3. Code mạng hiện ở thanh dưới cùng: `net 3f9a1c2b7d40`. Nếu VPN ngắt rồi nối lại vào server khác, code đổi và app hiện banner **Network changed** → lúc đó hãy **Re-login**, đừng bấm Launch.
+4. Nếu VPN có **split tunneling** (định tuyến theo ứng dụng): cho `RobloxPlayerBeta.exe` và cửa sổ WebView2 của app đi qua VPN. Điểm quan trọng là **IP mà Roblox nhìn thấy** phải giống nhau giữa lúc đăng nhập, kiểm tra và mở game.
+5. Exit IP dùng chung (datacenter) có thể bị Roblox hỏi captcha hoặc chặn. Thử server khác thì phải **đăng nhập lại** — đổi server là đổi IP.
+
+App xử lý đúng tình huống này:
+
+- Trước khi mở game, nếu mạng hiện tại khác mạng đã xác minh, app hỏi: **Có** = đăng nhập lại trước (sau đó tự mở game) · **Không** = vẫn mở · **Huỷ** = không làm gì.
+- App **không tự gửi** refresh `/v1` khi mạng đã đổi, nên không tự tay "đá" phiên còn sống.
+- **Re-login expired** hoặc **Session Doctor** để đăng nhập lại lần lượt, giữ nguyên alias/mô tả/ID.
+
 ## Cài đặt
 
 **Hãy tải EXE và file `.sha256` từ cùng một trang release rồi so hash trước khi chạy. Mọi file EXE đưa từ nguồn khác đều chưa được xác minh, và tài liệu này không chứng nhận chúng trên Windows/Roblox.**
@@ -103,7 +119,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.1`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

@@ -603,6 +603,19 @@ SESSION_TRANSLATIONS = {
         ),
         "Check them anyway?": "Vẫn kiểm tra chứ?",
         "Click here for Session Doctor.": "Bấm vào đây để mở Bác sĩ phiên.",
+        "These sessions were verified on a different network: {names}.": (
+            "Các phiên này được xác minh trên một mạng khác: {names}."
+        ),
+        "Roblox usually ended them when the IP changed, so a launch now may fail with 401.": (
+            "Roblox thường đã kết thúc chúng khi IP đổi, nên mở game lúc này có thể lỗi 401."
+        ),
+        "Yes — sign in again first (recommended; the game opens afterwards)\n"
+        "No — launch anyway\n"
+        "Cancel — do nothing": (
+            "Có — đăng nhập lại trước (khuyến nghị; sau đó game tự mở)\n"
+            "Không — vẫn mở game\n"
+            "Huỷ — không làm gì"
+        ),
         "Copy report": "Sao chép báo cáo",
         "Copied the diagnosis report for {count} account(s) to the clipboard.": (
             "Đã sao chép báo cáo chẩn đoán của {count} tài khoản vào clipboard."

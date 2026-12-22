@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.0
+# Roblox Account Manager (RAM) v1.2.1
 
-**Current source candidate — v1.2.0 — adding smart Re-login and smart Launch on top of the v1.1.0 Session Health work and the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
+**Current source candidate — v1.2.1 — adding smart Re-login, smart Launch and an egress guard on top of the v1.1.0 Session Health work and the v1.0.0 session-safety, cookie-parser and storage hardening, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.2.0
+## What is included in v1.2.1
 
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
 - **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
@@ -66,6 +66,18 @@ RAM does not promise the impossible. It does six concrete things:
 Recommended routine: pick one stable network for Roblox, sign in there (preferably through RAM's Web login so no browser keeps a competing copy), never use the same cookie in two places at once, and when you must move networks, use **Session Doctor → Re-login all expired**.
 
 The fingerprint is read from the local routing table only (a UDP `connect()` sends no packet). If an ISP re-numbers the public IP without changing the network adapter, RAM cannot see it — rely on **Last verified** in Details/Session Doctor in that case.
+
+## When a VPN is mandatory to reach Roblox
+
+If Roblox is blocked on your network, a VPN is required just to load `roblox.com`. That does not conflict with this app — it only requires **one stable exit**:
+
+1. Pick **one VPN server** (same country/city, same exit IP) and connect **before signing in**. Avoid "random/fastest server" or reconnects that hand out a new IP — that is what ends sessions.
+2. **Sign in once while connected**, then keep the VPN on while using the app and launching.
+3. The status bar shows the egress code (`net 3f9a1c2b7d40`). If the VPN reconnects elsewhere the code changes and the **Network changed** banner appears — use **Re-login**, not Launch.
+4. With split tunnelling, route `RobloxPlayerBeta.exe` and the app's WebView2 window through the VPN. What matters is that the IP Roblox sees is the same at sign-in, check and launch.
+5. Shared datacenter exits can trigger captchas or blocks; switching servers means signing in again.
+
+The app supports this directly: a changed network triggers *Yes = sign in again first (then the game opens) / No = launch anyway / Cancel = nothing* before launching, automatic `/v1` refresh stays paused after an egress change, and **Re-login expired** / **Session Doctor** re-open accounts one at a time while keeping their entries.
 
 ## Requirements
 
@@ -136,7 +148,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.2.0
+1.2.1
 ```
 
 On Linux with a virtual display, the local source checks are:

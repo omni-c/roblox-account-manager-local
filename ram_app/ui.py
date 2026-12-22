@@ -989,7 +989,12 @@ class App(tk.Tk):
         self.side_total.configure(text=f"Total accounts   {total}")
         self.side_valid.configure(text=f"Valid   {valid}")
         self.side_expired.configure(text=f"Expired   {expired}")
-        self.status_counts.configure(text=f"{selected} selected   •   {valid} valid   •   {expired} expired   •   v{VERSION}")
+        fingerprint = self.network_fingerprint()
+        network = f"net {fingerprint}" if fingerprint else "net ?"
+        self.status_counts.configure(
+            text=f"{selected} selected   •   {valid} valid   •   {expired} expired"
+                 f"   •   {network}   •   v{VERSION}"
+        )
         self.launch_selected_btn.configure(text=f"Launch selected ({selected})" if selected else "Launch selected")
         self._refresh_network_banner()
         self.localize_tree(self.sidebar)
@@ -2084,6 +2089,46 @@ class App(tk.Tk):
             if not accounts:
                 return
         fingerprint = self.network_fingerprint(force=True)
+        # A VPN that reconnected to another server, or a network switch between
+        # sign-in and now, is the exact moment Roblox ends a session. Ask before
+        # spending it, and offer the sign-in that actually works.
+        moved = [
+            account for account in accounts
+            if network_changed_since_valid(account, fingerprint)
+        ]
+        if moved:
+            names = ", ".join(account_display_name(account) for account in moved[:3])
+            if len(moved) > 3:
+                names += f" +{len(moved) - 3}"
+            choice = messagebox.askyesnocancel(
+                "Network changed",
+                self.tr(
+                    "These sessions were verified on a different network: {names}.",
+                    names=names,
+                ) + "\n\n"
+                + self.tr(
+                    "Roblox usually ended them when the IP changed, so a launch now may "
+                    "fail with 401.",
+                ) + "\n\n"
+                + self.tr(
+                    "Yes — sign in again first (recommended; the game opens afterwards)\n"
+                    "No — launch anyway\n"
+                    "Cancel — do nothing",
+                ),
+                icon="warning", default=messagebox.YES, parent=self,
+            )
+            if choice is None:
+                self.log("Launch cancelled: the network changed since these sessions were verified", "warning")
+                self.update_account_rows()
+                return
+            if choice:
+                self._queue_relogin(moved, launch_after=True, force=True)
+                moved_ids = {account["id"] for account in moved}
+                accounts = [a for a in accounts if a["id"] not in moved_ids]
+                if not accounts:
+                    return
+            else:
+                self.log(f"Launching on a changed network anyway: {names}", "warning")
         queued = 0
         for account in accounts:
             account_id = account["id"]
@@ -2573,21 +2618,29 @@ class App(tk.Tk):
 
     def relogin_expired(self, accounts: list | None = None,
                         launch_after: bool = False) -> None:
-        """Queue one isolated Web login per expired account, preserving entries.
+        """Queue one isolated Web login per expired account, preserving entries."""
+        source = self.accounts if accounts is None else accounts
+        pool = [account for account in source if account.get("status") == "expired"]
+        if not pool:
+            self.toast(self.tr("No expired account needs a new sign-in"))
+            return
+        self._queue_relogin(pool, launch_after=launch_after)
+
+    def _queue_relogin(self, pool: list, *, launch_after: bool = False,
+                       force: bool = False) -> None:
+        """Queue the given accounts, one isolated Web login each.
 
         ``launch_after`` remembers the user's original intent (they clicked
         Launch): the accounts that sign in successfully are launched once the
         queue drains, so "Launch → session ended → sign in" finishes the job.
+        ``force`` re-opens rows that still say valid but were verified on another
+        network — the VPN case, where skipping them would hide the only fix.
         """
-        pool = [
-            account for account in (self.accounts if accounts is None else accounts)
-            if account.get("status") == "expired"
-        ]
         ids = [account["id"] for account in pool if account["id"] not in self.busy_stages]
         if not ids:
             self.toast(self.tr("No expired account needs a new sign-in"))
             return
-        added = self.relogin_progress.enqueue(ids)
+        added = self.relogin_progress.enqueue(ids, force=ids if force else ())
         if launch_after:
             self.pending_launch_ids.update(ids)
         elif added == 0 and self.relogin_progress.current is not None:

@@ -30,11 +30,16 @@ RETRYABLE_CODES = frozenset({"worker_error", "ticket_failed"})
 RETRYABLE_HTTP = frozenset({0, 500, 502, 503, 504})
 
 
-def relogin_skip_reason(account: dict | None, busy=()) -> str:
-    """Why an account does not need a login window right now ('' = open it)."""
+def relogin_skip_reason(account: dict | None, busy=(), force: bool = False) -> str:
+    """Why an account does not need a login window right now ('' = open it).
+
+    ``force`` is for the egress case: a session can still say ``valid`` while it
+    was verified on a *different* network, which is exactly when Roblox has
+    probably already ended it. Skipping such a row would hide the only fix.
+    """
     if account is None:
         return "account is gone"
-    if account.get("status") == "valid":
+    if account.get("status") == "valid" and not force:
         return "session is already valid"
     if account.get("id") in busy:
         return "another operation is using this account"
@@ -84,10 +89,12 @@ class ReloginQueue:
     outcomes: dict[str, str] = field(default_factory=dict)
     current: str | None = None
     total: int = 0
+    force: set[str] = field(default_factory=set)
 
-    def enqueue(self, ids) -> int:
+    def enqueue(self, ids, force=()) -> int:
         before = len(self.queue)
         self.queue = plan_relogin(ids, queued=self.queue)
+        self.force.update(force)
         added = len(self.queue) - before
         self.total += max(0, added)
         return added
@@ -97,7 +104,7 @@ class ReloginQueue:
         while self.queue:
             account_id = self.queue.pop(0)
             account = account_lookup(account_id)
-            reason = relogin_skip_reason(account, busy)
+            reason = relogin_skip_reason(account, busy, force=account_id in self.force)
             if reason:
                 self.outcomes.setdefault(account_id, OUTCOME_SKIPPED)
                 continue

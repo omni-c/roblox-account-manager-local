@@ -2,10 +2,26 @@
 
 ## Publication boundary
 
-- **v1.2.0 is the current source-candidate version** (v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
+- **v1.2.1 is the current source-candidate version** (v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
 
-## v1.2.0 — smart re-login, smart launch, release pipeline (2026-12-22)
+## v1.2.1 — egress guard for mandatory-VPN networks (2026-12-22)
+
+### Added
+
+- **Pre-launch egress guard:** if a selected account was verified on a different network than the current one, Launch asks *Yes — sign in again first (the game opens afterwards) / No — launch anyway / Cancel — do nothing*, instead of spending a session Roblox has probably already ended. Choosing Yes queues those rows with `force`, so a row that still says `valid` (verified elsewhere) is not skipped by the queue's "already valid" rule.
+- **Always-visible egress code** in the status bar (`net <hash>`), so a VPN that reconnected to a different server is visible before it costs a session.
+- README/README.vi section for networks where Roblox itself needs a VPN: one fixed server, sign in while connected, split-tunnel the player and the login window, and a server switch means signing in again.
+
+### Fixed
+
+- `messagebox.askyesnocancel` is silenced in the Tk test harness. An unpatched modal waiting for a click was what hung the Windows CI job until its timeout.
+
+### Verification boundary
+
+- Headless tests cover the forced re-open rules (valid-but-forced, still-skipped-while-busy) and queue behaviour; Tk tests cover the three guard branches and the status-bar code. VPN provider behaviour, Roblox reachability and whether a reported `401` came from an egress change are not tested here.
+
+## v1.2.0 (previous) — smart re-login, smart launch, release pipeline (2026-12-22)
 
 ### Added
 

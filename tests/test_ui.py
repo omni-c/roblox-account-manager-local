@@ -31,6 +31,7 @@ def silent_modals():
     """
     return [
         mock.patch("ram_app.ui.messagebox.askyesno", return_value=False),
+        mock.patch("ram_app.ui.messagebox.askyesnocancel", return_value=None),
         mock.patch("ram_app.ui.messagebox.showinfo"),
         mock.patch("ram_app.ui.messagebox.showwarning"),
         mock.patch("ram_app.ui.messagebox.showerror"),
@@ -1280,10 +1281,47 @@ class UiIntegrationTests(unittest.TestCase):
         with (
             mock.patch.object(self.app, "log") as log,
             mock.patch("ram_app.ui.messagebox.askyesno", return_value=False),
+            mock.patch("ram_app.ui.messagebox.askyesnocancel", return_value=None),
         ):
             self.app.launch_accounts([account])
         messages = " ".join(str(call.args[0]) for call in log.call_args_list)
         self.assertIn("Launch: 1 selected", messages)
+
+    def test_launch_after_an_egress_change_offers_a_fresh_sign_in_first(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        account["valid_network"] = "egress-old"
+        account["last_valid_at"] = "2026-12-22T10:00:00+00:00"
+        self.app.place_var.set("12345")
+        with (
+            mock.patch.object(self.app.egress, "current", return_value="egress-new"),
+            mock.patch("ram_app.ui.messagebox.askyesnocancel", return_value=True) as ask,
+            mock.patch.object(self.app, "_queue_relogin") as queue_relogin,
+        ):
+            self.app.launch_accounts([account])
+        ask.assert_called_once()
+        queue_relogin.assert_called_once()
+        self.assertTrue(queue_relogin.call_args.kwargs.get("force"))
+        self.assertTrue(queue_relogin.call_args.kwargs.get("launch_after"))
+        self.assertTrue(self.app.launch_queue.empty())
+
+    def test_launch_after_an_egress_change_can_be_cancelled(self):
+        account = self.add_account()
+        account["status"] = "valid"
+        account["valid_network"] = "egress-old"
+        self.app.place_var.set("12345")
+        with (
+            mock.patch.object(self.app.egress, "current", return_value="egress-new"),
+            mock.patch("ram_app.ui.messagebox.askyesnocancel", return_value=None),
+        ):
+            self.app.launch_accounts([account])
+        self.assertTrue(self.app.launch_queue.empty())
+        self.assertNotIn(account["id"], self.app.busy_stages)
+
+    def test_status_bar_shows_the_network_code(self):
+        with mock.patch.object(self.app.egress, "current", return_value="egress-code"):
+            self.app.update_stats()
+        self.assertIn("net egress-code", self.app.status_counts.cget("text"))
 
     def test_network_banner_opens_the_session_doctor(self):
         self.assertIn("<Button-1>", self.app.network_banner.bind())
