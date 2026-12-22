@@ -14,6 +14,10 @@
 - **Network-changed warning:** a banner above the account list and a per-row **Network changed** note appear when the egress differs from the one that last validated a session.
 - **Queued Re-login** from the account list toolbar, with automatic advance when each login window closes.
 - **Last verified** timestamp in Details and Session Doctor.
+- **Session Doctor refreshes itself** as check results arrive (one debounced repaint per batch), so a diagnosis is never stale after an in-dialog check.
+- **Export report** writes a plain-text diagnosis (status, diagnosis, timestamps, short network code) that is deliberately cookie-free: free-text errors pass a whitelist scrubber, so a report is safe to attach to a bug report.
+- **Startup notice:** if the network moved since the last verified session, or sessions are already expired, the Activity log says so once at launch (with the short network code) and a toast points at the pause.
+- The network code is shown in the banner and the Session Doctor so two runs can be compared by eye.
 
 ### Changed
 
@@ -25,6 +29,7 @@
 ### Fixed
 
 - A single transient `401` no longer immediately labels a recently validated account as `expired`: the check runs up to two bounded, read-only identity re-probes first. Network/429/5xx/CSRF results still never become `expired`.
+- `Translator.tr` now formats a source template even when it has no catalog entry yet; previously an untranslated string could render literal `{count}`/`{path}` placeholders (English and any not-yet-translated language).
 - Redaction patterns are compiled once instead of on every log/diagnostic call.
 - Response `Set-Cookie` state is parsed once per response instead of once per property, and the no-redirect opener is built once per API instance.
 

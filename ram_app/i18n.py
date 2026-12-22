@@ -8,8 +8,17 @@ fall back to English and then to the source string.
 from __future__ import annotations
 
 import re
-import tkinter as tk
 from functools import lru_cache
+
+try:  # the app always has Tk; headless test runs still need the catalogs
+    import tkinter as tk
+
+    TclError = tk.TclError
+except ImportError:  # pragma: no cover - exercised only on Tk-less interpreters
+    tk = None
+
+    class TclError(Exception):
+        """Stand-in so catalog/formatting logic imports without Tk."""
 
 LANGUAGE_LABELS = {
     "en": "English",
@@ -593,6 +602,22 @@ SESSION_TRANSLATIONS = {
             "lúc này có thể làm các phiên đó kết thúc; khi đó mỗi tài khoản cần Đăng nhập lại."
         ),
         "Check them anyway?": "Vẫn kiểm tra chứ?",
+        "Export report": "Xuất báo cáo",
+        "Export diagnosis report": "Xuất báo cáo chẩn đoán",
+        "Text file": "Tệp văn bản",
+        "Saved diagnosis report: {path}": "Đã lưu báo cáo chẩn đoán: {path}",
+        "Checking… this list updates automatically when Roblox answers.": (
+            "Đang kiểm tra… danh sách này tự cập nhật khi Roblox trả lời."
+        ),
+        "Checking every account… results appear here automatically.": (
+            "Đang kiểm tra tất cả tài khoản… kết quả hiện ở đây tự động."
+        ),
+        "Roblox ties every login session to the IP address that created it. Turning a VPN/proxy on or off, or switching network, changes that IP and can end the session. No app can revive it — signing in again on the network you will keep using is the fix. This list refreshes automatically as results arrive.": (
+            "Roblox gắn mỗi phiên đăng nhập với địa chỉ IP đã tạo ra nó. Bật/tắt VPN/proxy "
+            "hoặc đổi mạng sẽ đổi IP đó và có thể kết thúc phiên. Không app nào hồi sinh "
+            "được — đăng nhập lại trên mạng bạn sẽ dùng là cách sửa. Danh sách này tự cập "
+            "nhật khi có kết quả."
+        ),
         "Last verified: {value}": "Xác minh lần cuối: {value}",
         "{valid} valid   •   {expired} expired   •   {checked} not checked": (
             "{valid} hợp lệ   •   {expired} hết hạn   •   {checked} chưa kiểm tra"
@@ -731,6 +756,16 @@ for _code, _entries in SESSION_TRANSLATIONS.items():
     CATALOGS[_code].update(_entries)
 
 
+def _format_source(text: str, values: dict) -> str:
+    """Format a source string with the caller's values, tolerating stray braces."""
+    if not values:
+        return text
+    try:
+        return text.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return text
+
+
 @lru_cache(maxsize=512)
 def _template_pattern(template: str):
     names = re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", template)
@@ -783,8 +818,10 @@ class Translator:
                     break
         if template is None:
             # SOURCE_ALIASES may have mapped a legacy Vietnamese label to its
-            # English key; use that key as the final fallback as well.
-            return prefix + bullet + core + suffix
+            # English key; use that key as the final fallback as well.  The
+            # fallback is still formatted: a template that has no catalog entry
+            # yet (a new string) must never leak "{placeholder}" into the UI.
+            return prefix + bullet + _format_source(core, values) + suffix
         format_values = {**captured, **values}
         try:
             rendered = str(template).format(**format_values)
@@ -806,14 +843,14 @@ def localize_tree(root, translator: Translator) -> None:
     """
     if getattr(root, "_ram_i18n_skip", False):
         return
-    if isinstance(root, tk.Menu):
+    if tk is not None and isinstance(root, tk.Menu):
         _localize_menu(root, translator)
     variable = ""
     try:
         variable = str(root.cget("textvariable") or "")
         is_label = root.winfo_class() in {"Label", "TLabel"}
         current = root.getvar(variable) if variable and is_label else root.cget("text")
-    except (tk.TclError, AttributeError, ValueError):
+    except (TclError, AttributeError, ValueError):
         current = None
     if isinstance(current, str) and current:
         previous = getattr(root, "_ram_i18n_rendered", None)
@@ -834,20 +871,20 @@ def localize_tree(root, translator: Translator) -> None:
                     root.setvar(variable, rendered)
                 else:
                     root.configure(text=rendered)
-        except (tk.TclError, AttributeError, ValueError):
+        except (TclError, AttributeError, ValueError):
             pass
     try:
         children = list(root.winfo_children())
-    except (tk.TclError, AttributeError):
+    except (TclError, AttributeError):
         children = []
     for widget in children:
         localize_tree(widget, translator)
 
 
-def _localize_menu(menu: tk.Menu, translator: Translator) -> None:
+def _localize_menu(menu, translator: Translator) -> None:
     try:
         end = menu.index("end")
-    except (tk.TclError, AttributeError):
+    except (TclError, AttributeError):
         return
     if end is None:
         return
@@ -858,7 +895,7 @@ def _localize_menu(menu: tk.Menu, translator: Translator) -> None:
             label = menu.entrycget(index, "label")
             if label:
                 menu.entryconfigure(index, label=translator.tr(label))
-        except (tk.TclError, AttributeError, ValueError):
+        except (TclError, AttributeError, ValueError):
             continue
 
 

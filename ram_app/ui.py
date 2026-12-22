@@ -141,6 +141,7 @@ class App(tk.Tk):
         self.relogin_active = False
         self._paused_network_log: set[tuple[str, str]] = set()
         self._paused_network_fingerprint = ""
+        self._doctor_refresh_after = None
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -271,6 +272,7 @@ class App(tk.Tk):
         if self.store.warning:
             self.log(self.store.warning, "warning")
             messagebox.showwarning("Storage warning", self.store.warning, parent=self)
+        self._report_startup_session_state()
         if sys.platform.startswith("win") and not self.crypto.use_dpapi:
             message = self.crypto.init_error or "DPAPI is unavailable"
             self.log(message, "error")
@@ -278,6 +280,36 @@ class App(tk.Tk):
                 "Cookie protection unavailable",
                 "DPAPI could not be initialized. The app will not store new cookies as plaintext.\n\n" + message,
                 parent=self,
+            )
+
+    def _report_startup_session_state(self) -> None:
+        """Say once, at launch, whether the network moved or sessions already ended.
+
+        A user who turned a VPN off between runs would otherwise see a list of
+        rows silently turning red with no explanation of why.
+        """
+        if not self.accounts:
+            return
+        fingerprint = self.network_fingerprint(force=True)
+        moved = [
+            account for account in self.accounts
+            if account.get("status") != "expired"
+            and network_changed_since_valid(account, fingerprint)
+        ]
+        expired = [account for account in self.accounts if account.get("status") == "expired"]
+        if moved:
+            self.log(
+                f"Network code {fingerprint or 'unknown'} differs from the one that "
+                f"verified {len(moved)} session(s) — automatic refresh stays paused "
+                "until you re-login on the network you will keep using",
+                "warning",
+            )
+            self.toast("Network changed — automatic session refresh paused", "warning")
+        if expired:
+            self.log(
+                f"{len(expired)} session(s) are expired — use Session Doctor or "
+                "Re-login expired; the account entries stay",
+                "warning",
             )
 
     def tr(self, text: object, **values) -> str:
@@ -734,6 +766,7 @@ class App(tk.Tk):
             self.apply_filter()
         self.update_stats()
         self.update_details()
+        self._refresh_session_doctor()
 
     def update_account_row(self, account_id: str) -> None:
         """Refresh one row after a per-account result instead of every row.
@@ -752,6 +785,34 @@ class App(tk.Tk):
             self.apply_filter()
         self.update_stats()
         self.update_details()
+        self._refresh_session_doctor()
+
+    def _refresh_session_doctor(self, delay: int = 400) -> None:
+        """Re-render an open Session Doctor once results land (debounced).
+
+        Results arrive per account, so a naive repaint would rebuild the whole
+        dialog dozens of times. One pending timer is enough for a batch.
+        """
+        if self._closing or self._doctor_refresh_after is not None:
+            return
+        try:
+            self._doctor_refresh_after = self.after(delay, self._run_doctor_refresh)
+        except tk.TclError:
+            self._doctor_refresh_after = None
+
+    def _run_doctor_refresh(self) -> None:
+        self._doctor_refresh_after = None
+        if self._closing:
+            return
+        for dialog in list(self._dialogs.values()):
+            if not isinstance(dialog, SessionDoctorDialog):
+                continue
+            try:
+                dialog.render()
+            except tk.TclError:
+                continue
+            except Exception as exc:  # a repaint must not break the app
+                self.log(f"Session Doctor refresh failed: {safe_exception(exc)}", "error")
 
     def _visible_accounts(self) -> list:
         query = self.search_var.get().strip().lower()
@@ -920,10 +981,12 @@ class App(tk.Tk):
             if account.get("status") != "expired"
             and network_changed_since_valid(account, fingerprint)
         ]
-        text = self.tr(
-            "Network changed since these sessions were verified — Roblox may end "
-            "them. Automatic refresh is paused; sign in again after you settle on "
-            "one network."
+        text = (
+            self.tr(
+                "Network changed since these sessions were verified — Roblox may end "
+                "them. Automatic refresh is paused; sign in again after you settle on "
+                "one network."
+            ) + (f"   •   code {fingerprint}" if fingerprint else "")
         ) if moved else ""
         try:
             if text:

@@ -1112,6 +1112,62 @@ class UiIntegrationTests(unittest.TestCase):
                 dialog.close()
         self.assertNotIn("doctor", self.app._dialogs)
 
+    def test_session_doctor_refreshes_automatically_after_a_result(self):
+        from ram_app.dialogs import SessionDoctorDialog
+
+        account = self.add_account()
+        doctor = mock.Mock(spec=SessionDoctorDialog)
+        self.app._dialogs["doctor"] = doctor
+        try:
+            self.app.update_account_row(account["id"])
+            pending = self.app._doctor_refresh_after
+            self.assertIsNotNone(pending)
+            # A batch of results must not queue one repaint per account.
+            self.app.update_account_row(account["id"])
+            self.assertEqual(self.app._doctor_refresh_after, pending)
+            self.assertTrue(self.pump_until(lambda: doctor.render.called, timeout=3))
+        finally:
+            self.app._dialogs.pop("doctor", None)
+
+    def test_export_report_writes_a_cookie_free_diagnosis(self):
+        from ram_app.dialogs import SessionDoctorDialog
+
+        account = self.add_account()
+        account["status"] = "expired"
+        account["valid_network"] = "egress-old"
+        account["last_error"] = f"401 token={COOKIE_OLD}"
+        target = Path(self.temp.name) / "diagnosis.txt"
+        dialog = SessionDoctorDialog(self.app)
+        try:
+            with mock.patch(
+                "ram_app.dialogs.filedialog.asksaveasfilename",
+                return_value=str(target),
+            ):
+                dialog.export_report()
+            self.assertTrue(target.exists())
+            text = target.read_text(encoding="utf-8")
+            self.assertIn("session diagnosis report", text)
+            self.assertIn("Cookies, cookie values", text)
+            self.assertNotIn(COOKIE_OLD, text)
+            self.assertIn("Saved diagnosis report", dialog.result_var.get())
+        finally:
+            dialog.close()
+
+    def test_export_report_stays_silent_when_the_dialog_is_cancelled(self):
+        from ram_app.dialogs import SessionDoctorDialog
+
+        self.add_account()
+        dialog = SessionDoctorDialog(self.app)
+        try:
+            with mock.patch(
+                "ram_app.dialogs.filedialog.asksaveasfilename", return_value="",
+            ) as ask:
+                dialog.export_report()
+            ask.assert_called_once()
+            self.assertEqual(dialog.result_var.get(), "")
+        finally:
+            dialog.close()
+
     def test_toast_is_single_and_animation_can_be_disabled(self):
         self.app.settings["animations"] = False
         self.app.toast("First")

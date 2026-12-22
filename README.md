@@ -55,6 +55,8 @@ Roblox binds a login session to the IP address that created it. Turning a VPN or
 RAM v1.1.0 therefore does not promise the impossible. It does three concrete things:
 
 - **It stops provoking the revocation.** RAM stores a short hash of the local egress address (no third-party IP service, no raw address). When the egress changed, *automatic* `/v1` refresh is paused, because a session-replacing POST from the new address is exactly what can finish off a session Roblox is about to revoke. A banner above the list and a **Network changed** row note say so.
+- **The doctor keeps itself current.** Results refresh the Session Doctor automatically, and **Export report** writes a cookie-free diagnosis you can attach to a bug report.
+- **It says so at startup.** If the network moved since the last verified session (or sessions are already expired), the Activity log reports it once with a short network code.
 - **Batch checks ask first.** After an egress change, checking more than one account prompts with a default **No**, because probing many sessions from the new address is what can end them together.
 - **It does not cry “Expired” by mistake.** If an account was validated recently, or its egress just moved, a `401` is re-probed up to twice with read-only `GET`s before the row is labelled. Network errors, 429/5xx and CSRF challenges remain `unknown`.
 - **It signs you back in with one click.** Expired rows show **Re-login**; **Re-login expired** queues every expired account, opening one isolated WebView2 login at a time while keeping the account entry, alias, description and BrowserTrackerID. **Session Doctor** explains each account's state, the evidence, and the next step.

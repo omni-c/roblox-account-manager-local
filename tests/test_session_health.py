@@ -333,5 +333,76 @@ class RecheckTests(unittest.TestCase):
         self.assertEqual(api.calls, 2)
 
 
+class ReportTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 22, 10, 30, tzinfo=UTC)
+
+    def test_report_counts_and_header(self):
+        accounts = [
+            {"id": "1", "alias": "Main", "status": "valid", "valid_network": "fp"},
+            {"id": "2", "alias": "Alt", "status": "expired", "valid_network": "old"},
+            {"id": "3", "alias": "Spare", "status": "unknown"},
+        ]
+        report = health.build_report(accounts, fingerprint="fp", version="1.1.0",
+                                     now=self.NOW)
+        self.assertIn("1.1.0", report)
+        self.assertIn("Network code (current run): fp", report)
+        self.assertIn("Accounts: 3 (1 valid, 1 expired, 1 not checked)", report)
+        self.assertIn("[1] Main", report)
+        self.assertIn(health.REPORT_EXCLUSION_NOTE, report)
+        self.assertTrue(report.endswith("\n"))
+
+    def test_report_never_carries_cookie_material(self):
+        secret = "SECRET-COOKIE-VALUE-1234567890"
+        accounts = [{
+            "id": "1", "alias": "Main", "status": "expired",
+            "cookie_enc": secret, "cookie": secret,
+            "last_error": f"401 token={secret} .ROBLOSECURITY={secret}",
+            "valid_network": "fp",
+        }]
+        report = health.build_report(accounts, fingerprint="fp", now=self.NOW)
+        self.assertNotIn(secret, report)
+        self.assertIn("Last error (sanitized):", report)
+
+    def test_report_marks_missing_provenance(self):
+        report = health.build_report([{"id": "1", "status": "unknown"}], now=self.NOW)
+        self.assertIn("Last verified: not recorded", report)
+        self.assertIn("Verified on network: not recorded", report)
+        self.assertIn("Network code (current run): unavailable", report)
+
+    def test_report_summarises_network_change(self):
+        account = {
+            "id": "1", "alias": "Main", "status": "expired",
+            "last_valid_at": "2026-12-21T10:00:00+00:00", "valid_network": "aaaa",
+            "session_note": health.KIND_EXPIRED_NETWORK,
+        }
+        report = health.build_report([account], fingerprint="bbbb", now=self.NOW)
+        self.assertIn(health.TITLE_EXPIRED_NETWORK, report)
+        self.assertIn("Session note: expired_network", report)
+
+
+class SanitizeErrorTests(unittest.TestCase):
+    def test_common_status_phrases_survive(self):
+        for phrase in ("401 not authenticated", "HTTP 429 too many requests",
+                       "HTTP 500 server error"):
+            self.assertEqual(health.sanitize_error(phrase), phrase)
+
+    def test_secrets_are_removed(self):
+        probe = "token=c2VjcmV0LWNvb2tpZQ== Authorization: Bearer abcdef"
+        for secret in ("c2VjcmV0LWNvb2tpZQ==", "abcdef"):
+            self.assertNotIn(secret, health.sanitize_error(probe))
+
+    def test_long_opaque_identifiers_are_removed(self):
+        probe = ".ROBLOSECURITY=3f9a1c2b7d40aa11bb22cc33"
+        self.assertNotIn("3f9a1c2b7d40aa11bb22cc33", health.sanitize_error(probe))
+
+    def test_output_is_single_line_and_bounded(self):
+        text = health.sanitize_error("line one\nline two " + "x" * 500, limit=40)
+        self.assertNotIn("\n", text)
+        self.assertLessEqual(len(text), 40)
+
+    def test_empty_input_is_empty(self):
+        self.assertEqual(health.sanitize_error(None), "")
+
+
 if __name__ == "__main__":
     unittest.main()

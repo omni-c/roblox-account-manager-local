@@ -53,6 +53,8 @@ Vì vậy v1.1.0 không hứa “không bao giờ hết hạn” (điều đó l
 
 - **Không tự đá phiên của bạn:** app ghi lại dấu vết mạng cục bộ (hash 12 ký tự của địa chỉ egress, **không** gọi dịch vụ IP bên thứ ba, không lưu IP thô). Khi phát hiện mạng/IP đã đổi, app **tạm dừng** refresh `/v1` tự động — vì refresh từ IP mới chính là request dễ làm phiên chết hẳn. Banner đầu danh sách và dòng **Network changed** trên từng tài khoản nói rõ điều này.
 - **Không báo “Expired” oan:** nếu một tài khoản vừa hợp lệ gần đây (hoặc vừa đổi mạng) mà bị `401`, app tự kiểm tra lại tối đa 2 lần bằng `GET` chỉ-đọc trước khi gán nhãn `expired`. Lỗi mạng/429/5xx/CSRF vẫn là `unknown`, không bao giờ bị đổi thành `expired`.
+- **Bác sĩ phiên tự cập nhật:** kết quả kiểm tra tự đổ vào cửa sổ Session Doctor, và nút **Xuất báo cáo** ghi ra file chẩn đoán **không chứa cookie/ token** để bạn gửi kèm khi báo lỗi.
+- **Nhắc ngay khi mở app:** nếu mạng đã đổi từ lần xác minh cuối (hoặc đã có tài khoản hết hạn), Activity ghi rõ một lần kèm mã mạng ngắn để bạn đối chiếu.
 - **Kiểm tra hàng loạt sẽ hỏi trước:** sau khi đổi mạng, nếu bạn kiểm tra nhiều hơn một tài khoản, app hỏi xác nhận (mặc định **Không**), vì dồn nhiều request từ địa chỉ mới là lúc dễ mất nhiều phiên cùng lúc.
 - **Đăng nhập lại chỉ một cú bấm:** hàng `Expired` có nút **Re-login**; nút **Re-login expired** đưa toàn bộ danh sách vào hàng đợi, mở lần lượt từng cửa sổ WebView2 và **giữ nguyên tài khoản, bí danh, mô tả, BrowserTrackerID**. Cửa sổ **Session Doctor** giải thích từng tài khoản đang ở trạng thái nào, vì sao, và nên làm gì tiếp.
 

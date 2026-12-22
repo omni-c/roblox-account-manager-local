@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
-from tkinter import messagebox, ttk
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
 
 from .account_row import format_timestamp
 from .core import (
+    VERSION,
     CookieError,
     ValidationResult,
     account_display_name,
@@ -18,7 +20,11 @@ from .core import (
     validation_covers_cookie,
     validation_rejects_cookie,
 )
-from .session_health import describe_account, network_changed_since_valid
+from .session_health import (
+    build_report,
+    describe_account,
+    network_changed_since_valid,
+)
 from .widgets import Dialog
 
 REFRESH_LABELS = {
@@ -515,13 +521,14 @@ class SessionDoctorDialog(Dialog):
 
     def __init__(self, app):
         self.closed = False
-        super().__init__(app, "Session Doctor", 660, 620, scroll=True)
+        super().__init__(app, "Session Doctor", 700, 640, scroll=True)
         self.header(
             "Session Doctor",
             "Roblox ties every login session to the IP address that created it. "
             "Turning a VPN/proxy on or off, or switching network, changes that IP "
             "and can end the session. No app can revive it — signing in again on "
-            "the network you will keep using is the fix.",
+            "the network you will keep using is the fix. This list refreshes "
+            "automatically as results arrive.",
         )
         self.network_var = tk.StringVar(value="")
         network_label = tk.Label(
@@ -548,6 +555,9 @@ class SessionDoctorDialog(Dialog):
         self.track_wrap(result_label).pack(fill="x", pady=(8, 0))
         footer = self.footer
         self.button(footer, "Refresh", self.render, "ghost", True).pack(side="left")
+        self.button(
+            footer, "Export report", self.export_report, "ghost", True,
+        ).pack(side="left", padx=(6, 0))
         self.button(footer, "Close", self.close, "secondary", True).pack(side="right")
         self.relogin_all_btn = self.button(
             footer, "Re-login all expired", self._relogin_all, "primary", True,
@@ -574,11 +584,25 @@ class SessionDoctorDialog(Dialog):
             return self.tr("Network: not recorded yet — a verified session records it automatically.")
         if not fingerprint:
             return self.tr("Network: the local routing table is unreadable, so change detection is unavailable.")
+        code = f" (code {fingerprint})" if fingerprint else ""
         if any(network_changed_since_valid(account, fingerprint) for account in recorded):
             return self.tr(
                 "Network: changed since the last verified session (VPN or network switch)."
-            )
-        return self.tr("Network: unchanged since the last verified session.")
+            ) + code
+        return self.tr("Network: unchanged since the last verified session.") + code
+
+    def _note(self, text: str, muted: bool = True) -> None:
+        """Body note owned by ``list_frame`` so a re-render clears it.
+
+        Notes packed into ``self.body`` would survive ``render()`` and pile up
+        every time results arrive.
+        """
+        tk.Label(
+            self.list_frame, text=self.tr(text),
+            bg=self.colors["bg"], fg=self.colors["muted"] if muted else self.colors["text"],
+            font=("Segoe UI", 8), justify="left", anchor="w",
+            wraplength=max(200, self.text_wrap - 40),
+        ).pack(fill="x", pady=2)
 
     def render(self) -> None:
         if self.closed or not self.exists():
@@ -599,22 +623,18 @@ class SessionDoctorDialog(Dialog):
             valid=valid, expired=expired, checked=len(accounts) - valid - expired,
         ))
         if not accounts:
-            self.label("Nothing to show yet. Add an account first.", True).pack(
-                fill="x", pady=10,
-            )
+            self._note("Nothing to show yet. Add an account first.")
             return
         for account in accounts[: self.max_rows]:
             try:
                 self._render_account(account, fingerprint)
             except Exception as exc:
-                self.label(redact_text(f"Could not render this row: {exc}", 200), True).pack(
-                    fill="x", pady=2,
-                )
+                self._note(redact_text(f"Could not render this row: {exc}", 200))
         if len(accounts) > self.max_rows:
-            self.label(self.tr(
+            self._note(self.tr(
                 "Showing the first {shown} of {total} accounts.",
                 shown=self.max_rows, total=len(accounts),
-            ), True).pack(fill="x", pady=(6, 0))
+            ))
 
     def _render_account(self, account: dict, fingerprint: str) -> None:
         diagnosis = describe_account(account, fingerprint)
@@ -696,14 +716,49 @@ class SessionDoctorDialog(Dialog):
     def _check(self, account: dict) -> None:
         self.app.check_accounts([account])
         self.result_var.set(self.tr(
-            "Checking… the row updates when Roblox answers. Press Refresh to see it here.",
+            "Checking… this list updates automatically when Roblox answers.",
         ))
 
     def _check_all(self) -> None:
         self.app.check_accounts()
         self.result_var.set(self.tr(
-            "Checking every account… press Refresh when it finishes.",
+            "Checking every account… results appear here automatically.",
         ))
+
+    def export_report(self) -> None:
+        """Write a diagnosis report that is safe to share (no cookies/secrets)."""
+        try:
+            fingerprint = self.app.network_fingerprint()
+        except Exception:
+            fingerprint = ""
+        accounts = list(getattr(self.app, "accounts", []))
+        default_name = f"session-diagnosis-{datetime.now().strftime('%Y%m%d-%H%M')}.txt"
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title=self.tr("Export diagnosis report"),
+            defaultextension=".txt",
+            initialfile=default_name,
+            filetypes=[(self.tr("Text file"), "*.txt"), ("*", "*.*")],
+        )
+        if not path:
+            return
+        text = build_report(accounts, fingerprint=fingerprint, version=VERSION)
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        except OSError as exc:
+            messagebox.showerror(
+                "Export failed", redact_text(f"Could not write the report: {exc}", 300),
+                parent=self,
+            )
+            return
+        self.result_var.set(self.tr("Saved diagnosis report: {path}", path=path))
+        try:
+            self.app.log(
+                f"Session diagnosis report saved ({len(accounts)} account(s), no cookies)"
+            )
+        except Exception:  # noqa: S110 - logging must never break the export
+            pass
 
     def _relogin(self, account: dict) -> None:
         account_id = account.get("id")

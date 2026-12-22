@@ -32,7 +32,12 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from .core import ValidationResult, validate_latest_cookie
+from .core import (
+    ValidationResult,
+    account_display_name,
+    redact_text,
+    validate_latest_cookie,
+)
 
 # A local address is not a secret, but it is user-network data: store a short
 # hash instead of the address itself.
@@ -364,6 +369,105 @@ def describe_account(account: dict, fingerprint: str = "",
             KIND_NETWORK_CHANGED, "warn", TITLE_NETWORK_CHANGED, ADVICE_NETWORK_CHANGED,
         )
     return SessionDiagnosis(KIND_UNKNOWN, "muted", TITLE_UNKNOWN, ADVICE_RETRY, retry=True)
+
+
+REPORT_HEADER = "Roblox Account Manager — session diagnosis report"
+REPORT_EXCLUSION_NOTE = (
+    "Cookies, cookie values, e-mail addresses and local file paths are not "
+    "included in this report."
+)
+
+
+_SAFE_ERROR_WORDS = frozenset({
+    "http", "https", "status", "code", "error", "errors", "failed", "failure",
+    "timeout", "timed", "out", "network", "unreachable", "dns", "tls", "ssl",
+    "redirect", "challenge", "csrf", "token", "invalid", "not", "authenticated",
+    "unauthorized", "forbidden", "unknown", "response", "empty", "cookie",
+    "rate", "limit", "too", "many", "requests", "server", "client", "session",
+    "expired", "missing", "denied", "connection", "reset", "refused", "aborted",
+    "closed", "retry", "later", "json", "html", "unexpected", "no", "is", "the",
+    "a", "an", "to", "of", "for", "and", "or", "after", "before", "while",
+    "could", "cannot", "be", "was", "were", "has", "have", "had", "returned",
+    "received", "redirected", "mismatch", "ambiguous", "rotation", "rejected",
+    "login", "verification", "captcha", "browser", "tracker",
+})
+_REDACTED_LABELS = frozenset({"<redacted>", "<redacted-cookie>", "<redacted-token>"})
+
+
+def sanitize_error(value: object, limit: int = 300) -> str:
+    """Reduce a validation error to something safe to paste into a report.
+
+    A support report leaves the machine, so free text is filtered by whitelist:
+    HTTP numbers, status words and the diagnoses this app emits survive, while
+    cookies, tokens, hashes and opaque identifiers are replaced. Redaction is
+    applied first, then anything unrecognised becomes ``<redacted>``.
+    """
+    text = redact_text(_one_line(value, 400))
+    kept = []
+    for token in text.split():
+        core = token.strip(".,;:()[]'\"")
+        safe = (
+            core in _REDACTED_LABELS
+            or core.lower() in _SAFE_ERROR_WORDS
+            or core.isdigit()
+            or len(core) <= 2
+        )
+        kept.append(token if safe else "<redacted>")
+    return _one_line(" ".join(kept), limit)
+
+
+def _one_line(value: object, limit: int = 400) -> str:
+    text = " ".join(str(value if value is not None else "").split())
+    return text[:limit]
+
+
+def build_report(accounts, *, fingerprint: str = "", version: str = "",
+                 now: datetime | None = None) -> str:
+    """Plain-text diagnosis export, safe to share.
+
+    Only derived facts are written: status, diagnosis, timestamps and the short
+    egress hash. Cookie material, encrypted blobs, e-mail addresses and paths
+    are deliberately excluded, and free text (``last_error``) is redacted.
+    """
+    moment = _utc(now or datetime.now(UTC))
+    rows = list(accounts)
+    valid = sum(1 for account in rows if account.get("status") == "valid")
+    expired = sum(1 for account in rows if account.get("status") == "expired")
+    unchecked = len(rows) - valid - expired
+    lines = [
+        REPORT_HEADER,
+        f"Generated: {moment.isoformat(timespec='seconds')}",
+        f"App version: {version or 'unknown'}",
+        f"Network code (current run): {fingerprint or 'unavailable'}",
+        (f"Accounts: {len(rows)} ({valid} valid, {expired} expired, "
+         f"{unchecked} not checked)"),
+        "",
+    ]
+    for index, account in enumerate(rows, start=1):
+        diagnosis = describe_account(account, fingerprint)
+        lines.append(f"[{index}] {_one_line(account_display_name(account), 120)}")
+        lines.append(f"    Status: {_one_line(account.get('status') or 'unknown', 40)}")
+        lines.append(f"    Diagnosis: {_one_line(diagnosis.title)} ({diagnosis.kind})")
+        lines.append(f"    Severity: {diagnosis.severity}")
+        lines.append(
+            f"    Last verified: {_one_line(account.get('last_valid_at') or 'not recorded', 60)}"
+        )
+        lines.append(
+            "    Verified on network: "
+            + _one_line(account.get("valid_network") or "not recorded", 40)
+        )
+        note = account.get("session_note")
+        if note:
+            stamp = _one_line(account.get("session_note_at") or "", 60)
+            lines.append(
+                f"    Session note: {_one_line(note, 60)}" + (f" (at {stamp})" if stamp else "")
+            )
+        if account.get("last_error"):
+            lines.append(f"    Last error (sanitized): {sanitize_error(account['last_error'])}")
+        lines.append(f"    Advice: {_one_line(diagnosis.advice)}")
+        lines.append("")
+    lines.append(REPORT_EXCLUSION_NOTE)
+    return "\n".join(lines) + "\n"
 
 
 def needs_rejection_recheck(account: dict, fingerprint: str = "",
