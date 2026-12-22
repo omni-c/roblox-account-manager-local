@@ -46,7 +46,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -525,10 +525,12 @@ class AccountStore:
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)
         # Redesign migration, once per generation:
-        #   ui_rev 1 (v1.4.0) — untouched "midnight" installs move to "aurora".
-        #   ui_rev 2 (v1.4.0) — "aurora"/"midnight" installs move to "sam".
-        # A theme the user picks afterwards is preserved because ui_rev is then
-        # already current; the theme button always cycles back.
+        #   ui_rev 1 (v1.3.0) — untouched "midnight" installs move to "aurora".
+        #   ui_rev 2 (v1.4.1) — "aurora"/"midnight" installs move to "sam".
+        #   ui_rev 3 (v1.4.1) — every built-in theme moves to "sam" once: the
+        #     glass-blue redesign is the point of 1.4.x, and a saved "sunset"
+        #     would otherwise hide it. Custom themes are never touched. After
+        #     this generation a theme choice sticks for good.
         try:
             ui_rev = int(settings.get("ui_rev", 0))
         except (TypeError, ValueError):
@@ -538,8 +540,10 @@ class AccountStore:
             theme_choice = "aurora"
         if ui_rev < 2 and theme_choice in {"aurora", "midnight"}:
             theme_choice = "sam"
+        if ui_rev < 3 and theme_choice in BUILTIN_THEMES:
+            theme_choice = "sam"
         settings["theme"] = theme_choice
-        settings["ui_rev"] = 2
+        settings["ui_rev"] = 3
         theme = str(settings.get("theme", "midnight"))
         custom_name = theme.removeprefix("custom:") if theme.startswith("custom:") else ""
         if theme not in BUILTIN_THEMES and not (custom_name and clean_theme_name(custom_name)):

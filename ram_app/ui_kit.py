@@ -193,7 +193,7 @@ class RoundCard(tk.Frame):
             smooth=True, splinesteps=24, fill=self.fill,
             outline=self.border, width=1, tags="card",
         )
-        self.canvas.lower()
+        send_to_back(self.canvas)
 
     def raise_content(self) -> None:
         self.body.lift()
@@ -426,6 +426,7 @@ __all__ = [
     "pill_buttons",
     "rgb_to_hex",
     "rounded_points",
+    "send_to_back",
     "tracked",
 ]
 
@@ -436,22 +437,40 @@ __all__ = [
 # blue backdrop, big dithered "petals" that read as soft folds, and light glass
 # cards with concentric shadow rings instead of a Gaussian shadow.
 # ---------------------------------------------------------------------------
-SAM_BACKDROP = ("#01040F", "#020B60", "#1E4DC6")
+SAM_BACKDROP = ("#01040F", "#020B60", "#13389E")
 SAM_CARD = "#EFF2FC"
 SAM_CARD_EDGE = "#FFFFFF"
 SAM_INK = "#050A2E"
 SAM_LINK = "#3E4B79"
+# Soft folds of the reference backdrop: dithered ovals underneath, two darker
+# creases on top, then bright rim arcs. Tk has no alpha, so "soft" is stipple.
 SAM_PETALS = (
-    (-0.34, -0.46, 0.52, 0.72, "#1E4DC6", "gray25"),
-    (0.18, -0.62, 1.06, 0.54, "#2E63C9", "gray25"),
-    (-0.38, 0.32, 0.46, 1.30, "#5A99D3", "gray25"),
-    (0.44, 0.22, 1.28, 1.22, "#1E4DC6", "gray12"),
-    (-0.12, -0.22, 0.72, 0.92, "#628BB2", "gray12"),
-    (0.54, -0.38, 1.22, 0.56, "#A1AED3", "gray12"),
-    (-0.26, 0.54, 0.36, 1.16, "#C0CDE4", "gray12"),
-    (0.28, 0.44, 0.98, 1.08, "#5A99D3", "gray12"),
+    (-0.34, -0.50, 0.46, 0.62, "#1E4DC6", "gray25"),
+    (0.14, -0.62, 0.98, 0.44, "#2A5CCB", "gray25"),
+    (-0.40, 0.30, 0.40, 1.24, "#1B47B4", "gray25"),
+    (0.40, 0.16, 1.24, 1.14, "#2456C4", "gray12"),
+    (-0.10, -0.20, 0.66, 0.84, "#3F76D8", "gray12"),
+    (0.52, -0.34, 1.16, 0.50, "#4E84DD", "gray12"),
+)
+SAM_CREASES = (
+    ((-0.12, 0.36), (0.34, 0.10), (0.64, 0.32), (0.36, 0.62), (0.00, 0.58), "#081F62"),
+    ((0.30, -0.12), (0.74, -0.28), (1.04, 0.02), (0.78, 0.30), (0.44, 0.22), "#0A2470"),
+    ((0.52, 0.52), (0.98, 0.36), (1.20, 0.66), (0.92, 0.94), (0.58, 0.86), "#061A52"),
 )
 SAM_SHADOW_RINGS = ("#071044", "#050C33", "#030822", "#010514")
+
+
+def send_to_back(widget) -> None:
+    """Lower a widget in the stacking order.
+
+    ``Canvas.lower()`` is the *canvas item* command (``lower tagOrId ?belowThis?``),
+    so calling it with no arguments raises "wrong # args". Widget stacking has to
+    go through the Tcl command with an explicit window path.
+    """
+    try:
+        widget.tk.call("lower", widget._w)
+    except tk.TclError:
+        pass
 
 
 def tracked(text: str, spacing: int = 1) -> str:
@@ -463,7 +482,7 @@ def tracked(text: str, spacing: int = 1) -> str:
 
 
 def paint_backdrop(canvas, width: int, height: int, stops=None) -> None:
-    """Deep blue gradient with soft folded "petals" (the shot's 3D ribbon flower)."""
+    """Deep blue gradient with soft folded petals (the shot's 3D ribbon flower)."""
     if width <= 2 or height <= 2:
         return
     colours = list(stops or SAM_BACKDROP) or list(SAM_BACKDROP)
@@ -479,18 +498,31 @@ def paint_backdrop(canvas, width: int, height: int, stops=None) -> None:
             left * width, top * height, right * width, bottom * height,
             fill=colour, outline="", stipple=stipple,
         )
+    for patch in SAM_CREASES:
+        points = [coordinate for index, coordinate in enumerate(patch[:-1])]
+        scaled = []
+        for index, value in enumerate(points):
+            scaled.append(value * (width if index % 2 == 0 else height))
+        canvas.create_polygon(
+            *scaled, fill=patch[-1], outline="", smooth=True, splinesteps=18,
+        )
     # Bright rim arcs: the folds catch light on one edge only.
     canvas.create_arc(
-        -0.20 * width, -0.30 * height, 0.62 * width, 0.58 * height,
-        start=200, extent=110, style="arc", outline="#C0CDE4", width=2,
+        -0.16 * width, -0.26 * height, 0.60 * width, 0.54 * height,
+        start=203, extent=96, style="arc", outline="#8FB4F0", width=2,
     )
     canvas.create_arc(
-        0.30 * width, 0.10 * height, 1.10 * width, 1.05 * height,
-        start=20, extent=120, style="arc", outline="#A1AED3", width=2,
+        0.34 * width, 0.12 * height, 1.08 * width, 1.02 * height,
+        start=18, extent=104, style="arc", outline="#A9C4F2", width=2,
     )
+    canvas.create_arc(
+        -0.30 * width, 0.40 * height, 0.30 * width, 1.10 * height,
+        start=250, extent=90, style="arc", outline="#6E97DE", width=2,
+    )
+    # A single soft highlight, small enough to read as light, not as a ball.
     canvas.create_oval(
-        -0.18 * width, -0.55 * height, 0.42 * width, 0.18 * height,
-        fill="#FFFFFF", outline="", stipple="gray12",
+        -0.06 * width, -0.30 * height, 0.26 * width, 0.02 * height,
+        fill="#DCE6FA", outline="", stipple="gray12",
     )
 
 
@@ -580,5 +612,5 @@ class GlassCard(tk.Frame):
             smooth=True, splinesteps=28, fill=self.fill, outline=SAM_CARD_EDGE,
             width=1, tags="card",
         )
-        self.canvas.lower()
+        send_to_back(self.canvas)
         self.body.lift()

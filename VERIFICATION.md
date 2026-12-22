@@ -54,6 +54,19 @@ with `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256` against the
 
 The sidecar hash itself could not be read back from this sandbox (`release-assets.githubusercontent.com` returned `EOF`), so it is **not** quoted here. Verify a downloaded EXE against the `.sha256` from the same release with `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256`. Sizes are metadata from the release API, not a hash.
 
+## v1.4.1 delta (unverified on real Roblox)
+
+Fixed: `Canvas.lower()` was used for widget stacking, raising
+`wrong # args: … lower tagOrId ?belowThis?` on every card repaint and leaving the
+hero unpainted behind an "Interface error" dialog. Regression cover:
+
+- `test_no_widget_callback_errors_while_switching_pages` installs a recorder on
+  `report_callback_exception`, rebuilds the whole view twice and switches pages;
+  any raising Tk callback fails the test. This is the check v1.4.0 was missing —
+  its dialog was patched to silence, so the error only existed on a real desktop.
+- `test_glass_card_paints_and_stacks_behind_its_body` and the `RoundCard` test call
+  `redraw()` directly and require the painted items to exist.
+
 ## v1.4.0 delta (unverified on real Roblox)
 
 What the tests do cover:

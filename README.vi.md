@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.4.0 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.4.1 — Tiếng Việt
 
-Bản **source candidate hiện tại — v1.4.0**, giao diện **glass blue** theo phong cách widget *Sam* của Milkinside (nền xanh navy → royal blue với các "cánh hoa" mờ, card kính sáng, nút pill đen nhánh, nhãn chữ in hoa giãn cách) cùng thẻ chào **Giới thiệu RAM** và mục **Phiên chạy** xem tiến trình Roblox nào đang mở trên máy, bên cạnh *egress guard* + *Re-login/Launch thông minh* của v1.2.1, *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
+Bản **source candidate hiện tại — v1.4.1**, giao diện **glass blue** theo phong cách widget *Sam* của Milkinside (nền xanh navy → royal blue với các "cánh hoa" mờ, card kính sáng, nút pill đen nhánh, nhãn chữ in hoa giãn cách) cùng thẻ chào **Giới thiệu RAM** và mục **Phiên chạy** xem tiến trình Roblox nào đang mở trên máy, bên cạnh *egress guard* + *Re-login/Launch thông minh* của v1.2.1, *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,7 +8,7 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.4.0
+## Nội dung trong v1.4.1
 
 - **Giao diện "Sam" (glass blue):** trang Accounts mở đầu bằng đúng bố cục ảnh mẫu — nền navy → royal blue với các cánh hoa mờ, một card kính sáng chứa mark dải lụa, lời chào, dòng đếm và 3 nút (*Re-login expired* pill đen nhánh, *Check all* và *Sessions* pill trắng), thêm hai link chữ in hoa giãn cách tới *Session Doctor* và *Nhật ký hoạt động*; ba khối số liệu `hợp lệ / hết hạn / đang mở` nằm trên nền.
 - **Thẻ chào "Giới thiệu RAM":** cùng bố cục đó dưới dạng một cửa sổ thật — không viền, kéo được, đóng bằng ✕ hoặc Esc, có *Bắt đầu* (về Accounts) và *Đăng nhập* (mở Web login) cùng link *Xem mã nguồn*. Mở lại bất cứ lúc nào bằng nút **?** trên header; thẻ **không tự bật** nên không chen ngang lúc đang kiểm tra phiên.
@@ -75,7 +75,7 @@ Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến 
 
 ## Ngôn ngữ thiết kế
 
-v1.4.0 theo ảnh mẫu *Sam* (Milkinside): **xanh đậm, kính, một nút pill đen**.
+v1.4.1 theo ảnh mẫu *Sam* (Milkinside): **xanh đậm, kính, một nút pill đen**.
 
 | Thành phần | Cách làm trong Tk |
 | --- | --- |
@@ -150,7 +150,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.4.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.4.1`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

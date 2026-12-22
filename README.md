@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.4.0
+# Roblox Account Manager (RAM) v1.4.1
 
-**Current source candidate — v1.4.0 — a "glass blue" dashboard in the style of the Milkinside *Sam* widget (deep blue petal backdrop, light glass cards, dark pill CTAs, letter-spaced micro labels) with an *Introducing RAM* welcome card, plus the Running sessions page, on top of the v1.2.1 egress guard and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
+**Current source candidate — v1.4.1 — a "glass blue" dashboard in the style of the Milkinside *Sam* widget (deep blue petal backdrop, light glass cards, dark pill CTAs, letter-spaced micro labels) with an *Introducing RAM* welcome card, plus the Running sessions page, on top of the v1.2.1 egress guard and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.4.0
+## What is included in v1.4.1
 
 - **"Sam"-style glass blue design:** the Accounts page now opens on the reference composition — a deep navy → royal-blue backdrop with soft folded petals, and a light glass card carrying the ribbon mark, a greeting, live counters and three actions (*Re-login expired* in a near-black pill, *Check all* and *Sessions* in white glass pills), with letter-spaced micro links to *Session Doctor* and the *Activity log*. Live stat blocks (`valid / expired / open`) sit on the backdrop.
 - **Introducing RAM welcome card:** the same composition as a real window — frameless, draggable, closes with ✕ or Esc, and offers *Get started* (back to Accounts) and *Sign in* (opens the Web login flow) plus a *Visit the repo* link. Reopen it any time from the **?** button in the header; it is not auto-shown, so it never interrupts a session check.
@@ -74,7 +74,7 @@ The fingerprint is read from the local routing table only (a UDP `connect()` sen
 
 ## The design language
 
-v1.4.0 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
+v1.4.1 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
 
 | Piece | How it is made in Tk |
 | --- | --- |
@@ -179,7 +179,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.4.0
+1.4.1
 ```
 
 On Linux with a virtual display, the local source checks are:

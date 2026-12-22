@@ -1,74 +1,63 @@
-# Roblox Account Manager v1.4.0 — the "Sam" glass-blue redesign
+# Roblox Account Manager v1.4.1 — the glass card works, and the hero stops clipping
 
-v1.4.0 rebuilds the look around one reference: the *Sam* agent-widget shot by
-Milkinside (deep blue, one glass card, one dark pill, letter-spaced micro type).
-Behaviour is unchanged — cookie validation, the egress guard, Re-login, launch
-and the Running sessions page all work exactly as in v1.3.0.
+v1.4.0 shipped a Tk error on every repaint: `wrong # args: should be "…canvas
+lower tagOrId ?belowThis?"`. The hero and the rounded cards never finished
+painting, and the app showed an "Interface error" dialog on startup. This build
+fixes that, then finishes the parts of the redesign that were still rough.
 
-## What the new face is made of
+## What was broken
 
-| Piece | Implementation (all plain Tk) |
-| --- | --- |
-| Navy → royal-blue backdrop with folded petals | `ui_kit.paint_backdrop()`: gradient bands, dithered ovals, two bright rim arcs |
-| Light glass card | `ui_kit.GlassCard`: rounded canvas surface + four darkening shadow polygons |
-| Near-black primary pill | `PillButton(kind="ink", caps=True)` |
-| White secondary pill | `PillButton(kind="glass", caps=True)` |
-| Ribbon mark | `ui_kit.draw_logo_mark()` |
-| Letter-spaced caps links | `ui_kit.draw_caps_link()` / `ui_kit.tracked()` |
+`RoundCard.redraw()` / `GlassCard.redraw()` pushed their painted canvas behind
+the content frame with `self.canvas.lower()`. On a **Canvas**, `lower()` is the
+*canvas item* command (`lower tagOrId ?belowThis?`), not the window stacking
+order — so calling it without an argument raised on every `<Configure>` event.
+The app routes callback exceptions through `report_callback_exception`, which
+logs and shows a dialog, so the window survived while the painting did not.
 
-No Pillow, no bundled images, no new dependency — and Tk cannot blur, so the
-shadow is four stacked polygons and the petals are stipple patterns rather than
-translucent glass.
+Fix: `ui_kit.send_to_back(widget)` → `tk.call("lower", widget._w)`.
 
-## Where you see it
+Why CI missed it: the test suite patches `messagebox`, so a raising Tk callback
+only produced a hidden dialog. `test_no_widget_callback_errors_while_switching_pages`
+now replaces `report_callback_exception` with a recorder, rebuilds the view and
+switches pages, and fails if anything raised.
 
-- **Accounts page:** the hero is the reference composition as a working panel —
-  the glass card carries the greeting, `accounts · running · net <code>`, an
-  *ink* pill (*Re-login expired*), two *glass* pills (*Check all*, *Sessions*),
-  and micro links to *Session Doctor* / *Activity log*. Three stat blocks
-  (`valid / expired / open`) sit on the petals.
-- **New “Introducing RAM” card:** the same shot as its own window — frameless,
-  draggable, ✕/Esc to close, *Get started* (back to Accounts), *Sign in* (opens
-  the Web login flow), *Visit the repo*. Reopen it from the **?** button in the
-  header. It never opens itself, so it cannot interrupt a check or a login.
-- **Every page:** the new `sam` palette (near-black navy type on white glass,
-  royal-blue accent, periwinkle canvas) is the default for fresh installs.
+## What is better than v1.4.0
 
-## Theme migration
+- **Hero layout:** three letter-spaced pills overflowed the 434 px card and
+  clipped each other. The card now carries two pills — *Re-login expired* (dark)
+  and *Check all* (white) — and *Sessions* / *Session Doctor* / *Activity log*
+  became the reference's letter-spaced micro links.
+- **Stat block:** `valid / expired / open` sits on a dark rounded plate, so the
+  white numerals are readable against the petals instead of vanishing into a
+  light fold.
+- **Backdrop:** darker navy → royal gradient, six dithered petals, three creases
+  and three bright rim arcs; the oversized white glow (which read as a beach
+  ball) is gone.
+- **`ui_rev` 3:** every *built-in* theme moves to `sam` once, because the
+  glass-blue redesign is the point of 1.4.x and a saved *Sunset* would otherwise
+  hide it. Custom themes are never migrated; after this generation your theme
+  choice sticks for good.
 
-An untouched `midnight` or `aurora` install moves to `sam` **once**
-(`ui_rev` 2 in `settings.json`). Pick any theme afterwards — the choice sticks,
-and the header theme button still cycles Sam → Aurora → Midnight → … → custom.
+## Still true about fidelity
 
-## Fixed in this build
+Tk has no alpha, no blur and no anti-aliased vector drawing, so the glass card is
+a light `#EFF2FC` surface with four stacked shadow polygons, and the petals are
+stipple patterns. The composition, palette and type treatment follow the
+reference; it is not a pixel-identical render of it, and there is no image-diff
+test.
 
-- **Session Doctor no longer wipes the running-sessions state.** The v1.3.0
-  state initialiser was accidentally duplicated inside the debounced doctor
-  refresh, clearing `sessions_rows` / `session_cards` / `session_signature` and
-  the refresh timer on every doctor repaint. It now lives only in `__init__`.
-
-## Verify before you trust it
+## Verify
 
 ```bat
 python -m compileall -q main.py web_login_helper.py ram_app tests
 python -m ruff check .
 python -m unittest discover -s tests
-python main.py --version   :: expect 1.4.0
+python main.py --version   :: expect 1.4.1
 ```
-
-CI runs those gates on `windows-latest` with a real Tk display, and the release
-workflow rebuilds the EXE, compares its `--version` with `ram_app.core.VERSION`,
-then publishes the EXE, its SHA-256 sidecar, a Windows ZIP and a source archive.
 
 ```powershell
 Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256
 ```
 
-## Boundaries
-
-- Fidelity is by construction, not by image diff: there is no screenshot
-  comparison test, and Tk offers no anti-aliased blur/alpha, so petals and
-  shadows are approximations of the reference.
-- Tk tests cover the welcome card, the hero and the sessions page on a real
-  display; they do not prove how it looks on your specific monitor or scaling.
-- The binary is not code-signed; Windows SmartScreen may warn.
+Compare that hash with `RAM-1.4.1-windows-x64.exe.sha256` from the same release.
+The binary is not code-signed, so Windows SmartScreen may still warn.

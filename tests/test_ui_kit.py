@@ -10,6 +10,7 @@ try:  # tkinter is absent from some headless Linux images
     import tkinter as tk
 
     from ram_app.ui_kit import (
+        GlassCard,
         GradientCanvas,
         PillButton,
         RoundCard,
@@ -17,6 +18,7 @@ try:  # tkinter is absent from some headless Linux images
         hex_to_rgb,
         mix,
         rounded_points,
+        send_to_back,
         tracked,
     )
     TK_IMPORT_ERROR = ""
@@ -150,6 +152,10 @@ class RoundCardTests(unittest.TestCase):
             card.pack(fill="both", expand=True)
             tk.Label(card.body, text="hello", bg=colors["panel"]).pack()
             root.update()
+            # Regression: Canvas.lower() is an item command, so the card used to
+            # raise "wrong # args ... lower tagOrId ?belowThis?" on every redraw.
+            card.redraw()
+            self.assertTrue(card.canvas.find_withtag("card"))
             self.assertTrue(card.body.winfo_exists())
             self.assertEqual(len(card.body.winfo_children()), 1)
         finally:
@@ -158,7 +164,41 @@ class RoundCardTests(unittest.TestCase):
 
 @TkAvailable
 @HasDisplay
+class GlassCardTests(unittest.TestCase):
+    def test_glass_card_paints_and_stacks_behind_its_body(self):
+        root = tk.Tk()
+        root.geometry("520x260+0+0")
+        try:
+            card = GlassCard(root, radius=24, pad=18, width=400, height=180)
+            card.pack(pady=20)
+            tk.Label(card.body, text="inside", bg="#EFF2FC").pack()
+            root.update()
+            card.redraw()
+            # Shadow rings + the card face are tagged "card" and painted at all.
+            self.assertGreaterEqual(len(card.canvas.find_withtag("card")), 5)
+            self.assertTrue(card.body.winfo_exists())
+            send_to_back(card.canvas)  # must not raise
+        finally:
+            root.destroy()
+
+
+@TkAvailable
+@HasDisplay
 class GradientCanvasTests(unittest.TestCase):
+    def test_backdrop_paints_petals_without_a_display_error(self):
+        root = tk.Tk()
+        root.geometry("320x160+0+0")
+        try:
+            from ram_app.ui_kit import paint_backdrop
+            canvas = tk.Canvas(root, width=300, height=150, highlightthickness=0)
+            canvas.pack(fill="both", expand=True)
+            root.update()
+            paint_backdrop(canvas, 300, 150)
+            self.assertGreater(len(canvas.find_all()), 20)
+            paint_backdrop(canvas, 1, 1)  # degenerate size must be a no-op
+        finally:
+            root.destroy()
+
     def test_overlays_are_repainted_on_resize(self):
         # A withdrawn root never gets a real geometry (winfo_width() == 1), so
         # the gradient has nothing to paint; keep this one mapped.

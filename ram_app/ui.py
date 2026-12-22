@@ -109,6 +109,7 @@ from .ui_kit import (
     draw_logo_mark,
     paint_backdrop,
     pill_buttons,
+    rounded_points,
     tracked,
 )
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
@@ -708,7 +709,7 @@ class App(tk.Tk):
         self.hero_canvas.bind("<Configure>", lambda _event: self._paint_hero(self.hero_canvas))
 
         self.hero_card = GlassCard(
-            self.hero_canvas, radius=24, pad=18, width=468, height=180,
+            self.hero_canvas, radius=24, pad=18, width=470, height=176,
         )
         body = self.hero_card.body
         head = tk.Frame(body, bg=SAM_CARD)
@@ -730,22 +731,19 @@ class App(tk.Tk):
         self.hero_subtitle_label.pack(anchor="w")
 
         actions = tk.Frame(body, bg=SAM_CARD)
-        actions.pack(fill="x", pady=(12, 4))
+        actions.pack(fill="x", pady=(10, 2))
+        # Two pills only: the reference puts one dark CTA beside one quiet
+        # control, and three letter-spaced pills overflow a 434 px card.
         self.hero_relogin = PillButton(
             actions, "Re-login expired", self.relogin_expired, self.theme.colors,
-            "ink", True, background=SAM_CARD, caps=True,
+            "ink", True, background=SAM_CARD, width=196, caps=True,
         )
         self.hero_relogin.pack(side="left")
         self.hero_check = PillButton(
             actions, "Check all", self.check_accounts, self.theme.colors,
-            "glass", True, background=SAM_CARD, caps=True,
+            "glass", True, background=SAM_CARD, width=124, caps=True,
         )
-        self.hero_check.pack(side="left", padx=6)
-        self.hero_sessions = PillButton(
-            actions, "Sessions", lambda: self.show_page("sessions"),
-            self.theme.colors, "glass", True, background=SAM_CARD, caps=True,
-        )
-        self.hero_sessions.pack(side="left")
+        self.hero_check.pack(side="left", padx=(8, 0))
 
         self.hero_links = tk.Canvas(
             body, height=20, bg=SAM_CARD, highlightthickness=0, bd=0,
@@ -758,16 +756,21 @@ class App(tk.Tk):
     def _draw_hero_links(self) -> None:
         canvas = self.hero_links
         canvas.delete("all")
-        first = draw_caps_link(
-            canvas, 0, 10, self.tr("Session Doctor"), self.open_session_doctor,
+        width = canvas.winfo_width() if canvas.winfo_width() > 4 else 420
+        left = draw_caps_link(
+            canvas, 0, 10, self.tr("Sessions"), lambda: self.show_page("sessions"),
             colour="#3E4B79", anchor="w",
         )
-        width = canvas.winfo_width() if canvas.winfo_width() > 4 else 300
-        second = draw_caps_link(
+        middle = draw_caps_link(
+            canvas, width / 2, 10, self.tr("Session Doctor"), self.open_session_doctor,
+            colour="#3E4B79", anchor="center",
+        )
+        right = draw_caps_link(
             canvas, width, 10, self.tr("Activity log"), lambda: self.show_page("activity"),
             colour="#3E4B79", anchor="e",
         )
-        self._hero_link_items = [first, second]
+        self._hero_link_items = [left, middle, right]
+        self.hero_sessions = left
 
     def _localize_pills(self) -> None:
         """PillButton draws its own text, so localize_tree cannot reach it."""
@@ -790,20 +793,25 @@ class App(tk.Tk):
         canvas.delete("all")
         paint_backdrop(canvas, width, height)
         canvas.create_window(26, height / 2, anchor="w", window=self.hero_card)
-        if width < 720:
-            return
         stats = getattr(self, "hero_stats", ())
-        if not stats:
+        chip_width, chip_height = 232, 104
+        if not stats or width < 470 + 26 + chip_width + 40:
             return
-        base_x = width - 30 - 72 * (len(stats) - 1)
+        left = width - 28 - chip_width
+        top = (height - chip_height) / 2
+        # White numerals need a dark plate: the petals behind them are mid-blue.
+        canvas.create_polygon(
+            rounded_points(left, top, left + chip_width, top + chip_height, 22),
+            smooth=True, splinesteps=24, fill="#061033", outline="#1E4DC6", width=1,
+        )
         for index, (label, value) in enumerate(stats):
-            x = base_x + index * 72
+            x = left + 24 + index * 68
             canvas.create_text(
-                x, height * 0.40, text=str(value), fill="#FFFFFF",
-                font=("Segoe UI", 21, "bold"), anchor="w",
+                x, top + 34, text=str(value), fill="#FFFFFF",
+                font=("Segoe UI", 19, "bold"), anchor="w",
             )
             canvas.create_text(
-                x, height * 0.40 + 24, text=tracked(label.upper()), fill="#C0CDE4",
+                x, top + 64, text=tracked(label.upper()), fill="#9FB4E0",
                 font=("Segoe UI", 7, "bold"), anchor="w",
             )
 

@@ -143,8 +143,9 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.assertTrue(self.app.hero_canvas.winfo_exists())
         self.assertTrue(self.app.hero_card.winfo_exists())
         self.assertIn("accounts", self.app.hero_subtitle_label.cget("text"))
-        for pill in (self.app.hero_relogin, self.app.hero_check, self.app.hero_sessions):
+        for pill in (self.app.hero_relogin, self.app.hero_check):
             self.assertEqual(str(pill.cget("state")), "normal")
+        self.assertEqual(len(self.app._hero_link_items), 3)
         # The caps pills letter-space what they draw but keep the raw label.
         self.assertEqual(self.app.hero_relogin.cget("text"), "Re-login expired")
         self.assertEqual(
@@ -191,6 +192,27 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app.show_page("sessions")
         self.assertTrue(self.pump_until(lambda: 5150 in self.app.session_cards))
         self.assertIn("1", self.app.sessions_summary.cget("text"))
+
+    def test_no_widget_callback_errors_while_switching_pages(self):
+        """A raising Tk callback only shows a dialog in the real app.
+
+        v1.4.0 shipped `Canvas.lower()` (a canvas *item* command) inside the card
+        redraw, which threw "wrong # args" on every <Configure> while the test
+        suite stayed green because the error dialog was patched. This test fails
+        instead of showing that dialog.
+        """
+        errors = []
+        self.app.report_callback_exception = lambda exc, value, _tb: errors.append(str(value))
+        self.app.show_page("accounts")
+        self.app.update()
+        self.app._rebuild_main_view()
+        self.app.update()
+        self.app.show_page("sessions")
+        self.app._on_sessions_loaded(self.processes(4242))
+        self.app.update()
+        self.app._rebuild_main_view()
+        self.app.update()
+        self.assertEqual(errors, [])
 
     # -- ending clients ------------------------------------------------
     def test_end_process_asks_first_and_can_be_declined(self):

@@ -2,8 +2,37 @@
 
 ## Publication boundary
 
-- **v1.4.0 is the current source-candidate version** (v1.3.0, v1.2.1, v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
+- **v1.4.1 is the current source-candidate version** (v1.4.0, v1.3.0, v1.2.1, v1.1.0 and v1.0.0 are previous source candidates). Earlier local working labels and internal 3.x candidates are not public releases. Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`; this file describes the source, not a certification of any built binary.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.1 — the glass card no longer crashes Tk (2026-12-22)
+
+### Fixed
+
+- **`wrong # args: … canvas lower tagOrId ?belowThis?` on startup.** `RoundCard.redraw()`
+  and `GlassCard.redraw()` called `self.canvas.lower()` to push the painted surface
+  behind the content frame, but `Canvas.lower()` is the *canvas item* command, not
+  the widget stacking order, so every `<Configure>` raised a Tcl error. The app
+  caught it in `report_callback_exception` and showed the "Interface error" dialog,
+  leaving the hero and cards unpainted. Stacking now goes through
+  `ui_kit.send_to_back()` (`tk.call("lower", path)`). The test suite missed it
+  because it patches `messagebox`, so a raising callback only produced a dialog;
+  `test_no_widget_callback_errors_while_switching_pages` now records
+  `report_callback_exception` and fails instead.
+- **Hero copy no longer collides with the stat block.** The three letter-spaced
+  pills overflowed their 434 px card and clipped each other; there are now two
+  pills (*Re-login expired*, *Check all*) and *Sessions* / *Session Doctor* /
+  *Activity log* became the micro links of the reference. The `valid / expired /
+  open` block sits on a dark plate so white numerals stay readable on the petals.
+
+### Changed
+
+- **Backdrop reworked:** darker navy-to-royal gradient, six dithered petals, three
+  darker creases and three bright rim arcs, with the oversized white glow removed
+  (it read as a beach ball rather than folded ribbon).
+- **`ui_rev` 3:** every built-in theme moves to `sam` once, because the redesign is
+  the point of 1.4.x and a saved *Sunset* would otherwise hide it. Custom themes
+  are never migrated, and from this generation a theme choice sticks for good.
 
 ## v1.4.0 — glass-blue "Sam" redesign + Introducing RAM card (2026-12-22)
 
