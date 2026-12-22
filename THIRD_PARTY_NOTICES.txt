@@ -8,7 +8,7 @@ Runtime packages pinned in requirements.txt:
 - Pillow 13.0.0 — HPND and bundled image-codec licenses; see Pillow-LICENSE.txt.
 - pywebview 6.2.1 — BSD 3-Clause; see pywebview-LICENSE.txt.
 - Python.NET (pythonnet) 3.2.1 — MIT; see pythonnet-LICENSE.txt.
-- clr_loader 0.2.10 — MIT; see clr_loader-LICENSE.txt.
+- clr_loader 0.3.1 — MIT; see clr_loader-LICENSE.txt.
 - bottle 0.13.5 — MIT; see bottle-LICENSE.txt.
 - typing_extensions 4.16.0 — PSF-2.0; see typing_extensions-LICENSE.txt.
 - cffi 2.1.1 — MIT; see cffi-LICENSE.txt.
