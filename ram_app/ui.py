@@ -139,6 +139,8 @@ class App(tk.Tk):
         self.egress = EgressTracker()
         self.relogin_queue: list[str] = []
         self.relogin_active = False
+        self._paused_network_log: set[tuple[str, str]] = set()
+        self._paused_network_fingerprint = ""
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -1342,7 +1344,7 @@ class App(tk.Tk):
             return
         targets = list(self.accounts if accounts is None else accounts)
         fingerprint = self.network_fingerprint()
-        snapshots = []
+        candidates = []
         for account in targets:
             if account["id"] in self.busy_stages:
                 continue
@@ -1353,12 +1355,39 @@ class App(tk.Tk):
                 # A 401 for an account that was valid moments ago (or whose egress
                 # just changed) is worth one bounded read-only re-check.
                 recheck = needs_rejection_recheck(account, fingerprint)
-                snapshots.append((
-                    account["id"], account_display_name(account), cookie, recheck,
-                ))
-                self.busy_stages[account["id"]] = "checking"
+                candidates.append((account, cookie, recheck))
             except SecurityError as exc:
                 self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
+        moved = [
+            account for account, _cookie, _recheck in candidates
+            if network_changed_since_valid(account, fingerprint)
+        ]
+        # Probing many sessions from a brand-new address is exactly what can end
+        # them at once. One account is an intentional action; a batch deserves a
+        # default-No confirmation that explains the risk.
+        prompt = (
+            self.tr(
+                "The network/IP changed since {count} session(s) were verified.",
+                count=len(moved),
+            ) + "\n\n"
+            + self.tr(
+                "Roblox can end a session the moment it is used from a new address. "
+                "Checking now may end those sessions; Re-login is then required for each one.",
+            ) + "\n\n"
+            + self.tr("Check them anyway?")
+        )
+        # `askyesno` is only evaluated when both guards hold (short-circuit and).
+        if (not silent and len(moved) > 1 and not messagebox.askyesno(
+                "Network changed", prompt, default=messagebox.NO, parent=self,
+        )):
+            self.update_account_rows()
+            return
+        snapshots = []
+        for account, cookie, recheck in candidates:
+            snapshots.append((
+                account["id"], account_display_name(account), cookie, recheck,
+            ))
+            self.busy_stages[account["id"]] = "checking"
         if not snapshots:
             if not silent:
                 self.toast(self.tr("No account available to check"))
@@ -1554,11 +1583,17 @@ class App(tk.Tk):
             allowed, reason = automatic_probe_allowed(account, fingerprint)
             if not allowed:
                 if reason == "network_changed":
-                    self.log(
-                        f"{account_display_name(account)}: automatic session refresh "
-                        "paused — network changed since the last verified session",
-                        "warning",
-                    )
+                    key = (account["id"], fingerprint)
+                    if self._paused_network_fingerprint != fingerprint:
+                        self._paused_network_log.clear()
+                        self._paused_network_fingerprint = fingerprint
+                    if key not in self._paused_network_log:
+                        self._paused_network_log.add(key)
+                        self.log(
+                            f"{account_display_name(account)}: automatic session refresh "
+                            "paused — network changed since the last verified session",
+                            "warning",
+                        )
                 continue
             if not maintenance_due(account, cookie, crypto=self.crypto):
                 continue
@@ -1930,9 +1965,11 @@ class App(tk.Tk):
             if len(expired) == len(accounts):
                 if messagebox.askyesno(
                     "Session ended",
-                    f"Roblox already ended the session for: {names}.\n\n"
-                    "Sign in again now? Alias, description and settings are kept.\n"
-                    "A cookie cannot be revived from another network/IP.",
+                    self.tr("Roblox already ended the session for: {names}.", names=names)
+                    + "\n\n"
+                    + self.tr("Sign in again now? Alias, description and settings are kept.")
+                    + "\n"
+                    + self.tr("A cookie cannot be revived from another network/IP."),
                     default=messagebox.YES, parent=self,
                 ):
                     self.relogin_expired(expired)

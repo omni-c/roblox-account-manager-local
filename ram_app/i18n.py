@@ -575,6 +575,24 @@ SESSION_TRANSLATIONS = {
         "No expired account needs a new sign-in": (
             "Không có tài khoản hết hạn nào cần đăng nhập lại"
         ),
+        "Session ended": "Phiên đã kết thúc",
+        "Roblox already ended the session for: {names}.": (
+            "Roblox đã kết thúc phiên của: {names}."
+        ),
+        "Sign in again now? Alias, description and settings are kept.": (
+            "Đăng nhập lại ngay? Bí danh, mô tả và cài đặt được giữ nguyên."
+        ),
+        "A cookie cannot be revived from another network/IP.": (
+            "Cookie không thể được hồi sinh từ một mạng/IP khác."
+        ),
+        "The network/IP changed since {count} session(s) were verified.": (
+            "Mạng/IP đã đổi kể từ lần xác minh {count} phiên."
+        ),
+        "Roblox can end a session the moment it is used from a new address. Checking now may end those sessions; Re-login is then required for each one.": (
+            "Roblox có thể kết thúc phiên ngay khi phiên được dùng từ địa chỉ mới. Kiểm tra "
+            "lúc này có thể làm các phiên đó kết thúc; khi đó mỗi tài khoản cần Đăng nhập lại."
+        ),
+        "Check them anyway?": "Vẫn kiểm tra chứ?",
         "Last verified: {value}": "Xác minh lần cuối: {value}",
         "{valid} valid   •   {expired} expired   •   {checked} not checked": (
             "{valid} hợp lệ   •   {expired} hết hạn   •   {checked} chưa kiểm tra"

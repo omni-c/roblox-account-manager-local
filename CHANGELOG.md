@@ -19,6 +19,7 @@
 
 - Automatic `/v1` session maintenance is **skipped while the egress differs from the last verified session**, and a due pre-launch maintenance is not queued in that state. A session-replacing refresh from a new address is what can finish off a session Roblox is about to revoke; the app now pauses instead of spending the session. Opt-in defaults are unchanged.
 - Launching an account whose session is already confirmed `expired` no longer burns a ticket attempt: the app offers **Re-login** instead, and skips only the expired rows of a mixed selection.
+- Checking **more than one** account right after the egress changed now asks first (default **No**), because probing a batch of sessions from a new address is what can end them all at once. A single explicit check still runs immediately.
 - Re-login/renew actions are available where a diagnosis is shown, and the Session Doctor re-renders on demand.
 
 ### Fixed
