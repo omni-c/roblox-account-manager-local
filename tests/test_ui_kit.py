@@ -143,8 +143,10 @@ class PillButtonTests(unittest.TestCase):
 @HasDisplay
 class RoundCardTests(unittest.TestCase):
     def test_body_frame_is_usable_by_legacy_widgets(self):
+        # Mapped on purpose: a withdrawn root has no real geometry, so
+        # winfo_width() == 1 and the card legitimately paints nothing.
         root = tk.Tk()
-        root.withdraw()
+        root.geometry("420x220+0+0")
         try:
             from ram_app.theme import THEMES
             colors = dict(THEMES["aurora"])
