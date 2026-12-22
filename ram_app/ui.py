@@ -825,10 +825,14 @@ class App(tk.Tk):
     def _find_account(self, account_id: str) -> dict | None:
         return next((a for a in self.accounts if a["id"] == account_id), None)
 
-    def network_fingerprint(self) -> str:
-        """Current local egress fingerprint ("" when the OS cannot answer)."""
+    def network_fingerprint(self, force: bool = False) -> str:
+        """Current local egress fingerprint ("" when the OS cannot answer).
+
+        ``force`` bypasses the short TTL at decision points where the answer
+        pins a session (login, check, launch, maintenance start).
+        """
         try:
-            return self.egress.current()
+            return self.egress.current(force=force)
         except Exception:
             return ""
 
@@ -1263,8 +1267,9 @@ class App(tk.Tk):
                 target["label"] = label.strip()[:80]
                 if user:
                     self._set_identity_metadata(target, user)
-                    # The session is now pinned to the egress that just logged in.
-                    self._record_session_success(target)
+                    # The session is now pinned to the egress that just logged in,
+                    # so read the route again instead of trusting a cached value.
+                    self._record_session_success(target, self.network_fingerprint(force=True))
                 elif cookie_changed:
                     self._set_identity_metadata(target, None)
                 if cookie_changed:
@@ -1343,7 +1348,7 @@ class App(tk.Tk):
                 self.toast(self.tr("A cookie check is already running"))
             return
         targets = list(self.accounts if accounts is None else accounts)
-        fingerprint = self.network_fingerprint()
+        fingerprint = self.network_fingerprint(force=True)
         candidates = []
         for account in targets:
             if account["id"] in self.busy_stages:
@@ -1568,7 +1573,7 @@ class App(tk.Tk):
                 self.toast(self.tr("Session maintenance is already running"))
             return
         snapshots = []
-        fingerprint = self.network_fingerprint()
+        fingerprint = self.network_fingerprint(force=True)
         for account in list(self.accounts):
             if account["id"] in self.busy_stages:
                 continue
@@ -1978,7 +1983,7 @@ class App(tk.Tk):
             accounts = [a for a in accounts if a.get("status") != "expired"]
             if not accounts:
                 return
-        fingerprint = self.network_fingerprint()
+        fingerprint = self.network_fingerprint(force=True)
         queued = 0
         for account in accounts:
             account_id = account["id"]
