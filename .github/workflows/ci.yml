@@ -28,11 +28,30 @@ jobs:
         run: |
           $version = python main.py --version
           if ($LASTEXITCODE -ne 0 -or $version -ne '1.2.0') {
-            Write-Error "Expected 1.1.0, got: $version"
+            Write-Error "Expected 1.2.0, got: $version"
             exit 1
           }
       - name: Complete test suite
-        run: python -m unittest discover -s tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -v *> tests.log
+          $code = $LASTEXITCODE
+          Get-Content tests.log | Write-Host
+          if ($code -ne 0) {
+            # Failure text is surfaced as annotations: they stay readable through
+            # the API even where raw job logs are not reachable.
+            $blocks = Select-String -Path tests.log -Pattern '^(FAIL|ERROR): .*' -Context 0,14 |
+              ForEach-Object { $_.Line + "`n" + ($_.Context.PostContext -join "`n") }
+            if (-not $blocks) { $blocks = Get-Content tests.log -Tail 60 }
+            $text = ($blocks -join "`n-----`n")
+            $size = 2200
+            for ($i = 0; $i -lt $text.Length; $i += $size) {
+              $chunk = $text.Substring($i, [Math]::Min($size, $text.Length - $i))
+              $chunk = $chunk -replace "%", "%25" -replace "`r?`n", "%0A"
+              Write-Host "::error title=Test failure chunk $([Math]::Floor($i / $size))::$chunk"
+            }
+            exit $code
+          }
       - name: Secret-pattern sanity check
         shell: pwsh
         run: |
