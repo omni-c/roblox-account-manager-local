@@ -154,7 +154,8 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app._on_sessions_loaded(self.processes(4242, 777))
         self.app.update()
 
-        self.assertEqual([row.process.pid for row in self.app.sessions_rows], [777, 4242])
+        # Matched clients are listed first: those are the rows the user can act on.
+        self.assertEqual([row.process.pid for row in self.app.sessions_rows], [4242, 777])
         self.assertEqual(len(self.app.session_cards), 2)
         matched = next(row for row in self.app.sessions_rows if row.process.pid == 4242)
         self.assertEqual(matched.account_id, account["id"])
