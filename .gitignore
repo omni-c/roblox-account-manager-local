@@ -7,6 +7,9 @@ __pycache__/
 .venv/
 venv/
 
+# Scratch reference material (not ours to redistribute)
+image-search/
+
 # Build outputs / local candidates
 build/
 dist/
