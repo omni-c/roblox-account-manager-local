@@ -1,0 +1,15 @@
+# Runtime (Windows x64, Python 3.12)
+Pillow==13.0.0
+pywebview==6.2.1
+pythonnet==3.2.1
+clr_loader==0.2.10
+proxy_tools==0.1.0
+bottle==0.13.5
+typing_extensions==4.16.0
+cffi==2.1.1
+pycparser==3.12
+
+# Build and verification
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2026.11
+ruff==0.17.8

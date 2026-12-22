@@ -1,0 +1,43 @@
+# Python / tools
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Build outputs / local candidates
+build/
+dist/
+out/
+*.exe
+*.zip
+*.log
+*.sha256
+
+# Local account data — never commit these
+accounts.json
+accounts.json.bak
+accounts.corrupt-*.json
+settings.json
+cookies.txt
+*.cookie
+*.tokens
+webview-profile*/
+
+# Local custom assets and user-specific configuration
+assets/
+themes/
+!docs/custom-theme.example.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Arena / sandbox metadata
+.arena/
+.cache/
+.local/

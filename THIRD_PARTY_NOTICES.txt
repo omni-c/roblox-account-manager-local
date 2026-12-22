@@ -1,0 +1,51 @@
+Roblox Account Manager v1.0.0 — Third-party notices
+
+The application itself is GPL-3.0; see LICENSE. The onefile build contains
+code and/or binaries from the following projects. Their license texts are in
+the licenses/ directory and are also included in the frozen executable.
+
+Runtime packages pinned in requirements.txt:
+- Pillow 13.0.0 — HPND and bundled image-codec licenses; see Pillow-LICENSE.txt.
+- pywebview 6.2.1 — BSD 3-Clause; see pywebview-LICENSE.txt.
+- Python.NET (pythonnet) 3.2.1 — MIT; see pythonnet-LICENSE.txt.
+- clr_loader 0.2.10 — MIT; see clr_loader-LICENSE.txt.
+- bottle 0.13.5 — MIT; see bottle-LICENSE.txt.
+- typing_extensions 4.16.0 — PSF-2.0; see typing_extensions-LICENSE.txt.
+- cffi 2.1.1 — MIT; see cffi-LICENSE.txt.
+- pycparser 3.12 — BSD-3-Clause; see pycparser-LICENSE.txt.
+- proxy_tools 0.1.0 — source header and upstream LICENSE.txt specify BSD;
+  see proxy_tools-LICENSE.txt. Its old PyPI metadata also contains an MIT
+  classifier, retained here as a provenance note rather than silently changing
+  the upstream license text.
+
+pywebview's Windows wheel also supplies Microsoft.Web.WebView2.Core.dll,
+Microsoft.Web.WebView2.WinForms.dll and WebView2Loader.dll. These Microsoft
+binaries remain subject to Microsoft's WebView2 terms; no Microsoft license
+text is fabricated in this notice. The application does not bundle or install
+the WebView2 Evergreen Runtime itself.
+
+Build-only dependencies (PyInstaller, hooks, altgraph, packaging, pefile,
+pywin32-ctypes, setuptools) are pinned/resolved by requirements.txt and retain
+their respective licenses. Build tools are not intentionally included as
+application runtime packages except for bootloader code embedded by
+PyInstaller; PyInstaller is GPL-2.0-or-later with its own bootloader exception.
+See https://pyinstaller.org/en/stable/license.html.
+
+Reference implementations consulted for interoperability behavior:
+- ic3w0lf22/Roblox-Account-Manager, commit
+  c2b13d146d5db609d499870145e8d2dff2506581 — GPL-3.0.
+- niccsprojects/Roblox-Account-Manager, commit
+  3230dfc3de662e600340f3b21705dc364e30400c — GPL-3.0.
+- sleaze5/RobloxAccountManager, commit
+  8245f60397b5eead5a4469d293cf43f0c86c1e1f — GPL-3.0.
+- 6E6B/bonsai, commit
+  fbda2d6edaca9ea1ccc0dcd2dc2fe97b36c2c188 — GPL-3.0.
+- Pozit1vchic/Hive-Account-Instance, commit
+  77966c957aa02e62785c0b43d9cc01eeba25e333 — AGPL-3.0.
+
+The later references were consulted for protocol/interoperability behavior only:
+assertion/ticket fallback, current-session refresh, Users-confirmed rejection,
+CSRF/retry rules, cookie rotation and the www PlaceLauncher host. No reference
+project was copied wholesale. Roblox's public authentication documentation and
+DevForum cookie-rotation announcement were also consulted; live affected-account
+behavior has not been established by those sources.

@@ -1,0 +1,337 @@
+"""Regressions for Roblox's 2026 cookie-rotation maintenance contract."""
+from __future__ import annotations
+
+import base64
+import json
+import unittest
+from datetime import UTC, datetime, timedelta
+
+import web_login_helper
+from ram_app import core
+from ram_app.core import ApiResult, HttpResult, RobloxAPI, ValidationResult
+
+COOKIE_OLD = "_|WARNING:-DO-NOT-SHARE-THIS.--maintenance-old_abcdefghijklmnopqrstuvwxyz0123456789"
+COOKIE_NEW = "_|WARNING:-DO-NOT-SHARE-THIS.--maintenance-new_abcdefghijklmnopqrstuvwxyz9876543210"
+COOKIE_NEWER = "_|WARNING:-DO-NOT-SHARE-THIS.--maintenance-newer_abcdefghijklmnopqrstuvwxyz1234567890"
+USER = {"id": 123, "name": "builderman", "displayName": "Builderman"}
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+FUTURE = (datetime.now(UTC) + timedelta(days=3650)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+
+def http(status=200, headers=None, body=b"", error=""):
+    return HttpResult(status=status, headers=headers or [], body=body, error=error)
+
+
+def identity(cookie_headers=None, status=200):
+    body = json.dumps(USER).encode() if status == 200 else b""
+    return http(status, cookie_headers, body)
+
+
+class SequenceAPI(RobloxAPI):
+    def __init__(self, responses):
+        super().__init__(attempts=1, sleep=lambda _seconds: None)
+        self.responses = list(responses)
+        self.calls = []
+
+    def _request(self, method, url, cookie=None, headers=None, data=None, extra_hosts=()):
+        self.calls.append({
+            "method": method, "url": url, "cookie": cookie,
+            "headers": dict(headers or {}), "data": data,
+        })
+        if not self.responses:
+            raise AssertionError(f"unexpected request: {method} {url}")
+        return self.responses.pop(0)
+
+
+class FakeCrypto:
+    use_dpapi = True
+
+    def encrypt(self, plaintext):
+        return "dpapi:fake-" + base64.b64encode(plaintext.encode()).decode()
+
+    def decrypt(self, stored):
+        if stored.startswith("dpapi:fake-"):
+            return base64.b64decode(stored[len("dpapi:fake-"):]).decode()
+        raise ValueError("unknown DPAPI payload")
+
+    @staticmethod
+    def needs_migration(stored):
+        return bool(stored) and not stored.startswith("dpapi:")
+
+
+class RotationMaintenanceTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            import ram_app.session_maintenance as maintenance
+        except ImportError:
+            maintenance = None
+        self.maintenance = maintenance
+
+    def require_maintenance(self):
+        self.assertIsNotNone(self.maintenance, "ram_app.session_maintenance is not implemented")
+        return self.maintenance
+
+    def test_v1_rotation_refresh_is_empty_post_and_accepts_current_value(self):
+        self.assertTrue(hasattr(RobloxAPI, "refresh_rotation"), "refresh_rotation is missing")
+        self.assertTrue(hasattr(core, "ROTATION_REFRESH_URL"), "v1 rotation URL is missing")
+        api = SequenceAPI([http(200, [(
+            "Set-Cookie", f".ROBLOSECURITY={COOKIE_OLD}; Expires={FUTURE}; Path=/; HttpOnly",
+        )])])
+        result = api.refresh_rotation(COOKIE_OLD)
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.value, COOKIE_OLD)
+        self.assertTrue(result.cookie_expires_at)
+        self.assertEqual(api.calls[0]["method"], "POST")
+        self.assertEqual(api.calls[0]["url"], core.ROTATION_REFRESH_URL)
+        self.assertIn("/v1/session/refresh", api.calls[0]["url"])
+        self.assertEqual(api.calls[0]["data"], b"")
+
+    def test_v1_and_v2_same_value_response_remain_distinct(self):
+        def response_api():
+            return SequenceAPI([http(200, [(
+                "Set-Cookie", f".ROBLOSECURITY={COOKIE_OLD}; Expires={FUTURE}; Path=/; HttpOnly",
+            )])])
+
+        rotated = response_api().refresh_rotation(COOKIE_OLD)
+        renewed = response_api().refresh_session(COOKIE_OLD)
+        self.assertTrue(rotated.ok, rotated.error)
+        self.assertEqual(rotated.value, COOKIE_OLD)
+        self.assertFalse(renewed.ok)
+        self.assertIn("newer", renewed.error)
+        self.assertNotEqual(core.ROTATION_REFRESH_URL, core.REFRESH_SESSION_URL)
+        self.assertIn("/v1/session/refresh", core.ROTATION_REFRESH_URL)
+        self.assertIn("/v2/session/refresh", core.REFRESH_SESSION_URL)
+
+    def test_stable_validation_rechecks_final_response_rotation(self):
+        self.assertTrue(hasattr(RobloxAPI, "validate_cookie_stable"), "stable validation is missing")
+        api = SequenceAPI([
+            identity([("Set-Cookie", f".ROBLOSECURITY={COOKIE_NEW}; Path=/")]),
+            identity(),
+        ])
+        result = api.validate_cookie_stable(COOKIE_OLD)
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(result.validated_cookie, COOKIE_NEW)
+        self.assertEqual(result.rotated_cookie, COOKIE_NEW)
+        self.assertTrue(core.validation_covers_cookie(result, COOKIE_NEW))
+        self.assertEqual([call["cookie"] for call in api.calls], [COOKIE_OLD, COOKIE_NEW])
+
+    def test_stable_validation_rotation_limit_is_inconclusive(self):
+        api = SequenceAPI([
+            identity([("Set-Cookie", f".ROBLOSECURITY={COOKIE_NEW}; Path=/")]),
+            identity([("Set-Cookie", f".ROBLOSECURITY={COOKIE_NEWER}; Path=/")]),
+        ])
+        result = api.validate_cookie_stable(COOKIE_OLD, max_rounds=2)
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.ok)
+        self.assertFalse(core.validation_covers_cookie(result, COOKIE_NEWER))
+        self.assertIn("still needs validation", result.error)
+
+    def test_expired_validation_records_exact_rejected_cookies(self):
+        api = SequenceAPI([
+            http(401, [("Set-Cookie", f".ROBLOSECURITY={COOKIE_NEW}; Path=/")]),
+            http(401),
+        ])
+        result = api.validate_cookie(COOKIE_OLD)
+        self.assertEqual(result.status, "expired")
+        self.assertEqual(result.rejected_cookies, (COOKIE_OLD, COOKIE_NEW))
+        self.assertTrue(core.validation_rejects_cookie(result, COOKIE_OLD))
+        self.assertTrue(core.validation_rejects_cookie(result, COOKIE_NEW))
+
+    def test_maintenance_uses_v1_then_validates_exact_replacement(self):
+        maintenance = self.require_maintenance()
+        api = SequenceAPI([
+            http(200, [(
+                "Set-Cookie", f".ROBLOSECURITY={COOKIE_NEW}; Expires={FUTURE}; Path=/; HttpOnly",
+            )]),
+            identity(),
+        ])
+        result = maintenance.maintain_session(api, COOKIE_OLD)
+        self.assertEqual(result.status, "valid", result.error)
+        self.assertTrue(result.validated)
+        self.assertTrue(result.maintained)
+        self.assertFalse(result.auth_error)
+        self.assertEqual(result.cookie, COOKIE_NEW)
+        self.assertEqual(result.user["id"], USER["id"])
+        self.assertEqual(result.user["name"], USER["name"])
+        self.assertTrue(result.cookie_expires_at)
+        self.assertEqual([call["url"] for call in api.calls], [
+            core.ROTATION_REFRESH_URL, core.IDENTITY_URL,
+        ])
+        self.assertEqual(api.calls[0]["data"], b"")
+
+    def test_maintenance_transport_failures_are_inconclusive_not_expired(self):
+        maintenance = self.require_maintenance()
+        api = SequenceAPI([
+            http(0, error="timeout"), http(0, error="identity timeout"), http(0, error="legacy timeout"),
+        ])
+        result = maintenance.maintain_session(api, COOKIE_OLD)
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.auth_error)
+        self.assertFalse(result.maintained)
+        self.assertIn("timeout", result.error)
+
+    def test_maintenance_401_requires_authoritative_identity_probe(self):
+        maintenance = self.require_maintenance()
+        api = SequenceAPI([http(401), identity(status=401)])
+        result = maintenance.maintain_session(api, COOKIE_OLD)
+        self.assertEqual(result.status, "expired")
+        self.assertTrue(result.auth_error)
+        self.assertEqual([call["url"] for call in api.calls], [
+            core.ROTATION_REFRESH_URL, core.IDENTITY_URL,
+        ])
+
+    def test_rejected_replacement_does_not_expire_unprobed_original(self):
+        maintenance = self.require_maintenance()
+        api = SequenceAPI([
+            http(200, [("Set-Cookie", f".ROBLOSECURITY={COOKIE_NEW}; Path=/")]),
+            identity(status=401),
+        ])
+        result = maintenance.maintain_session(api, COOKIE_OLD)
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.auth_error)
+        self.assertIsNone(result.cookie)
+        self.assertIn("stored cookie", result.error)
+
+    def test_malformed_rotation_cannot_donate_expiry_to_original(self):
+        maintenance = self.require_maintenance()
+
+        class MalformedRotationAPI:
+            def refresh_rotation(self, _cookie):
+                return ApiResult(False, status=0, error="timeout")
+
+            def validate_cookie_stable(self, _cookie):
+                return ValidationResult(
+                    "unknown", 0, error="malformed rotation", rotated_cookie="bad",
+                    cookie_expires_at=(NOW + timedelta(days=2)).isoformat(timespec="seconds"),
+                )
+
+        result = maintenance.maintain_session(MalformedRotationAPI(), COOKIE_OLD)
+        self.assertEqual(result.status, "unknown")
+        self.assertEqual(result.cookie, COOKIE_OLD)
+        self.assertEqual(result.cookie_expires_at, "")
+
+    def test_metadata_is_encrypted_and_bound_to_exact_cookie(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        maintained = NOW.isoformat(timespec="seconds")
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD, maintained_at=maintained,
+            expires_at=(NOW + timedelta(days=2)).isoformat(timespec="seconds"),
+        )
+        self.assertTrue(account["cookie_meta_enc"].startswith("dpapi:"))
+        serialized = json.dumps(account)
+        self.assertNotIn(COOKIE_OLD, serialized)
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("maintained_at"), maintained)
+        self.assertEqual(maintenance.read_cookie_metadata(crypto, account, COOKIE_NEW), {})
+
+    def test_result_metadata_never_borrows_another_cookies_expiry_or_success(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        result = maintenance.MaintenanceResult(
+            "valid", cookie=COOKIE_NEW, user=USER, validated=True, maintained=True,
+            cookie_expires_at=(NOW + timedelta(days=2)).isoformat(timespec="seconds"),
+        )
+        maintenance.write_maintenance_result_metadata(
+            crypto, account, COOKIE_OLD, result, now=NOW,
+        )
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertNotIn("maintained_at", metadata)
+        self.assertNotIn("expires_at", metadata)
+        self.assertIn("retry_after", metadata)
+
+    def test_due_schedule_honors_interval_expiry_retry_and_expired_state(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"status": "valid", "cookie_meta_enc": ""}
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD,
+            maintained_at=NOW.isoformat(timespec="seconds"),
+        )
+        self.assertFalse(maintenance.maintenance_due(
+            account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(hours=1),
+        ))
+        self.assertTrue(maintenance.maintenance_due(
+            account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(hours=7),
+        ))
+
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD,
+            maintained_at=NOW.isoformat(timespec="seconds"),
+            expires_at=(NOW + timedelta(minutes=1)).isoformat(timespec="seconds"),
+        )
+        self.assertTrue(maintenance.maintenance_due(account, COOKIE_OLD, crypto=crypto, now=NOW))
+
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD,
+            retry_after=(NOW + timedelta(hours=1)).isoformat(timespec="seconds"),
+        )
+        self.assertFalse(maintenance.maintenance_due(
+            account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(minutes=30),
+        ))
+        self.assertTrue(maintenance.maintenance_due(
+            account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(hours=2),
+        ))
+        account["status"] = "expired"
+        self.assertFalse(maintenance.maintenance_due(
+            account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(days=2),
+        ))
+
+
+class WebCaptureValidationTests(unittest.TestCase):
+    class Window:
+        def __init__(self, cookie_sequence, stop):
+            self.cookie_sequence = list(cookie_sequence)
+            self.stop = stop
+            self.destroy_calls = 0
+            self.reads = 0
+
+        def get_cookies(self):
+            index = min(self.reads, len(self.cookie_sequence) - 1)
+            self.reads += 1
+            return self.cookie_sequence[index]
+
+        def destroy(self):
+            self.destroy_calls += 1
+            self.stop.set()
+
+    class API:
+        def __init__(self, results):
+            self.results = list(results)
+            self.calls = []
+
+        def validate_cookie(self, cookie):
+            self.calls.append(cookie)
+            return self.results.pop(0)
+
+    @staticmethod
+    def cookies(cookie):
+        return [{"name": ".ROBLOSECURITY", "value": cookie, "domain": ".roblox.com"}]
+
+    def test_webview_stays_open_until_identity_accepts_cookie(self):
+        self.assertTrue(
+            hasattr(web_login_helper, "capture_validated_cookie"),
+            "validated WebView capture is missing",
+        )
+        import threading
+        stop = threading.Event()
+        window = self.Window([
+            self.cookies(COOKIE_OLD), self.cookies(COOKIE_NEW),
+        ], stop)
+        api = self.API([
+            ValidationResult("expired", 401, error="premature cookie"),
+            ValidationResult("valid", 200, USER, validated_cookie=COOKIE_NEW),
+        ])
+        captured = web_login_helper.capture_validated_cookie(
+            window, stop, api=api, poll_interval=0,
+        )
+        self.assertEqual(captured, COOKIE_NEW)
+        self.assertEqual(api.calls, [COOKIE_OLD, COOKIE_NEW])
+        self.assertEqual(window.destroy_calls, 1)
+        self.assertEqual(window.reads, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

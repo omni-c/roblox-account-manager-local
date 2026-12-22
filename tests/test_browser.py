@@ -1,0 +1,124 @@
+import base64
+import json
+import tempfile
+import unittest
+from http.cookies import SimpleCookie
+from pathlib import Path
+from unittest import mock
+
+import web_login_helper
+from ram_app.browser_login import BrowserLoginManager
+
+COOKIE = "_|WARNING:-DO-NOT-SHARE-THIS.--browser-cookie_abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+class FakeCrypto:
+    def encrypt(self, plaintext):
+        return "dpapi:fake-" + base64.b64encode(plaintext.encode()).decode()
+
+    def decrypt(self, stored):
+        return base64.b64decode(stored[len("dpapi:fake-"):]).decode()
+
+
+class BrowserExtractionTests(unittest.TestCase):
+    def test_extracts_simple_cookie_from_roblox_domain(self):
+        jar = SimpleCookie()
+        jar[".ROBLOSECURITY"] = COOKIE
+        jar[".ROBLOSECURITY"]["domain"] = ".roblox.com"
+        jar[".ROBLOSECURITY"]["path"] = "/"
+        self.assertEqual(web_login_helper.extract_roblosecurity([jar]), COOKIE)
+
+    def test_rejects_cookie_from_unrelated_domain(self):
+        jar = SimpleCookie()
+        jar[".ROBLOSECURITY"] = COOKIE
+        jar[".ROBLOSECURITY"]["domain"] = "example.com"
+        self.assertIsNone(web_login_helper.extract_roblosecurity([jar]))
+        self.assertIsNone(web_login_helper.extract_roblosecurity([
+            {"name": ".ROBLOSECURITY", "value": COOKIE, "domain": ""}
+        ]))
+        self.assertIsNone(web_login_helper.extract_roblosecurity([
+            {"name": ".ROBLOSECURITY", "value": COOKIE, "domain": "roblox.com.example.com"}
+        ]))
+
+    def test_result_path_must_be_inside_app_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with mock.patch("web_login_helper.get_config_dir", return_value=root):
+                self.assertTrue(web_login_helper._inside_config(root / "web-login-a.json", "web-login-", ".json"))
+                self.assertFalse(web_login_helper._inside_config(root / "other.json", "web-login-", ".json"))
+                with self.assertRaises(ValueError):
+                    web_login_helper.run(root / "other.json", root / "webview-a")
+
+
+class BrowserManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.manager = BrowserLoginManager(self.root, FakeCrypto(), timeout_seconds=30)
+
+    def tearDown(self):
+        self.manager.cancel()
+        self.temp.cleanup()
+
+    @mock.patch("ram_app.browser_login.subprocess.Popen")
+    def test_frozen_command_reinvokes_exe_with_helper_dispatch(self, popen):
+        process = mock.Mock()
+        process.poll.return_value = None
+        popen.return_value = process
+        with (
+            mock.patch("ram_app.browser_login.sys.frozen", True, create=True),
+            mock.patch("ram_app.browser_login.sys.executable", r"C:\RAM\RobloxAccountManager.exe"),
+        ):
+            self.manager.start()
+        command = popen.call_args.args[0]
+        self.assertEqual(command[:2], [r"C:\RAM\RobloxAccountManager.exe", "--web-login-helper"])
+        self.assertIn("--result-path", command)
+        self.assertIn("--profile-dir", command)
+
+    @mock.patch("ram_app.browser_login.subprocess.Popen")
+    def test_result_is_decrypted_and_deleted(self, popen):
+        process = mock.Mock()
+        process.poll.return_value = None
+        popen.return_value = process
+        self.manager.start()
+        command = popen.call_args.args[0]
+        self.assertNotIn(COOKIE, " ".join(command))
+        self.manager.result_path.write_text(json.dumps({
+            "ok": True,
+            "cookie_enc": self.manager.crypto.encrypt(COOKIE),
+        }))
+        result = self.manager.poll()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["cookie"], COOKIE)
+        self.assertFalse(self.manager.result_path.exists() if self.manager.result_path else False)
+        process.wait.assert_called_once_with(timeout=4)
+
+    @mock.patch("ram_app.browser_login.subprocess.Popen")
+    def test_plaintext_or_unexpected_success_result_is_rejected(self, popen):
+        process = mock.Mock()
+        process.poll.return_value = None
+        popen.return_value = process
+        self.manager.start()
+        self.manager.result_path.write_text(json.dumps({"ok": True, "cookie": COOKIE}))
+        result = self.manager.poll()
+        self.assertFalse(result["ok"])
+        self.assertNotIn("cookie", result)
+        self.assertIsNone(self.manager.process)
+        self.assertIsNone(self.manager.result_path)
+
+    @mock.patch("ram_app.browser_login.subprocess.Popen")
+    def test_cancel_terminates_helper_and_cleans_files(self, popen):
+        process = mock.Mock()
+        process.poll.return_value = None
+        popen.return_value = process
+        self.manager.start()
+        result_path = self.manager.result_path
+        result_path.write_text("temporary")
+        self.manager.cancel()
+        process.terminate.assert_called_once()
+        self.assertFalse(result_path.exists())
+        self.assertIsNone(self.manager.process)
+
+
+if __name__ == "__main__":
+    unittest.main()

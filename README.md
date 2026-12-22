@@ -1,0 +1,154 @@
+# Roblox Account Manager (RAM) v1.0.0
+
+**First public source candidate — v1.0.0, targeting Windows x64.** Public versioning starts at `1.0.0`; internal 3.x candidates predate the GitHub repository and are not public releases. This package contains **source only**, not a certified EXE.
+
+RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
+
+> **Important:** RAM is an independent third-party tool and is not affiliated with Roblox Corporation or VNGGames. A cookie is equivalent to a password. Never publish it, send it to another person, or attach it to an issue/log. Follow Roblox's Terms of Use and applicable local rules.
+>
+> **Verification boundary:** this is a candidate, not a guarantee that every “Session expired” report is fixed. Automated tests use fake HTTP/Tk objects. Real Windows, WebView2/.NET, DPAPI, mutex/cookie-lock, Roblox refresh and launch behavior still require testing on a clean Windows machine with disposable accounts. See [VERIFICATION.md](VERIFICATION.md).
+
+Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
+
+## What is included in v1.0.0
+
+- Five selectable UI languages with English fallback and preserved draft input when switching languages.
+- Five built-in themes: Midnight, Catppuccin, Light, Forest, and Sunset.
+- Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
+- Optional locally imported PNG logo/header images, with file-signature, path, size, and pixel-dimension checks.
+- Configurable accent color, font family/size, button style/padding, and animation speed.
+- A larger, validated Settings dialog with fixed footer and scrolling on small screens.
+- **Automatic `/v1` session maintenance is now opt-in (OFF by default for new/missing settings).** An explicit existing opt-in is preserved.
+- More robust details-scroll restoration after rebuilding a Tk canvas.
+- GitHub-oriented CI, security/contributing docs, release checklist, clean-source packaging, and reproducible test commands.
+
+## Session safety — read before enabling refresh
+
+RAM distinguishes three states:
+
+| State | Meaning |
+| --- | --- |
+| `valid` | The exact effective cookie was accepted by the identity flow. |
+| `expired` | Authoritative identity rejection/invalidation applies to the exact stored credential. |
+| `unknown` / `Not checked` | Network, rate-limit, CSRF, rotation, or validation evidence is inconclusive. It is **not** proof that the cookie is dead. |
+
+- **Automatic maintenance (opt-in):** when enabled, RAM can send authenticated empty-body `POST https://auth.roblox.com/v1/session/refresh` every six hours when due and before a due launch. The timer polls every 15 minutes; inconclusive retry backoff is 15 minutes and expiry skew is five minutes. These are RAM implementation choices, not Roblox guarantees.
+- Turning maintenance off stops new periodic and queued `/v1` calls. A network request already in flight cannot be recalled; it may finish and a validated result may still be saved.
+- `/v1` maintenance can replace the current session and **sign out a browser or tool using the same cookie**. It is not a read-only probe and is not logout-all. Only enable it after understanding that side effect.
+- **Renew current session** uses the distinct `/v2/session/refresh` flow. Its default policy is `ask`; `always` and `never` are available. A newer final cookie and exact identity validation are required before automatic replacement storage/launch use.
+- Network errors, HTTP 429/5xx, CSRF/challenge responses, and unvalidated rotations remain inconclusive. RAM does not blindly retry non-idempotent POST requests.
+- Only an exactly validated replacement is automatically DPAPI-saved. Add/Import have explicit unverified-save opt-ins, but those opt-ins cannot override authoritative rejection.
+
+The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verification, or Roblox security-control bypass functionality. Users in Vietnam should consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
+
+## Requirements
+
+- Windows 10/11 x64.
+- Roblox Player installed/launched at least once for launch features.
+- .NET Framework 4.7.2+ and Microsoft Edge WebView2 Runtime Evergreen for Web login.
+- For source builds: Python 3.12 x64 from python.org, with **Add python.exe to PATH** enabled.
+
+## Install and first run
+
+**The current package contains source only. No v1.0.0 EXE or EXE SHA-256 sidecar is included.**
+
+1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
+2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
+3. Start the reviewed source with `python main.py`. New installations start with automatic maintenance **OFF**.
+4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
+5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
+
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.0.
+
+“Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
+
+## Settings and customization
+
+| Area | Options |
+| --- | --- |
+| Language & appearance | UI language, built-in/custom theme, accent `#RRGGBB`, font family/size, button style/padding, animation enable/speed |
+| PNG assets | Optional logo and header PNG; use **Browse** so RAM copies the validated image into its local asset vault |
+| Roblox launch | Executable path/auto-detect, 0–60 second queue delay, auto/protocol/direct method |
+| Session safety | `/v2` ask/always/never policy and separate opt-in `/v1` maintenance |
+| Advanced | Multi-instance mutex, optional 773 cookie-file share-mode lock, startup checks, details panel |
+
+Custom theme JSON files go in:
+
+```text
+%LOCALAPPDATA%\RobloxAccountManager\themes\
+```
+
+Use **Settings → Open themes folder**, add a `.json` file, then **Reload themes**. Example: [docs/custom-theme.example.json](docs/custom-theme.example.json). PNGs are imported into `%LOCALAPPDATA%\RobloxAccountManager\assets\`; arbitrary paths and Python theme files are not executed.
+
+See [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) for the JSON schema, code API, precedence rules, and security limits.
+
+## Data protection and privacy
+
+- Data directory: `%LOCALAPPDATA%\RobloxAccountManager\`.
+- Files include `accounts.json`, `settings.json`, backups, local assets, and optional custom themes.
+- Cookies and maintenance metadata are encrypted using DPAPI for the current Windows user. Frozen builds do not fall back to plaintext storage.
+- Maintenance metadata is bound to the exact cookie with a SHA-256 fingerprint inside the encrypted payload.
+- Credentialed requests use exact HTTPS Roblox host allowlists. Cookies, tickets, CSRF tokens, and client assertions are redacted from Activity/exported logs.
+- Web login uses a separate helper process; cookies are not passed on its command line. Temporary WebView profiles/results are cleaned up.
+- RAM has no telemetry or crash-report upload in this source. Activity logs stay local unless you explicitly export them.
+
+DPAPI protects data at rest for the same Windows user/machine; it does not make sharing an exported `accounts.json` safe. Do not publish your data directory.
+
+## Build from source
+
+```bat
+python -m pip install -r requirements.txt
+python -m compileall -q main.py web_login_helper.py ram_app tests
+python -m ruff check .
+python -m unittest discover -s tests
+python main.py --version
+python main.py
+```
+
+To build the Windows onefile executable, run `build_exe.bat`. It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
+
+Expected version:
+
+```text
+1.0.0
+```
+
+On Linux with a virtual display, the local source checks are:
+
+```bash
+python3 -m py_compile main.py web_login_helper.py ram_app/*.py tests/*.py
+python3 -m ruff check .
+xvfb-run -a python3 -m unittest discover -s tests
+```
+
+## Project layout
+
+```text
+main.py                     Entry point and helper dispatch
+web_login_helper.py         Isolated WebView login helper
+ram_app/core.py             Storage, crypto, HTTP, validation, launch logic
+ram_app/session_maintenance.py
+ram_app/ui.py               Tk application and worker/event boundaries
+ram_app/dialogs.py          Account/Web/Import workflows
+ram_app/settings_dialog.py  Validated public settings
+ram_app/i18n.py             Five-language catalogs and widget localization
+ram_app/theme.py            Built-in/custom theme manager
+ram_app/customization.py    Data-only theme/PNG validation
+ram_app/widgets.py          Buttons, cards, scrolling, dialogs
+tests/                      Fake-HTTP, storage, helper, and Tk tests
+docs/                       Customization, i18n, and release guides
+```
+
+## Verification and release
+
+See [VERIFICATION.md](VERIFICATION.md) for exact commands, test counts, clean-copy diffs, artifact hashes, and untested boundaries. See [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md) before tagging a release. Do not describe mocks, Wine, or a `--version` check as proof of a live Roblox fix.
+
+## Contributing and security
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [SECURITY.md](SECURITY.md)
+- [CHANGELOG.md](CHANGELOG.md)
+
+## License
+
+GPL-3.0; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Library notices are in `licenses/`.

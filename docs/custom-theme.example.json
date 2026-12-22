@@ -1,0 +1,26 @@
+{
+  "name": "example-contrast",
+  "label": "Example contrast",
+  "font_family": "Segoe UI",
+  "font_size": 10,
+  "button_style": "outlined",
+  "button_padding": 4,
+  "animation_speed": 1.0,
+  "colors": {
+    "bg": "#F4F7FB",
+    "sidebar": "#E6EDF5",
+    "panel": "#FFFFFF",
+    "panel_alt": "#DDE7F2",
+    "input": "#F8FAFC",
+    "border": "#94A3B8",
+    "text": "#172033",
+    "muted": "#526174",
+    "accent": "#0369A1",
+    "accent_hover": "#075985",
+    "on_accent": "#FFFFFF",
+    "green": "#047857",
+    "red": "#BE123C",
+    "amber": "#92400E",
+    "purple": "#6D28D9"
+  }
+}

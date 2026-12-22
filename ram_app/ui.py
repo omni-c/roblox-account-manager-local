@@ -1,0 +1,2268 @@
+# UI/worker boundaries intentionally contain and sanitize unexpected failures.
+# ruff: noqa: BLE001
+from __future__ import annotations
+
+import copy
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+try:
+    from PIL import Image, ImageTk
+    HAS_PIL = True
+except Exception:
+    HAS_PIL = False
+
+from .account_row import AccountRow, format_timestamp
+from .browser_login import BrowserLoginManager
+from .core import (
+    APP_TITLE,
+    VERSION,
+    AccountStore,
+    CookieError,
+    LaunchError,
+    LaunchRequest,
+    LaunchResult,
+    LaunchTarget,
+    MultiInstanceController,
+    RobloxAPI,
+    RobloxCookieLock,
+    RobloxLauncher,
+    SecurityError,
+    SimpleCrypto,
+    StorageError,
+    ValidationResult,
+    account_display_name,
+    get_config_dir,
+    launch_rejects_cookie,
+    new_account,
+    normalize_cookie,
+    parse_place_input,
+    perform_launch,
+    redact_text,
+    safe_exception,
+    utc_now_iso,
+    validate_latest_cookie,
+    validation_covers_cookie,
+    validation_rejects_cookie,
+)
+from .customization import import_png, load_custom_themes, resolve_png
+from .dialogs import AddAccountDialog, ImportDialog, SettingsDialog, WebLoginDialog
+from .i18n import (
+    LANGUAGE_LABELS,
+    Translator,
+    language_code,
+    language_values,
+)
+from .i18n import localize_tree as localize_widget_tree
+from .session_maintenance import (
+    MaintenanceResult,
+    clear_cookie_metadata,
+    maintain_session,
+    maintenance_due,
+    write_maintenance_result_metadata,
+)
+from .theme import THEMES, ThemeManager
+from .widgets import Card, ModernButton, ScrollFrame, StatusPill
+
+
+class App(tk.Tk):
+    """Tk main thread sở hữu mọi widget/account mutation.
+
+    Worker chỉ được gọi post_event(); queue được drain trong _process_events().
+    """
+
+    def __init__(self, allow_insecure_dev: bool = False):
+        super().__init__()
+        self._after_ids: set[str] = set()
+        self.title(f"{APP_TITLE} v{VERSION}")
+        screen_w = max(1, self.winfo_screenwidth())
+        screen_h = max(1, self.winfo_screenheight())
+        width = max(1, min(1120, screen_w - 32))
+        height = max(1, min(680, screen_h - 72))
+        self.geometry(f"{width}x{height}")
+        self.minsize(min(940, width), min(600, height))
+        self._closing = False
+        self._events = queue.Queue()
+        self.config_dir = get_config_dir()
+        self.avatar_dir = self.config_dir / "avatars"
+        self.avatar_dir.mkdir(parents=True, exist_ok=True)
+        self.crypto = SimpleCrypto(allow_insecure_dev=allow_insecure_dev)
+        self.store = AccountStore(self.config_dir, self.crypto)
+        self.settings = self.store.load_settings()
+        self.accounts = self.store.load_accounts()
+        self.translator = Translator(self.settings.get("language", "en"))
+        self.themes_dir = self.config_dir / "themes"
+        self.assets_dir = self.config_dir / "assets"
+        self._runtime_themes = {}
+        self.custom_themes, self.theme_warnings = load_custom_themes(
+            self.themes_dir, THEMES["midnight"],
+        )
+        self.api = RobloxAPI()
+        self.launcher = RobloxLauncher()
+        self.network_lock = threading.RLock()
+        self.multi = MultiInstanceController()
+        if self.settings.get("multi_instance", True):
+            self.multi.enable()
+        self.cookie_lock = RobloxCookieLock()
+        if self.settings.get("apply_773_fix", True):
+            self.cookie_lock.enable()
+        self.browser = BrowserLoginManager(self.config_dir, self.crypto)
+        self.theme = ThemeManager(
+            self, self.settings.get("theme", "midnight"),
+            custom_themes=self.custom_themes, settings=self.settings,
+        )
+        if self.settings.get("theme") not in self.theme.available_themes():
+            self.settings["theme"] = "midnight"
+            self.theme.apply("midnight", self.settings)
+        self._image_references = []
+        self.image_warnings = []
+        self.logo_photo = None
+        self.header_photo = None
+        self._load_custom_images()
+
+        self.selected_ids = {a["id"] for a in self.accounts if a.get("selected")}
+        self.focused_id = self.accounts[0]["id"] if self.accounts else None
+        self.rows: dict[str, AccountRow] = {}
+        self.busy_stages: dict[str, str] = {}
+        self.launch_ids: set[str] = set()
+        self.avatar_images = {}
+        self.avatar_loading = set()
+        self.logs: list[tuple[str, str, str]] = []
+        self.current_page = "accounts"
+        self.toast_win = None
+        self._dialogs: dict[str, tk.Toplevel] = {}
+
+        self.launch_queue = queue.Queue()
+        self.launch_cancel = threading.Event()
+        self.launch_thread: threading.Thread | None = None
+        self.launch_generation = 0
+        self.check_cancel = threading.Event()
+        self.check_thread: threading.Thread | None = None
+        self.check_generation = 0
+        self.maintenance_cancel = threading.Event()
+        self.maintenance_thread: threading.Thread | None = None
+        self.maintenance_generation = 0
+
+        self._build_ui()
+        self.rebuild_account_rows()
+        self.update_stats()
+        self.update_multi_status()
+        self.update_details()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(60, self._process_events)
+        self.after(250, self._show_startup_warnings)
+        self.log(f"Started {APP_TITLE} v{VERSION}")
+        for warning in self.theme_warnings + self.image_warnings:
+            self.log(warning, "warning")
+        if self.multi.active:
+            self.log("Multi-instance mutex acquired: ROBLOX_singletonMutex")
+        elif self.settings.get("multi_instance", True):
+            self.log(self.multi.last_error or "Multi-instance is not active", "warning")
+        if self.settings.get("apply_773_fix", True):
+            if self.cookie_lock.active:
+                self.log("773 fix active: RobloxCookies.dat is held with share-mode 0")
+            else:
+                self.log(self.cookie_lock.last_error or "773 fix is not active", "warning")
+        if self.settings.get("check_on_startup") and self.accounts:
+            self.after(700, lambda: self.check_accounts(silent=True))
+        self.after(15 * 60 * 1000, self._maintenance_timer)
+        if self.settings.get("session_maintenance", False) and self.accounts:
+            self.log(
+                "Automatic session maintenance is ON: /v1/session/refresh may sign out "
+                "the current browser/tool session using the same cookie. Opt out in Settings.",
+                "warning",
+            )
+            self.after(1500, self.maintain_sessions)
+
+    # ------------------------------------------------------------------
+    # Main-thread event queue và error boundary
+    # ------------------------------------------------------------------
+    def after(self, ms, func=None, *args):
+        """Track root timers để destroy không để callback chạy sang Tk root khác."""
+        if func is None:
+            return super().after(ms)
+        holder = {}
+
+        def tracked(*callback_args):
+            self._after_ids.discard(holder.get("id"))
+            return func(*callback_args)
+
+        holder["id"] = super().after(ms, tracked, *args)
+        self._after_ids.add(holder["id"])
+        return holder["id"]
+
+    def _cancel_after(self) -> None:
+        for after_id in list(getattr(self, "_after_ids", set())):
+            try:
+                self.after_cancel(after_id)
+            except (tk.TclError, ValueError):
+                pass
+        getattr(self, "_after_ids", set()).clear()
+
+    def destroy(self) -> None:
+        self._closing = True
+        self._cancel_after()
+        super().destroy()
+
+    def post_event(self, callback: Callable, *args) -> None:
+        if not self._closing:
+            self._events.put((callback, args))
+
+    def _process_events(self) -> None:
+        if self._closing:
+            return
+        for _ in range(250):
+            try:
+                callback, args = self._events.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                callback(*args)
+            except Exception as exc:
+                self.log(f"UI callback error: {safe_exception(exc)}", "error")
+        if not self._closing:
+            self.after(60, self._process_events)
+
+    def report_callback_exception(self, exc, value, tb) -> None:
+        message = safe_exception(value or exc)
+        self.log(f"UI error: {message}", "error")
+        try:
+            messagebox.showerror("Interface error", message, parent=self)
+        except Exception:  # noqa: S110
+            pass
+
+    def _show_startup_warnings(self) -> None:
+        if self._closing:
+            return
+        if self.store.warning:
+            self.log(self.store.warning, "warning")
+            messagebox.showwarning("Storage warning", self.store.warning, parent=self)
+        if sys.platform.startswith("win") and not self.crypto.use_dpapi:
+            message = self.crypto.init_error or "DPAPI is unavailable"
+            self.log(message, "error")
+            messagebox.showerror(
+                "Cookie protection unavailable",
+                "DPAPI could not be initialized. The app will not store new cookies as plaintext.\n\n" + message,
+                parent=self,
+            )
+
+    def tr(self, text: object, **values) -> str:
+        """Translate UI source text; diagnostic/account data remains untouched."""
+        return self.translator.tr(text, **values)
+
+    def localize_tree(self, root=None) -> None:
+        target = root or self
+        localize_widget_tree(target, self.translator)
+        self.theme.apply_fonts(target)
+
+    def _load_custom_images(self) -> None:
+        """Load only PNGs previously imported into the local asset vault."""
+        self._image_references.clear()
+        self.image_warnings.clear()
+        self.logo_photo = self._read_png_setting("logo_png", (52, 52))
+        self.header_photo = self._read_png_setting("header_png", (360, 54))
+
+    def _read_png_setting(self, key: str, maximum: tuple[int, int]):
+        path = resolve_png(self.settings.get(key, ""), self.assets_dir)
+        if path is None:
+            if self.settings.get(key):
+                self.image_warnings.append(f"Ignored invalid {key}; import the PNG again.")
+            return None
+        try:
+            if HAS_PIL:
+                with Image.open(path) as source:
+                    image = source.convert("RGBA")
+                    image.thumbnail(maximum, Image.Resampling.LANCZOS)
+                    photo = ImageTk.PhotoImage(image)
+            else:
+                photo = tk.PhotoImage(file=str(path))
+                # Nearest-neighbour fallback keeps Tk-only source installs usable.
+                while photo.width() > maximum[0] or photo.height() > maximum[1]:
+                    photo = photo.subsample(2, 2)
+            self._image_references.append(photo)
+            return photo
+        except Exception as exc:
+            self.image_warnings.append(f"Could not load {key}: {safe_exception(exc)}")
+            return None
+
+    def import_png_asset(self, source: str) -> str:
+        name = import_png(source, self.assets_dir)
+        path = resolve_png(name, self.assets_dir)
+        try:
+            if path is None:
+                raise ValueError("Imported PNG failed path validation")
+            if HAS_PIL:
+                with Image.open(path) as image:
+                    image.verify()
+            else:
+                photo = tk.PhotoImage(file=str(path))
+                photo.width()
+                photo.height()
+        except Exception as exc:
+            try:
+                if path is not None:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise ValueError(f"Could not import PNG: invalid image data ({safe_exception(exc)})") from exc
+        return name
+
+    def open_themes_folder(self) -> None:
+        try:
+            self.themes_dir.mkdir(parents=True, exist_ok=True)
+            self._open_folder(self.themes_dir)
+        except Exception as exc:
+            messagebox.showerror(self.tr("Open folder"), safe_exception(exc), parent=self)
+
+    def reload_custom_themes(self) -> list[str]:
+        loaded, self.theme_warnings = load_custom_themes(
+            self.themes_dir, THEMES["midnight"],
+        )
+        # Code-registered themes are runtime data too; a JSON reload must not
+        # silently erase them.  Runtime registration wins on a name collision.
+        loaded.update(self._runtime_themes)
+        self.custom_themes = loaded
+        self.theme.custom_themes = self.custom_themes
+        return self.theme_warnings
+
+    def register_theme(self, name: str, definition: dict) -> str:
+        """Register a validated code theme that survives settings reloads."""
+        key = self.theme.register_theme(name, definition)
+        self._runtime_themes[key] = self.theme.custom_themes[key]
+        self.custom_themes[key] = self._runtime_themes[key]
+        return key
+
+    def _open_folder(self, path: Path) -> None:
+        if sys.platform.startswith("win"):
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        c = self.theme.colors
+        self.configure(bg=c["bg"])
+        self.sidebar = tk.Frame(self, bg=c["sidebar"], width=188)
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.pack_propagate(False)
+        self.main = tk.Frame(self, bg=c["bg"])
+        self.main.pack(side="right", fill="both", expand=True)
+        self._build_sidebar()
+        self._build_header()
+        self._build_statusbar()
+        self.content = tk.Frame(self.main, bg=c["bg"])
+        self.content.pack(fill="both", expand=True)
+        self._build_accounts_page()
+        self._build_activity_page()
+        self.show_page(self.current_page)
+        self.localize_tree(self)
+
+    def _build_sidebar(self) -> None:
+        c = self.theme.colors
+        brand = tk.Frame(self.sidebar, bg=c["sidebar"], height=64)
+        brand.pack(fill="x", padx=8, pady=(10, 6))
+        logo = tk.Label(brand, text="RAM", image=self.logo_photo or "",
+                        bg=c["accent"], fg=c["on_accent"],
+                        font=self.theme.font(10, True), width=4, height=1)
+        if self.logo_photo:
+            logo.configure(width=52, height=52, bg=c["sidebar"])
+        logo.pack(side="left")
+        titles = tk.Frame(brand, bg=c["sidebar"])
+        titles.pack(side="left", padx=6)
+        tk.Label(titles, text="ROBLOX", bg=c["sidebar"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold")).pack(anchor="w")
+        tk.Label(titles, text="Account Manager", bg=c["sidebar"], fg=c["text"],
+                 font=("Segoe UI", 9, "bold")).pack(anchor="w")
+
+        tk.Label(self.sidebar, text="WORKSPACE", bg=c["sidebar"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x", padx=14, pady=(6, 3))
+        self.nav_accounts = ModernButton(self.sidebar, "  Accounts", lambda: self.show_page("accounts"),
+                                         c, "ghost", True, anchor="w")
+        self.nav_accounts.pack(fill="x", padx=8, pady=1)
+        self.nav_activity = ModernButton(self.sidebar, "  Activity", lambda: self.show_page("activity"),
+                                         c, "ghost", True, anchor="w")
+        self.nav_activity.pack(fill="x", padx=8, pady=1)
+
+        stats = tk.Frame(self.sidebar, bg=c["sidebar"])
+        stats.pack(fill="x", padx=14, pady=9)
+        self.side_total = tk.Label(stats, bg=c["sidebar"], fg=c["text"], font=("Segoe UI", 8))
+        self.side_total.pack(anchor="w", pady=1)
+        self.side_valid = tk.Label(stats, bg=c["sidebar"], fg=c["green"], font=("Segoe UI", 8))
+        self.side_valid.pack(anchor="w", pady=1)
+        self.side_expired = tk.Label(stats, bg=c["sidebar"], fg=c["red"], font=("Segoe UI", 8))
+        self.side_expired.pack(anchor="w", pady=1)
+
+        tk.Frame(self.sidebar, bg=c["border"], height=1).pack(fill="x", padx=12, pady=3)
+        self.sidebar_add = ModernButton(self.sidebar, "+  Add account", self.open_add_dialog,
+                                        c, "primary", True, anchor="w")
+        self.sidebar_add.pack(fill="x", padx=10, pady=(8, 3))
+        self.sidebar_import = ModernButton(self.sidebar, "Import cookies", self.open_import_dialog,
+                                           c, "panel", True, anchor="w")
+        self.sidebar_import.pack(fill="x", padx=10, pady=3)
+        self.sidebar_web = ModernButton(self.sidebar, "Roblox Web login", lambda: self.open_web_login(),
+                                        c, "panel", True, anchor="w")
+        self.sidebar_web.pack(fill="x", padx=10, pady=3)
+
+        bottom = tk.Frame(self.sidebar, bg=c["sidebar"])
+        bottom.pack(side="bottom", fill="x", padx=10, pady=8)
+        tk.Label(bottom, text="MULTI-INSTANCE", bg=c["sidebar"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x")
+        self.multi_pill = StatusPill(bottom, c)
+        self.multi_pill.configure(bg=c["sidebar"], wraplength=150, justify="left", anchor="w")
+        self.multi_pill.pack(fill="x", pady=3)
+        self.retry_multi_btn = ModernButton(bottom, "Retry mutex", self.retry_multi,
+                                            c, "ghost", True, anchor="w")
+        self.retry_multi_btn.pack(fill="x")
+        self.sidebar_settings = ModernButton(bottom, "Settings", self.open_settings,
+                                             c, "panel", True, anchor="w")
+        self.sidebar_settings.pack(fill="x", pady=(6, 0))
+        tk.Label(bottom, text=f"v{VERSION}  •  GPL-3.0", bg=c["sidebar"], fg=c["muted"],
+                 font=("Segoe UI", 7)).pack(anchor="w", pady=(6, 0))
+
+    def _build_header(self) -> None:
+        c = self.theme.colors
+        self.header = tk.Frame(self.main, bg=c["bg"], height=64)
+        self.header.pack(fill="x", padx=14, pady=(8, 2))
+        self.header.pack_propagate(False)
+        if self.header_photo:
+            tk.Label(self.header, image=self.header_photo, bg=c["bg"]).pack(
+                side="left", padx=(0, 10), pady=4,
+            )
+        titles = tk.Frame(self.header, bg=c["bg"])
+        titles.pack(side="left", fill="y")
+        self.page_title = tk.Label(titles, text="Accounts", bg=c["bg"], fg=c["text"],
+                                   font=("Segoe UI", 16, "bold"))
+        self.page_title.pack(anchor="w")
+        self.page_subtitle = tk.Label(titles, text="Sessions and launches",
+                                      bg=c["bg"], fg=c["muted"], font=("Segoe UI", 8))
+        self.page_subtitle.pack(anchor="w")
+        controls = tk.Frame(self.header, bg=c["bg"])
+        controls.pack(side="right", fill="y")
+        self.search_var = tk.StringVar()
+        self.search_entry = ttk.Entry(controls, textvariable=self.search_var, width=18)
+        self.search_entry.pack(side="left", padx=(0, 6), pady=14)
+        self.search_var.trace_add("write", lambda *_: self.apply_filter())
+        self.language_var = tk.StringVar(value=LANGUAGE_LABELS[self.translator.language])
+        self.language_box = ttk.Combobox(
+            controls, textvariable=self.language_var, state="readonly",
+            width=13, values=language_values(),
+        )
+        self.language_box.pack(side="left", padx=(0, 6), pady=14)
+        self.language_box.bind("<<ComboboxSelected>>", self._language_changed)
+        theme_label = self.theme.available_themes()[self.theme.name]["label"]
+        self.theme_btn = ModernButton(controls, f"Theme: {theme_label}",
+                                      self.cycle_theme, c, "panel", True)
+        self.theme_btn.pack(side="left", pady=14)
+
+    def _build_statusbar(self) -> None:
+        c = self.theme.colors
+        self.statusbar = tk.Frame(self.main, bg=c["sidebar"], height=26)
+        self.statusbar.pack(side="bottom", fill="x")
+        self.statusbar.pack_propagate(False)
+        self.status_message = tk.Label(self.statusbar, text=self.tr("Ready"), bg=c["sidebar"],
+                                       fg=c["muted"], font=("Segoe UI", 8), anchor="w")
+        self.status_message._ram_i18n_skip = True  # diagnostics/account data stay verbatim
+        self.status_message.pack(side="left", padx=10)
+        self.status_counts = tk.Label(self.statusbar, text="", bg=c["sidebar"],
+                                      fg=c["muted"], font=("Segoe UI", 8), anchor="e")
+        self.status_counts.pack(side="right", padx=10)
+
+    def _build_accounts_page(self) -> None:
+        c = self.theme.colors
+        self.accounts_page = tk.Frame(self.content, bg=c["bg"])
+        launch_card = Card(self.accounts_page, c)
+        launch_card.pack(fill="x", padx=12, pady=(6, 6))
+        inner = tk.Frame(launch_card, bg=c["panel"])
+        inner.pack(fill="x", padx=10, pady=8)
+        tk.Label(inner, text="LAUNCH TARGET", bg=c["panel"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold")).grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 4))
+        labels = ("Place ID or Roblox game URL", "Job ID (optional)", "Launch data (optional)")
+        self.place_var = tk.StringVar()
+        self.job_var = tk.StringVar()
+        self.data_var = tk.StringVar()
+        self.launch_entries = []
+        for column, (label, variable) in enumerate(zip(labels, (self.place_var, self.job_var, self.data_var))):
+            tk.Label(inner, text=label, bg=c["panel"], fg=c["muted"],
+                     font=("Segoe UI", 8)).grid(row=1, column=column * 2, sticky="w", padx=(0, 4))
+            entry = ttk.Entry(inner, textvariable=variable, width=20 if column == 0 else 14)
+            entry.grid(row=2, column=column * 2, sticky="ew", padx=(0, 8), pady=(2, 5))
+            self.launch_entries.append(entry)
+        inner.columnconfigure(0, weight=3)
+        inner.columnconfigure(2, weight=2)
+        inner.columnconfigure(4, weight=2)
+        self.mode_var = tk.StringVar(value=self.settings.get("launch_mode", "auto"))
+        tk.Label(inner, text="Method", bg=c["panel"], fg=c["muted"],
+                 font=("Segoe UI", 8)).grid(row=1, column=6, sticky="w", padx=(0, 4))
+        ttk.Combobox(inner, textvariable=self.mode_var, state="readonly", width=10,
+                     values=("auto", "protocol", "direct")).grid(row=2, column=6, sticky="ew", padx=(0, 6))
+        self.launch_selected_btn = ModernButton(inner, "Launch selected", self.launch_selected,
+                                                c, "success", True)
+        self.launch_selected_btn.grid(row=2, column=7, sticky="e")
+        self.cancel_launch_btn = ModernButton(inner, "Cancel", self.cancel_launch,
+                                              c, "danger", small=True)
+        self.cancel_launch_btn.grid(row=0, column=7, sticky="e", pady=(0, 2))
+        self.cancel_launch_btn.configure(state="disabled")
+
+        toolbar = tk.Frame(self.accounts_page, bg=c["bg"])
+        toolbar.pack(fill="x", padx=12, pady=2)
+        self.select_visible_btn = ModernButton(toolbar, "Select visible", self.select_visible,
+                                               c, "ghost", True)
+        self.select_visible_btn.pack(side="left")
+        self.check_all_btn = ModernButton(toolbar, "Check all", self.check_accounts,
+                                          c, "panel", True)
+        self.check_all_btn.pack(side="left", padx=4)
+        self.visible_count_label = tk.Label(toolbar, text="", bg=c["bg"], fg=c["muted"],
+                                            font=("Segoe UI", 8), anchor="e")
+        self.visible_count_label.pack(side="right")
+
+        body = tk.Frame(self.accounts_page, bg=c["bg"])
+        body.pack(fill="both", expand=True, padx=12, pady=(2, 8))
+        self.list_scroll = ScrollFrame(body, c)
+        self.list_scroll.pack(side="left", fill="both", expand=True)
+        self.details = Card(body, c, width=260)
+        self.details.pack(side="right", fill="y", padx=(8, 0))
+        self.details.pack_propagate(False)
+        if not self.settings.get("sidebar_visible", True):
+            self.details.pack_forget()
+        self.filter_empty_label = None
+
+    def _build_activity_page(self) -> None:
+        c = self.theme.colors
+        self.activity_page = tk.Frame(self.content, bg=c["bg"])
+        toolbar = tk.Frame(self.activity_page, bg=c["bg"])
+        toolbar.pack(fill="x", padx=16, pady=10)
+        ModernButton(toolbar, "Export redacted log", self.export_logs, c, "panel", True).pack(side="left")
+        ModernButton(toolbar, "Clear", self.clear_logs, c, "ghost", True).pack(side="left", padx=6)
+        holder = tk.Frame(self.activity_page, bg=c["bg"])
+        holder.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+        self.log_text = tk.Text(holder, wrap="word", relief="flat", state="disabled",
+                                bg=c["input"], fg=c["text"], insertbackground=c["text"],
+                                font=("Consolas", 9), highlightthickness=1,
+                                highlightbackground=c["border"])
+        scrollbar = ttk.Scrollbar(holder, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+        self.log_text.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        self.refresh_log_text()
+
+    def show_page(self, page: str) -> None:
+        self.current_page = page
+        if page == "activity":
+            self.accounts_page.pack_forget()
+            self.activity_page.pack(fill="both", expand=True)
+            self.page_title.configure(text="Activity")
+            self.page_subtitle.configure(text="Redacted local events")
+            self.search_entry.configure(state="disabled")
+            self.refresh_log_text()
+        else:
+            self.activity_page.pack_forget()
+            self.accounts_page.pack(fill="both", expand=True)
+            self.page_title.configure(text="Accounts")
+            self.page_subtitle.configure(text="Sessions and launches")
+            self.search_entry.configure(state="normal")
+        c = self.theme.colors
+        for button, name in ((self.nav_accounts, "accounts"), (self.nav_activity, "activity")):
+            active = page == name
+            button.kind = "primary" if active else "nav"
+            button.set_colors(c)
+        self.localize_tree(self.header)
+        self.localize_tree(self.sidebar)
+
+    # ------------------------------------------------------------------
+    # Theme (rebuild view nhưng giữ input/page/selection)
+    # ------------------------------------------------------------------
+    def _rebuild_main_view(self) -> None:
+        values = {
+            "search": self.search_var.get(), "place": self.place_var.get(),
+            "job": self.job_var.get(), "data": self.data_var.get(),
+            "mode": self.mode_var.get(), "page": self.current_page,
+        }
+        self.sidebar.destroy()
+        self.main.destroy()
+        self.rows = {}
+        self._build_ui()
+        self.search_var.set(values["search"])
+        self.place_var.set(values["place"])
+        self.job_var.set(values["job"])
+        self.data_var.set(values["data"])
+        self.mode_var.set(values["mode"])
+        self.rebuild_account_rows()
+        self.update_stats()
+        self.update_multi_status()
+        self.update_details()
+        self.show_page(values["page"])
+        self.refresh_log_text()
+
+    def _language_changed(self, _event=None) -> None:
+        code = language_code(self.language_var.get())
+        self.settings["language"] = code
+        self.translator.set_language(code)
+        self.localize_tree(self)
+        # Refresh data-bearing rows/details so their static fragments use the
+        # new language without running account names or diagnostics through tr().
+        self.update_account_rows()
+        self.status_message.configure(text=self.tr("Ready"))
+        self.save_settings(self.settings)
+
+    def cycle_theme(self) -> None:
+        new_name = self.theme.cycle()
+        self.settings["theme"] = new_name
+        self._rebuild_main_view()
+        self.save_settings(self.settings)
+        label = self.theme.available_themes()[new_name]["label"]
+        self.toast(self.tr("Theme: {name}", name=label))
+
+    def apply_settings(self) -> None:
+        self.translator.set_language(self.settings.get("language", "en"))
+        self.reload_custom_themes()
+        selected_theme = self.settings.get("theme", "midnight")
+        if selected_theme not in self.theme.available_themes():
+            selected_theme = "midnight"
+            self.settings["theme"] = selected_theme
+        self.theme.apply(selected_theme, self.settings)
+        self._load_custom_images()
+        self._rebuild_main_view()
+        self.mode_var.set(self.settings.get("launch_mode", "auto"))
+        if self.settings.get("multi_instance", True):
+            self.multi.enable()
+        else:
+            self.multi.disable()
+        if self.settings.get("apply_773_fix", True):
+            self.cookie_lock.enable()
+        else:
+            self.cookie_lock.disable()
+        self.update_multi_status()
+        if self.settings.get("apply_773_fix", True) and not self.cookie_lock.active:
+            self.log(self.cookie_lock.last_error or "773 fix is not active", "warning")
+        if not self.settings.get("session_maintenance", False):
+            self.maintenance_cancel.set()
+        elif self.accounts:
+            self.after(500, self.maintain_sessions)
+        for warning in self.theme_warnings + self.image_warnings:
+            self.log(warning, "warning")
+        self.log("Settings applied")
+
+    # ------------------------------------------------------------------
+    # Account list, selection, details và avatar
+    # ------------------------------------------------------------------
+    def rebuild_account_rows(self) -> None:
+        for child in self.list_scroll.interior.winfo_children():
+            child.destroy()
+        self.rows = {}
+        self.filter_empty_label = None
+        if not self.accounts:
+            empty = tk.Frame(self.list_scroll.interior, bg=self.theme.colors["bg"])
+            empty.pack(fill="both", expand=True, pady=70)
+            tk.Label(empty, text="RAM", bg=self.theme.colors["panel_alt"],
+                     fg=self.theme.colors["accent"], font=("Segoe UI", 20, "bold"),
+                     width=8, height=3).pack()
+            tk.Label(empty, text="No accounts yet", bg=self.theme.colors["bg"],
+                     fg=self.theme.colors["text"], font=("Segoe UI", 14, "bold")).pack(pady=(18, 4))
+            tk.Label(empty, text="Add a cookie or sign in through the isolated Roblox WebView2 window.",
+                     bg=self.theme.colors["bg"], fg=self.theme.colors["muted"],
+                     font=("Segoe UI", 9)).pack()
+            buttons = tk.Frame(empty, bg=self.theme.colors["bg"])
+            buttons.pack(pady=16)
+            ModernButton(buttons, "Add account", self.open_add_dialog,
+                         self.theme.colors, "primary").pack(side="left", padx=4)
+            ModernButton(buttons, "Web login", lambda: self.open_web_login(),
+                         self.theme.colors, "panel").pack(side="left", padx=4)
+        else:
+            for account in self.accounts:
+                row = AccountRow(self.list_scroll.interior, self, account)
+                self.rows[account["id"]] = row
+                self.load_avatar(account)
+        self.apply_filter()
+        self.localize_tree(self.list_scroll.interior)
+
+    def update_account_rows(self) -> None:
+        for account_id, row in self.rows.items():
+            account = self._find_account(account_id)
+            if account:
+                row.update(account)
+        if self.search_var.get():
+            self.apply_filter()
+        self.update_stats()
+        self.update_details()
+
+    def _visible_accounts(self) -> list:
+        query = self.search_var.get().strip().lower()
+        if not query:
+            return list(self.accounts)
+        visible = []
+        for account in self.accounts:
+            haystack = " ".join(str(account.get(key, "")) for key in (
+                "username", "display_name", "label", "alias", "user_id", "description"
+            )).lower()
+            if query in haystack:
+                visible.append(account)
+        return visible
+
+    def apply_filter(self) -> None:
+        if not hasattr(self, "list_scroll"):
+            return
+        visible = self._visible_accounts()
+        for account in self.accounts:
+            row = self.rows.get(account["id"])
+            if row:
+                row.pack_forget()
+        for account in visible:
+            row = self.rows.get(account["id"])
+            if row:
+                row.pack(fill="x", padx=3, pady=4)
+        if self.filter_empty_label:
+            self.filter_empty_label.destroy()
+            self.filter_empty_label = None
+        if self.accounts and not visible:
+            self.filter_empty_label = tk.Label(
+                self.list_scroll.interior, text="No accounts match this filter.",
+                bg=self.theme.colors["bg"], fg=self.theme.colors["muted"], font=("Segoe UI", 10),
+            )
+            self.filter_empty_label.pack(pady=40)
+        self.visible_count_label.configure(text=f"{len(visible)} / {len(self.accounts)} accounts")
+        self.localize_tree(self.visible_count_label)
+        self.localize_tree(self.list_scroll.interior)
+
+    def toggle_select(self, account_id: str, selected: bool) -> None:
+        if selected:
+            self.selected_ids.add(account_id)
+        else:
+            self.selected_ids.discard(account_id)
+        account = self._find_account(account_id)
+        if account:
+            account["selected"] = selected
+        self.update_account_rows()
+
+    def select_visible(self) -> None:
+        visible = self._visible_accounts()
+        should_select = any(a["id"] not in self.selected_ids for a in visible)
+        for account in visible:
+            account["selected"] = should_select
+            if should_select:
+                self.selected_ids.add(account["id"])
+            else:
+                self.selected_ids.discard(account["id"])
+        self.select_visible_btn.configure(text="Clear visible" if should_select else "Select visible")
+        self.localize_tree(self.select_visible_btn)
+        self.update_account_rows()
+
+    def focus_account(self, account_id: str) -> None:
+        self.focused_id = account_id
+        for account_id_iter, row in self.rows.items():
+            account = self._find_account(account_id_iter)
+            if account:
+                row.update(account)
+        self.update_details()
+
+    def _find_account(self, account_id: str) -> dict | None:
+        return next((a for a in self.accounts if a["id"] == account_id), None)
+
+    def _cookie_changed(self, account: dict, candidate: str | None) -> bool:
+        """Whether candidate is a different credential from the stored one.
+
+        An unreadable old value is treated as changed: identity metadata must not
+        be carried across a replacement when sameness cannot be established.
+        """
+        if not candidate:
+            return False
+        try:
+            previous = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+            return normalize_cookie(candidate) != previous
+        except (SecurityError, CookieError):
+            return True
+
+    def _set_identity_metadata(self, account: dict, user: dict | None) -> None:
+        """Set or clear Roblox identity fields together with avatar attribution."""
+        user_id = user.get("id") if user else None
+        if account.get("user_id") != user_id:
+            self.avatar_images.pop(account["id"], None)
+        account["user_id"] = user_id
+        account["username"] = str(user.get("name") or "") if user else ""
+        account["display_name"] = str(
+            user.get("displayName") or user.get("name") or "",
+        ) if user else ""
+
+    def update_stats(self) -> None:
+        total = len(self.accounts)
+        valid = sum(a.get("status") == "valid" for a in self.accounts)
+        expired = sum(a.get("status") == "expired" for a in self.accounts)
+        selected = len(self.selected_ids)
+        self.side_total.configure(text=f"Total accounts   {total}")
+        self.side_valid.configure(text=f"Valid   {valid}")
+        self.side_expired.configure(text=f"Expired   {expired}")
+        self.status_counts.configure(text=f"{selected} selected   •   {valid} valid   •   {expired} expired   •   v{VERSION}")
+        self.launch_selected_btn.configure(text=f"Launch selected ({selected})" if selected else "Launch selected")
+        self.localize_tree(self.sidebar)
+        self.localize_tree(self.statusbar)
+        self.localize_tree(self.launch_selected_btn)
+
+    def update_details(self) -> None:
+        if not hasattr(self, "details") or not self.details.winfo_exists():
+            return
+        old_scroll = getattr(self, "details_scroll", None)
+        position = 0.0
+        if old_scroll:
+            try:
+                position = old_scroll.canvas.yview()[0]
+            except tk.TclError:
+                pass
+        account = self._find_account(self.focused_id) if self.focused_id else None
+        photo = self.avatar_photo(account) if account else None
+        account_signature = None if not account else tuple(account.get(key) for key in (
+            "alias", "label", "display_name", "username", "user_id", "description",
+            "status", "last_error", "last_check", "last_launch",
+        ))
+        signature = (
+            self.theme.name, self.translator.language, self.focused_id,
+            self.busy_stages.get(self.focused_id),
+            account_signature, id(photo) if photo else None,
+        )
+        if old_scroll and signature == getattr(self, "_details_signature", None):
+            try:
+                if old_scroll.winfo_exists():
+                    return  # selection-only/update trùng dữ liệu không được xoá draft
+            except tk.TclError:
+                pass
+        draft = None
+        if old_scroll and getattr(self, "details_account_id", None) == self.focused_id:
+            try:
+                draft = (self.details_alias_var.get(), self.details_description_var.get())
+            except (AttributeError, tk.TclError):
+                pass
+        for child in self.details.winfo_children():
+            child.destroy()
+        c = self.theme.colors
+        self.details_scroll = ScrollFrame(self.details, c, background=c["panel"])
+        self.details_scroll.pack(fill="both", expand=True)
+        container = tk.Frame(self.details_scroll.interior, bg=c["panel"])
+        container.pack(fill="x", padx=10, pady=10)
+        self.after(30, lambda scroll=self.details_scroll, pos=position: self._restore_details_scroll(scroll, pos))
+        self._details_signature = signature
+        self.details_account_id = account["id"] if account else None
+        tk.Label(container, text="ACCOUNT DETAILS", bg=c["panel"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold")).pack(anchor="w", pady=(0, 8))
+        if not account:
+            tk.Label(container, text="Select an account to see details.", bg=c["panel"],
+                     fg=c["muted"], wraplength=210, font=self.theme.font(9)).pack(pady=20)
+            self.localize_tree(self.details)
+            return
+        avatar = tk.Label(container, text="" if photo else AccountRow._initials(account),
+                          image=photo or "", bg=c["panel_alt"], fg=c["accent"],
+                          font=("Segoe UI", 16, "bold"), width=5, height=2)
+        avatar._ram_i18n_skip = True
+        avatar.pack(anchor="w")
+        self.load_avatar(account)
+        name_label = tk.Label(
+            container, text=account_display_name(account), bg=c["panel"], fg=c["text"],
+            font=("Segoe UI", 11, "bold"), wraplength=210, justify="left",
+        )
+        name_label._ram_i18n_skip = True
+        name_label.pack(anchor="w", pady=(7, 2))
+        username = account.get("username") or self.tr("unknown")
+        identity_label = tk.Label(
+            container, text=f"@{username}\nID {account.get('user_id') or '?'}",
+            bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8), justify="left",
+        )
+        identity_label._ram_i18n_skip = True
+        identity_label.pack(anchor="w")
+        status = StatusPill(container, c, wraplength=210, justify="left")
+        status.pack(fill="x", pady=6)
+        if account["id"] in self.busy_stages:
+            status.set(self.busy_stages[account["id"]].title(), c["accent"])
+        elif account.get("status") == "valid":
+            if account.get("last_error"):
+                status.set("Valid · last known", c["amber"])
+            else:
+                status.set("Valid session", c["green"])
+        elif account.get("status") == "expired":
+            status.set("Expired — relogin required", c["red"])
+        elif account.get("last_error"):
+            status.set("Check inconclusive", c["amber"])
+        else:
+            status.set("Not checked", c["muted"])
+        last_check = account.get("last_check", "")
+        last_check_text = format_timestamp(last_check) if last_check else self.tr("Never")
+        tk.Label(container, text=f"Last check: {last_check_text}",
+                 bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
+        if account.get("last_launch"):
+            tk.Label(container, text=f"Last launch request: {format_timestamp(account['last_launch'])}",
+                     bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8), wraplength=210).pack(anchor="w", pady=(3, 0))
+        if account.get("last_error"):
+            error_label = tk.Label(
+                container, text=redact_text(account["last_error"], 240), bg=c["panel"],
+                fg=c["amber"], font=("Segoe UI", 8), wraplength=210, justify="left",
+            )
+            error_label._ram_i18n_skip = True
+            error_label.pack(anchor="w", pady=(6, 0))
+        tk.Frame(container, bg=c["border"], height=1).pack(fill="x", pady=8)
+        tk.Label(container, text="Alias", bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
+        alias_value, description_value = draft if draft is not None else (
+            account.get("alias", ""), account.get("description", ""),
+        )
+        alias_var = self.details_alias_var = tk.StringVar(value=alias_value)
+        ttk.Entry(container, textvariable=alias_var).pack(fill="x", pady=(3, 5))
+        tk.Label(container, text="Description", bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
+        description_var = self.details_description_var = tk.StringVar(value=description_value)
+        ttk.Entry(container, textvariable=description_var).pack(fill="x", pady=(3, 5))
+        ModernButton(container, "Save details", lambda: self.save_account_details(
+            account, alias_var.get(), description_var.get()), c, "panel", True).pack(anchor="w")
+        tk.Frame(container, bg=c["border"], height=1).pack(fill="x", pady=8)
+        ModernButton(container, "Launch", lambda: self.launch_accounts([account]),
+                     c, "success", True).pack(fill="x", pady=2)
+        ModernButton(container, "Check session", lambda: self.check_accounts([account]),
+                     c, "panel", True).pack(fill="x", pady=2)
+        ModernButton(container, "Relink with Web login", lambda: self.open_web_login("relink", account),
+                     c, "panel", True).pack(fill="x", pady=2)
+        ModernButton(container, "Remove", lambda: self.delete_account(account),
+                     c, "ghost", True).pack(fill="x", pady=2)
+        self.localize_tree(self.details)
+
+    def _restore_details_scroll(self, scroll: ScrollFrame, position: float) -> None:
+        try:
+            if scroll.winfo_exists():
+                # A rebuilt canvas can still be 1x1 when the timer fires.  Flush
+                # geometry first so yview_moveto does not clamp the saved position
+                # to zero; this also keeps low-DPI/slow Windows machines stable.
+                scroll.canvas.update_idletasks()
+                scroll.canvas.yview_moveto(position)
+        except tk.TclError:
+            pass
+
+    def save_account_details(self, account: dict, alias: str, description: str) -> None:
+        snapshot = copy.deepcopy(self.accounts)
+        alias = alias.strip()[:80]
+        description = description.strip()[:500]
+        account["alias"] = alias
+        account["description"] = description
+        if self._save_accounts():
+            if getattr(self, "details_account_id", None) == account["id"]:
+                self.details_alias_var.set(alias)
+                self.details_description_var.set(description)
+            self.update_account_rows()
+            self.toast(self.tr("Account details saved"), "success")
+        else:
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+
+    def avatar_photo(self, account: dict):
+        return self.avatar_images.get(account["id"])
+
+    def load_avatar(self, account: dict) -> None:
+        uid = account.get("user_id")
+        account_id = account["id"]
+        if not uid or not HAS_PIL or account_id in self.avatar_images or account_id in self.avatar_loading:
+            return
+        cache = self.avatar_dir / f"{int(uid)}.png"
+        if cache.exists():
+            self._read_avatar(account_id, cache)
+            return
+        self.avatar_loading.add(account_id)
+        def worker() -> None:
+            try:
+                url = self.api.get_avatar_url(int(uid))
+                if url:
+                    self.api.download_image(url, cache)
+            except Exception:  # noqa: S110
+                pass
+            self.post_event(self._on_avatar_ready, account_id, cache)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_avatar_ready(self, account_id: str, cache: Path) -> None:
+        self.avatar_loading.discard(account_id)
+        self._read_avatar(account_id, cache)
+        row = self.rows.get(account_id)
+        account = self._find_account(account_id)
+        if row and account:
+            row.update(account)
+        if self.focused_id == account_id:
+            self.update_details()
+
+    def _read_avatar(self, account_id: str, cache: Path) -> None:
+        if not HAS_PIL or not cache.exists():
+            return
+        try:
+            with Image.open(cache) as image:
+                image = image.convert("RGBA")
+                image.thumbnail((64, 64), Image.Resampling.LANCZOS)
+                self.avatar_images[account_id] = ImageTk.PhotoImage(image)
+        except Exception:
+            try:
+                cache.unlink()
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------------
+    # Storage và account actions (chỉ gọi trên Tk main thread)
+    # ------------------------------------------------------------------
+    def _save_accounts(self) -> bool:
+        try:
+            self.store.save_accounts(self.accounts)
+            return True
+        except (StorageError, SecurityError, OSError) as exc:
+            message = safe_exception(exc)
+            self.log(message, "error")
+            self.toast(self.tr("Could not save accounts"), "error")
+            messagebox.showerror("Storage error", message, parent=self)
+            return False
+
+    def save_settings(self, settings: dict) -> bool:
+        previous = self.settings
+        self.settings = settings
+        try:
+            self.store.save_settings(settings)
+            return True
+        except StorageError as exc:
+            self.settings = previous
+            self.log(safe_exception(exc), "error")
+            messagebox.showerror("Settings error", safe_exception(exc), parent=self)
+            return False
+
+    def save_account_from_dialog(self, mode: str, account: dict | None, cookie: str,
+                                 user: dict | None, label: str,
+                                 duplicate_policy: str = "ask",
+                                 check_attempted: bool = False) -> str:
+        snapshot = copy.deepcopy(self.accounts)
+        snapshot_selected = set(self.selected_ids)
+        snapshot_focused = self.focused_id
+
+        def restore_snapshot() -> None:
+            self.accounts = snapshot
+            self.selected_ids = snapshot_selected
+            self.focused_id = snapshot_focused
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+
+        if mode not in {"add", "relink"}:
+            return "error"
+        try:
+            cookie = normalize_cookie(cookie)
+            encrypted = self.crypto.encrypt(cookie)
+        except (SecurityError, CookieError) as exc:
+            self.log(safe_exception(exc), "error")
+            messagebox.showerror("Cookie protection error", safe_exception(exc), parent=self)
+            return "error"
+        user_id = user.get("id") if user else None
+        current_id = account.get("id") if account else None
+        cookie_changed = bool(
+            mode == "relink" and account and self._cookie_changed(account, cookie),
+        )
+        if mode == "relink" and current_id in self.busy_stages:
+            messagebox.showinfo("Account is busy", "Wait for the current check/launch or cancel it before relinking.", parent=self)
+            return "error"
+        duplicate = next((a for a in self.accounts if user_id and a.get("user_id") == user_id and a["id"] != current_id), None)
+        if duplicate is None:
+            # Unverified accounts may not have user_id; exact cookie duplicates vẫn phải bị chặn.
+            for candidate in self.accounts:
+                if candidate["id"] == current_id:
+                    continue
+                try:
+                    existing_cookie = normalize_cookie(self.crypto.decrypt(candidate.get("cookie_enc", "")))
+                except (SecurityError, CookieError):
+                    continue
+                if existing_cookie == cookie:
+                    duplicate = candidate
+                    break
+        if duplicate:
+            if duplicate_policy == "skip":
+                return "duplicate"
+            if duplicate["id"] in self.busy_stages:
+                messagebox.showinfo(
+                    "Account is busy",
+                    "Wait for the existing account's current check/launch before replacing it.",
+                    parent=self,
+                )
+                return "error"
+            identity = (
+                f"Roblox user {user.get('name')} (ID {user_id})"
+                if user else "This cookie"
+            )
+            replace = messagebox.askyesno(
+                "Duplicate account",
+                f"{identity} already exists.\n\nReplace the existing entry with this cookie?",
+                parent=self,
+            )
+            if not replace:
+                return "duplicate"
+            self.accounts = [a for a in self.accounts if a["id"] != duplicate["id"]]
+            self.selected_ids.discard(duplicate["id"])
+        try:
+            if mode == "relink" and current_id:
+                target = self._find_account(current_id)
+                if not target:
+                    restore_snapshot()
+                    return "error"
+                target["cookie_enc"] = encrypted
+                target["status"] = "valid" if user else "unknown"
+                target["last_error"] = "" if user else "Saved without successful validation"
+                target["last_check"] = utc_now_iso() if user or check_attempted else ""
+                target["label"] = label.strip()[:80]
+                if user:
+                    self._set_identity_metadata(target, user)
+                elif cookie_changed:
+                    self._set_identity_metadata(target, None)
+                if cookie_changed:
+                    clear_cookie_metadata(target)
+                result_id = target["id"]
+                outcome = "updated"
+            else:
+                target = new_account(label, encrypted, user)
+                if not user:
+                    target["status"] = "unknown"
+                    target["last_error"] = "Saved without successful validation"
+                    target["last_check"] = utc_now_iso() if check_attempted else ""
+                self.accounts.append(target)
+                result_id = target["id"]
+                outcome = "added"
+            if not self._save_accounts():
+                restore_snapshot()
+                return "error"
+        except Exception as exc:
+            restore_snapshot()
+            self.log(safe_exception(exc), "error")
+            return "error"
+        self.selected_ids.add(result_id)
+        self.focused_id = result_id
+        self.rebuild_account_rows()
+        self.update_stats()
+        self.update_details()
+        name = account_display_name(target)
+        self.log(f"{outcome.title()} account: {name}")
+        self.toast(self.tr("Account {outcome}", outcome=outcome), "success")
+        return outcome
+
+    def delete_account(self, account: dict) -> None:
+        name = account_display_name(account)
+        if account["id"] in self.busy_stages:
+            messagebox.showinfo("Account is busy", "Wait for the current operation or cancel the launch queue first.", parent=self)
+            return
+        if not messagebox.askyesno("Remove account", f"Remove '{name}' and its saved cookie from this app?", parent=self):
+            return
+        snapshot = copy.deepcopy(self.accounts)
+        snapshot_selected = set(self.selected_ids)
+        snapshot_focused = self.focused_id
+        self.accounts = [a for a in self.accounts if a["id"] != account["id"]]
+        self.selected_ids.discard(account["id"])
+        if self.focused_id == account["id"]:
+            self.focused_id = self.accounts[0]["id"] if self.accounts else None
+        if not self._save_accounts():
+            self.accounts = snapshot
+            self.selected_ids = snapshot_selected
+            self.focused_id = snapshot_focused
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+            return
+        self.rebuild_account_rows()
+        self.update_stats()
+        self.update_details()
+        self.log(f"Removed account: {name}")
+
+    def validate_async(self, cookie: str, callback: Callable) -> None:
+        def worker() -> None:
+            try:
+                with self.network_lock:
+                    result = validate_latest_cookie(self.api, cookie)
+            except Exception as exc:
+                result = ValidationResult("unknown", error=safe_exception(exc))
+            self.post_event(callback, result)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def check_accounts(self, accounts: list | None = None, silent: bool = False) -> None:
+        if self.check_thread and self.check_thread.is_alive():
+            if not silent:
+                self.toast(self.tr("A cookie check is already running"))
+            return
+        targets = list(self.accounts if accounts is None else accounts)
+        snapshots = []
+        for account in targets:
+            if account["id"] in self.busy_stages:
+                continue
+            try:
+                cookie = self.crypto.decrypt(account.get("cookie_enc", ""))
+                if not cookie:
+                    raise SecurityError("Cookie is empty")
+                snapshots.append((account["id"], account_display_name(account), cookie))
+                self.busy_stages[account["id"]] = "checking"
+            except SecurityError as exc:
+                self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
+        if not snapshots:
+            if not silent:
+                self.toast(self.tr("No account available to check"))
+            self.update_account_rows()
+            return
+        self.check_cancel.clear()
+        self.check_all_btn.configure(state="disabled")
+        self.update_account_rows()
+        self.check_generation += 1
+        generation = self.check_generation
+        self.check_thread = threading.Thread(
+            target=self._check_worker, args=(snapshots, generation), daemon=True,
+            name=f"roblox-check-{generation}",
+        )
+        self.check_thread.start()
+
+    def _check_worker(self, snapshots: list, generation: int) -> None:
+        try:
+            for account_id, name, cookie in snapshots:
+                if self.check_cancel.is_set():
+                    self.post_event(self._on_check_cancelled, account_id)
+                    continue
+                try:
+                    with self.network_lock:
+                        result = validate_latest_cookie(self.api, cookie)
+                except Exception as exc:
+                    result = ValidationResult("unknown", error=safe_exception(exc))
+                self.post_event(self._on_check_result, account_id, name, result)
+                self.check_cancel.wait(0.25)
+        finally:
+            self.post_event(self._on_check_worker_done, generation)
+
+    def _on_check_cancelled(self, account_id: str) -> None:
+        if self.busy_stages.get(account_id) == "checking":
+            self.busy_stages.pop(account_id, None)
+        self.update_account_rows()
+
+    def _on_check_result(self, account_id: str, name: str, result: ValidationResult) -> None:
+        account = self._find_account(account_id)
+        if not account:
+            return
+        if self.busy_stages.get(account_id) == "checking":
+            self.busy_stages.pop(account_id, None)
+        snapshot = copy.deepcopy(self.accounts)
+        try:
+            original_cookie = normalize_cookie(
+                self.crypto.decrypt(account.get("cookie_enc", "")),
+            )
+        except (SecurityError, CookieError):
+            original_cookie = ""
+        effective_cookie = (
+            result.rotated_cookie or result.validated_cookie or original_cookie or None
+        )
+        cookie_changed = self._cookie_changed(account, effective_cookie)
+        validated = validation_covers_cookie(result, effective_cookie)
+        if cookie_changed and not result.validated_cookie:
+            validated = False
+        save_replacement = bool(cookie_changed and validated)
+        unsaved_rotation = bool(cookie_changed and not save_replacement)
+        confirmed_expired = validation_rejects_cookie(
+            result, original_cookie,
+            legacy_cookie=original_cookie if not cookie_changed else None,
+        )
+        try:
+            if cookie_changed:
+                # Observed rotation invalidates schedule metadata even when the
+                # replacement is deliberately not persisted.
+                clear_cookie_metadata(account)
+            if save_replacement:
+                rotated = normalize_cookie(effective_cookie)
+                account["cookie_enc"] = self.crypto.encrypt(rotated)
+        except (SecurityError, CookieError) as exc:
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+            self.log(safe_exception(exc), "error")
+            messagebox.showerror("Cookie protection error", safe_exception(exc), parent=self)
+            return
+        account["last_check"] = utc_now_iso()
+        if unsaved_rotation:
+            self._set_identity_metadata(account, None)
+        if validated:
+            account["status"] = "valid"
+            account["last_error"] = ""
+            if result.user:
+                self._set_identity_metadata(account, result.user)
+            self.log(f"{name}: cookie valid")
+        elif confirmed_expired:
+            account["status"] = "expired"
+            error = redact_text(result.error or "Reauthentication required", 500)
+            if unsaved_rotation:
+                error = redact_text(error + "; rejected replacement was not saved", 500)
+            account["last_error"] = error
+            self.log(f"{name}: stored cookie received authoritative rejection/invalidation", "warning")
+        elif unsaved_rotation:
+            account["status"] = "unknown"
+            detail = result.error or (
+                "Cookie rotated; the replacement still needs validation."
+                if result.ok else "Validation inconclusive."
+            )
+            account["last_error"] = redact_text(
+                f"{detail}; replacement cookie was not saved because it was not validated", 500,
+            )
+            self.log(f"{name}: {account['last_error']}", "warning")
+        elif result.ok:
+            account["status"] = "unknown"
+            account["last_error"] = "Cookie identity provenance did not cover the stored cookie."
+            self.log(f"{name}: {account['last_error']}", "warning")
+        else:
+            # Network/429/5xx on the same cookie preserves last-known status.
+            account["last_error"] = redact_text(
+                result.error or "Validation inconclusive", 500,
+            )
+            self.log(f"{name}: check inconclusive: {account['last_error']}", "warning")
+        if not self._save_accounts():
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+            return
+        self.update_account_rows()
+
+    def _on_check_worker_done(self, generation: int) -> None:
+        if generation != self.check_generation:
+            return  # callback cũ không được bật UI hoặc xoá worker thế hệ mới
+        self.check_thread = None
+        self.check_all_btn.configure(state="normal")
+        self.update_account_rows()
+
+    def _maintenance_timer(self) -> None:
+        if self._closing:
+            return
+        if self.settings.get("session_maintenance", False) and self.accounts:
+            self.maintain_sessions(silent=True)
+        if not self._closing:
+            self.after(15 * 60 * 1000, self._maintenance_timer)
+
+    def maintain_sessions(self, silent: bool = False) -> None:
+        """Run due v1 rotation maintenance sequentially in a worker."""
+        if self._closing or not self.settings.get("session_maintenance", False):
+            return
+        if self.maintenance_thread is not None:
+            # Keep the finished worker object until its done event is dequeued;
+            # otherwise a new generation could make older result events stale
+            # while their busy markers are still set.
+            if not silent and self.maintenance_thread.is_alive():
+                self.toast(self.tr("Session maintenance is already running"))
+            return
+        snapshots = []
+        for account in list(self.accounts):
+            if account["id"] in self.busy_stages:
+                continue
+            try:
+                cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+            except (SecurityError, CookieError) as exc:
+                self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
+                continue
+            if not maintenance_due(account, cookie, crypto=self.crypto):
+                continue
+            snapshots.append((account["id"], account_display_name(account), cookie))
+            self.busy_stages[account["id"]] = "maintenance"
+        if not snapshots:
+            self.update_account_rows()
+            return
+        self.maintenance_cancel.clear()
+        self.maintenance_generation += 1
+        generation = self.maintenance_generation
+        self.update_account_rows()
+        self.maintenance_thread = threading.Thread(
+            target=self._maintenance_worker, args=(snapshots, generation), daemon=True,
+            name=f"roblox-maintenance-{generation}",
+        )
+        self.maintenance_thread.start()
+
+    def _maintenance_worker(self, snapshots: list, generation: int) -> None:
+        try:
+            for account_id, name, cookie in snapshots:
+                if self.maintenance_cancel.is_set():
+                    self.post_event(self._on_maintenance_cancelled, account_id, generation)
+                    continue
+                try:
+                    with self.network_lock:
+                        result = maintain_session(self.api, cookie)
+                except Exception as exc:
+                    result = MaintenanceResult(
+                        "unknown", cookie=cookie, error=safe_exception(exc),
+                    )
+                self.post_event(
+                    self._on_maintenance_result, account_id, name, result, generation,
+                )
+                self.maintenance_cancel.wait(1.0)
+        finally:
+            self.post_event(self._on_maintenance_worker_done, generation)
+
+    def _on_maintenance_cancelled(self, account_id: str, generation: int) -> None:
+        if generation != self.maintenance_generation:
+            return
+        if self.busy_stages.get(account_id) == "maintenance":
+            self.busy_stages.pop(account_id, None)
+        self.update_account_rows()
+
+    def _on_maintenance_result(self, account_id: str, name: str,
+                               result: MaintenanceResult, generation: int) -> None:
+        if generation != self.maintenance_generation:
+            return
+        self._apply_maintenance_result(account_id, name, result, finish_busy=True)
+
+    def _on_maintenance_worker_done(self, generation: int) -> None:
+        if generation != self.maintenance_generation:
+            return
+        self.maintenance_thread = None
+        self.update_account_rows()
+
+    def _apply_maintenance_result(self, account_id: str, name: str,
+                                  result: MaintenanceResult, finish_busy: bool) -> dict:
+        """Apply one worker result on the Tk thread and return launch guidance."""
+        account = self._find_account(account_id)
+        if not account:
+            return {
+                "status": "unknown", "cookie": None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": "Account no longer exists", "http_status": 0,
+            }
+        if finish_busy and self.busy_stages.get(account_id) == "maintenance":
+            self.busy_stages.pop(account_id, None)
+        snapshot = copy.deepcopy(self.accounts)
+        try:
+            original = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+        except (SecurityError, CookieError):
+            original = ""
+        candidate = result.cookie or original
+        try:
+            candidate = normalize_cookie(candidate)
+        except CookieError as exc:
+            candidate = original
+            result = MaintenanceResult("unknown", cookie=original, error=safe_exception(exc))
+        if not candidate:
+            return {
+                "status": "unknown", "cookie": None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": result.error or "No readable cookie", "http_status": result.http_status,
+            }
+
+        cookie_changed = self._cookie_changed(account, candidate)
+        is_valid = bool(result.status == "valid" and result.validated and result.user)
+        confirmed_expired = bool(result.status == "expired" and result.auth_error)
+        save_replacement = bool(result.cookie and cookie_changed and is_valid)
+        unsaved_rotation = bool(cookie_changed and not save_replacement)
+        stored_cookie = candidate if save_replacement else original
+        if not stored_cookie:
+            return {
+                "status": "unknown", "cookie": None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": result.error or "No readable stored cookie", "http_status": result.http_status,
+            }
+        try:
+            if cookie_changed:
+                clear_cookie_metadata(account)
+            if save_replacement:
+                account["cookie_enc"] = self.crypto.encrypt(candidate)
+            # Metadata is always bound to the credential actually left in DPAPI,
+            # never to an unvalidated/rejected replacement merely observed online.
+            write_maintenance_result_metadata(self.crypto, account, stored_cookie, result)
+        except Exception as exc:
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+            message = f"Could not protect/save session maintenance: {safe_exception(exc)}"
+            self.log(message, "error")
+            self.toast(self.tr("Could not save session maintenance"), "error")
+            return {
+                "status": "unknown", "cookie": original or None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": message, "http_status": result.http_status,
+            }
+
+        account["last_check"] = utc_now_iso()
+        if unsaved_rotation:
+            self._set_identity_metadata(account, None)
+        if is_valid:
+            account["status"] = "valid"
+            account["last_error"] = redact_text(result.error, 500)
+            self._set_identity_metadata(account, result.user)
+        elif confirmed_expired:
+            account["status"] = "expired"
+            account["last_error"] = redact_text(result.error or "Reauthentication required", 500)
+        else:
+            error = result.error or "Session maintenance is inconclusive"
+            if unsaved_rotation:
+                error += "; replacement cookie was not saved because it was not validated"
+            account["last_error"] = redact_text(error, 500)
+            if cookie_changed:
+                account["status"] = "unknown"
+        if not self._save_accounts():
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+            return {
+                "status": "unknown", "cookie": original or None, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": "Could not save session maintenance", "http_status": result.http_status,
+            }
+
+        outcome_status = "valid" if is_valid else "expired" if confirmed_expired else "unknown"
+        if is_valid and result.maintained:
+            self.log(f"{name}: rotation maintenance complete; validated cookie saved")
+        elif is_valid:
+            self.log(f"{name}: session valid; rotation maintenance unconfirmed", "warning")
+        elif confirmed_expired:
+            self.log(f"{name}: identity endpoint confirmed reauthentication is required", "warning")
+        else:
+            self.log(f"{name}: maintenance inconclusive: {account['last_error']}", "warning")
+        self.update_account_rows()
+        return {
+            "status": outcome_status,
+            "cookie": stored_cookie,
+            "validated": is_valid,
+            "maintained": bool(result.maintained and is_valid and not unsaved_rotation),
+            "auth_error": confirmed_expired,
+            "error": account["last_error"],
+            "http_status": result.http_status,
+        }
+
+    def refresh_account(self, account: dict) -> None:
+        name = account_display_name(account)
+        if account["id"] in self.busy_stages:
+            self.toast(self.tr("Wait for the current operation on this account"))
+            return
+        warning = (
+            f"Renew the current Roblox session for '{name}'?\n\n"
+            "This calls /v2/session/refresh. Roblox will replace the current session cookie; "
+            "the browser/session that supplied this cookie may be signed out. "
+            "This does not call logout-from-all-sessions. Continue?"
+        )
+        if not messagebox.askyesno("Renew current session", warning, icon="warning", parent=self):
+            return
+        try:
+            cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+        except (SecurityError, CookieError) as exc:
+            messagebox.showerror("Cookie error", safe_exception(exc), parent=self)
+            return
+        account_id = account["id"]
+        self.busy_stages[account_id] = "refreshing"
+        self.update_account_rows()
+
+        def worker() -> None:
+            refreshed = None
+            validation = None
+            try:
+                with self.network_lock:
+                    refreshed = self.api.refresh_session(cookie)
+                    candidate = (refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie
+                    if candidate:
+                        # Kể cả endpoint refresh báo lỗi, cookie thay thế vẫn phải được kiểm tra
+                        # trước khi gán expired/valid cho credential mới.
+                        validation = validate_latest_cookie(self.api, candidate)
+                    elif (refreshed.status == 401 or refreshed.auth_rejected
+                          or refreshed.auth_error):
+                        # A non-identity 401 is only a hint. Confirm it against
+                        # users/authenticated before changing the account state.
+                        validation = validate_latest_cookie(self.api, cookie)
+            except Exception as exc:
+                validation = ValidationResult("unknown", error=safe_exception(exc))
+            self.post_event(self._on_refresh_account_result, account_id, refreshed, validation)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_refresh_account_result(self, account_id: str, refreshed, validation: ValidationResult | None) -> None:
+        account = self._find_account(account_id)
+        if not account:
+            return
+        self.busy_stages.pop(account_id, None)
+        name = account_display_name(account)
+        snapshot = copy.deepcopy(self.accounts)
+
+        def restore_snapshot() -> None:
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+
+        try:
+            original_cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+        except (SecurityError, CookieError):
+            original_cookie = ""
+        replacement_cookie = None
+        if validation and validation.rotated_cookie:
+            replacement_cookie = validation.rotated_cookie
+        elif refreshed and ((refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie):
+            replacement_cookie = (refreshed.value if refreshed.ok else "") or refreshed.rotated_cookie
+        effective_cookie = (
+            replacement_cookie
+            or (validation.validated_cookie if validation else "")
+            or original_cookie
+        )
+        cookie_changed = self._cookie_changed(account, effective_cookie)
+        validated = bool(validation and validation_covers_cookie(validation, effective_cookie))
+        if cookie_changed and validation and not validation.validated_cookie:
+            validated = False
+        save_replacement = bool(cookie_changed and validated)
+        unsaved_rotation = bool(cookie_changed and not save_replacement)
+        confirmed_expired = bool(
+            validation and validation_rejects_cookie(
+                validation, original_cookie,
+                legacy_cookie=original_cookie if not cookie_changed else None,
+            )
+        )
+        try:
+            if cookie_changed:
+                clear_cookie_metadata(account)
+            if save_replacement:
+                account["cookie_enc"] = self.crypto.encrypt(normalize_cookie(effective_cookie))
+        except (SecurityError, CookieError) as exc:
+            restore_snapshot()
+            self.log(safe_exception(exc), "error")
+            messagebox.showerror("Cookie protection error", safe_exception(exc), parent=self)
+            return
+
+        account["last_check"] = utc_now_iso()
+        if unsaved_rotation:
+            self._set_identity_metadata(account, None)
+        if validated:
+            account["status"] = "valid"
+            account["last_error"] = ""
+            if validation.user:
+                self._set_identity_metadata(account, validation.user)
+        else:
+            error = ((validation.error if validation else "") or
+                     (refreshed.error if refreshed else "") or "Refresh failed")
+            if validation and validation.ok:
+                error = "Cookie rotated; the replacement still needs validation."
+            if unsaved_rotation:
+                error += "; replacement cookie was not saved because it was not validated"
+            account["last_error"] = redact_text(error, 500)
+            if confirmed_expired:
+                account["status"] = "expired"
+            elif cookie_changed:
+                account["status"] = "unknown"
+            # No replacement + network/inconclusive response preserves last-known
+            # status. A refresh 401 alone is never authoritative expiration.
+
+        if not self._save_accounts():
+            restore_snapshot()
+            return
+        self.update_account_rows()
+        if validated:
+            if refreshed and refreshed.ok:
+                self.log(f"{name}: current session renewed and new cookie saved")
+                self.toast(self.tr("Current session renewed"), "success")
+            elif replacement_cookie:
+                self.log(f"{name}: replacement cookie is valid; refresh endpoint returned an error", "warning")
+                self.toast(self.tr("Replacement cookie valid; refresh endpoint needs attention"), "warning")
+            else:
+                self.log(f"{name}: identity probe is valid; refresh request was not completed", "warning")
+                self.toast(self.tr("Session is valid; renewal was not completed"), "warning")
+            return
+
+        error = account.get("last_error") or "Refresh failed"
+        self.log(f"{name}: refresh failed: {error}", "error")
+        suffix = "Use Web login to reauthenticate." if account.get("status") == "expired" else "Try again later or use Web login."
+        messagebox.showerror("Refresh failed", error + "\n\n" + suffix, parent=self)
+
+    # ------------------------------------------------------------------
+    # Launch queue
+    # ------------------------------------------------------------------
+    def launch_selected(self) -> None:
+        selected = [a for a in self.accounts if a["id"] in self.selected_ids]
+        if not selected:
+            messagebox.showinfo("No selection", "Tick at least one account first.", parent=self)
+            return
+        self.launch_accounts(selected)
+
+    def launch_accounts(self, accounts: list) -> None:
+        if self.store.read_only:
+            messagebox.showerror("Read-only storage", self.store.warning, parent=self)
+            return
+        if self.launch_thread is not None and self.launch_cancel.is_set():
+            self.toast(self.tr("Wait for the current launch to stop before queueing more"))
+            return
+        try:
+            place_id = parse_place_input(self.place_var.get())
+            from .core import validate_job_id
+            job_id = validate_job_id(self.job_var.get())
+            launch_data = self.data_var.get().strip()
+            if len(launch_data) > 2048 or any(ord(ch) < 32 for ch in launch_data):
+                raise LaunchError("Launch data is too long or contains control characters")
+        except LaunchError as exc:
+            messagebox.showerror("Invalid launch target", str(exc), parent=self)
+            return
+        multi_required = bool(self.settings.get("multi_instance", True))
+        if multi_required and not self.multi.active:
+            self.retry_multi()
+            if not self.multi.active:
+                messagebox.showerror("Multi-instance blocked", self.multi.last_error, parent=self)
+                return
+        queued = 0
+        for account in accounts:
+            account_id = account["id"]
+            if account_id in self.busy_stages:
+                continue
+            try:
+                cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+            except (SecurityError, CookieError) as exc:
+                self.log(f"{account_display_name(account)}: {safe_exception(exc)}", "error")
+                continue
+            target = LaunchTarget(
+                place_id=place_id, job_id=job_id, launch_data=launch_data,
+                browser_tracker_id=account.get("browser_tracker_id") or "",
+            )
+            request = LaunchRequest(
+                account_id=account_id, account_name=account_display_name(account), cookie=cookie,
+                target=target, mode=self.mode_var.get(),
+                custom_exe=self.settings.get("roblox_exe", ""),
+            )
+            due_for_maintenance = bool(
+                self.settings.get("session_maintenance", False)
+                and maintenance_due(account, cookie, crypto=self.crypto)
+            )
+            self.launch_queue.put({
+                "request": request,
+                "auto_refresh": self.settings.get("auto_refresh", "ask"),
+                "multi_required": multi_required,
+                "maintenance_due": due_for_maintenance,
+                "delay": float(self.settings.get("launch_delay", 2.0)),
+            })
+            self.busy_stages[account_id] = "queued"
+            self.launch_ids.add(account_id)
+            queued += 1
+        if not queued:
+            self.update_account_rows()
+            return
+        if not self.launch_thread or not self.launch_thread.is_alive():
+            self.launch_cancel.clear()
+            self._start_launch_worker()
+        self.cancel_launch_btn.configure(state="normal", text="Cancel")
+        self.update_account_rows()
+        self.log(f"Queued {queued} launch request(s)")
+
+    def _start_launch_worker(self) -> None:
+        self.launch_generation += 1
+        generation = self.launch_generation
+        self.launch_thread = threading.Thread(
+            target=self._launch_worker, args=(generation,), daemon=True,
+            name=f"roblox-launch-{generation}",
+        )
+        self.launch_thread.start()
+
+    def _worker_launch_maintenance(self, request: LaunchRequest) -> dict:
+        self.post_event(
+            self._on_launch_progress, request.account_id, "maintenance",
+            f"{request.account_name}: checking whether cookie rotation maintenance is due...",
+        )
+        try:
+            with self.network_lock:
+                result = maintain_session(self.api, request.cookie)
+        except Exception as exc:
+            result = MaintenanceResult(
+                "unknown", cookie=request.cookie, error=safe_exception(exc),
+            )
+        response = queue.Queue(maxsize=1)
+        self.post_event(
+            self._on_launch_maintenance_result,
+            request.account_id, request.account_name, result, response,
+        )
+        try:
+            return response.get(timeout=30)
+        except queue.Empty:
+            return {
+                "status": "unknown", "cookie": request.cookie, "validated": False,
+                "maintained": False, "auth_error": False,
+                "error": "Session maintenance result timed out", "http_status": result.http_status,
+            }
+
+    def _on_launch_maintenance_result(self, account_id: str, name: str,
+                                      result: MaintenanceResult,
+                                      response: queue.Queue) -> None:
+        outcome = self._apply_maintenance_result(
+            account_id, name, result, finish_busy=False,
+        )
+        response.put(outcome)
+
+    def _launch_worker(self, generation: int) -> None:
+        try:
+            while not self.launch_cancel.is_set():
+                try:
+                    job = self.launch_queue.get_nowait()
+                except queue.Empty:
+                    break
+                request = job["request"]
+                if self.launch_cancel.is_set():
+                    self.post_event(self._on_cancel_queued, request.account_id)
+                    continue
+                def progress(stage: str, message: str, account_id=request.account_id) -> None:
+                    self.post_event(self._on_launch_progress, account_id, stage, message)
+                def decider(name: str, reason: str, account_id=request.account_id) -> bool:
+                    return self._worker_refresh_decision(account_id, name, reason)
+                if (job.get("maintenance_due")
+                        and self.settings.get("session_maintenance", False)):
+                    outcome = self._worker_launch_maintenance(request)
+                    if self.launch_cancel.is_set():
+                        self.post_event(self._on_cancel_queued, request.account_id)
+                        continue
+                    if (outcome.get("status") != "valid"
+                            or not outcome.get("validated") or not outcome.get("cookie")):
+                        confirmed = bool(outcome.get("auth_error"))
+                        result = LaunchResult(
+                            False, request.account_id, "maintenance",
+                            outcome.get("error") or "Session maintenance did not validate the cookie",
+                            "relogin_required" if confirmed else "maintenance_failed",
+                            auth_error=confirmed, http_status=outcome.get("http_status", 0),
+                        )
+                        self.post_event(self._on_launch_result, request.account_id, result)
+                        continue
+                    # The main thread has already DPAPI-saved this exact validated
+                    # credential; only now may the ticket flow use it.
+                    request = replace(request, cookie=outcome["cookie"])
+                try:
+                    # Không giữ network_lock khi chờ consent: prompt có thể mở tới 120 giây.
+                    # Launch queue tự tuần tự; check/import vẫn dùng lock riêng.
+                    result = perform_launch(
+                        request, self.api, self.launcher,
+                        auto_refresh=job["auto_refresh"], refresh_decider=decider,
+                        multi_controller=self.multi, multi_required=job["multi_required"],
+                        progress=progress,
+                    )
+                except Exception as exc:
+                    result = LaunchResult(False, request.account_id, "worker", safe_exception(exc), "worker_error")
+                self.post_event(self._on_launch_result, request.account_id, result)
+                if job.get("delay", 0) and not self.launch_queue.empty():
+                    self.launch_cancel.wait(job["delay"])
+            if self.launch_cancel.is_set():
+                while True:
+                    try:
+                        job = self.launch_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    self.post_event(self._on_cancel_queued, job["request"].account_id)
+        finally:
+            self.post_event(self._on_launch_worker_done, generation)
+
+    def _worker_refresh_decision(self, account_id: str, name: str, reason: str) -> bool:
+        response = queue.Queue(maxsize=1)
+        self.post_event(self._show_refresh_prompt, account_id, name, reason, response)
+        try:
+            return bool(response.get(timeout=120))
+        except queue.Empty:
+            return False
+
+    def _show_refresh_prompt(self, account_id: str, name: str, reason: str,
+                             response: queue.Queue) -> None:
+        if self._closing:
+            response.put(False)
+            return
+        answer = messagebox.askyesno(
+            "Confirmed session rejection — renew current session?",
+            f"'{name}': {redact_text(reason, 500)}\n\n"
+            "The identity endpoint confirmed the session rejection. Renewal calls "
+            "/v2/session/refresh and replaces the current session cookie; the "
+            "browser/session that supplied it may be signed out. This does not call "
+            "logout-from-all-sessions.\n\nContinue and retry with the new cookie?",
+            icon="warning", parent=self,
+        )
+        response.put(bool(answer))
+
+    def _on_launch_progress(self, account_id: str, stage: str, message: str) -> None:
+        self.busy_stages[account_id] = stage
+        self.status_message.configure(text=message)
+        account = self._find_account(account_id)
+        if account and account_id in self.rows:
+            self.rows[account_id].update(account)
+        if self.focused_id == account_id:
+            self.update_details()
+        if stage in ("refreshing", "ticket", "launching"):
+            self.log(message)
+
+    def _on_launch_result(self, account_id: str, result) -> None:
+        self.busy_stages.pop(account_id, None)
+        self.launch_ids.discard(account_id)
+        account = self._find_account(account_id)
+        if not account:
+            self._update_cancel_button()
+            return
+        name = account_display_name(account)
+        snapshot = copy.deepcopy(self.accounts)
+        try:
+            original_cookie = normalize_cookie(
+                self.crypto.decrypt(account.get("cookie_enc", "")),
+            )
+        except (SecurityError, CookieError):
+            original_cookie = ""
+        cookie_changed = self._cookie_changed(account, result.cookie_update)
+        save_replacement = bool(
+            cookie_changed and result.cookie_update
+            and result.cookie_validated and result.user
+        )
+        unsaved_rotation = bool(cookie_changed and not save_replacement)
+        confirmed_expired = launch_rejects_cookie(result, original_cookie)
+        cookie_error = ""
+        try:
+            if cookie_changed:
+                clear_cookie_metadata(account)
+            if save_replacement:
+                account["cookie_enc"] = self.crypto.encrypt(
+                    normalize_cookie(result.cookie_update),
+                )
+        except (SecurityError, CookieError) as exc:
+            cookie_error = f"Rotated cookie could not be protected/saved: {safe_exception(exc)}"
+        if cookie_changed and (unsaved_rotation or cookie_error):
+            self._set_identity_metadata(account, None)
+        if not cookie_error and not unsaved_rotation and result.user and result.cookie_validated:
+            self._set_identity_metadata(account, result.user)
+
+        launch_message = ""
+        if result.ok:
+            account["last_launch"] = utc_now_iso()
+            account["last_pid"] = result.pid
+            pid_text = f" PID {result.pid}" if result.pid else ""
+            launch_message = (
+                f"{name}: launch requested via {result.method}{pid_text}. "
+                "Not a confirmation of joining a server."
+            )
+
+        if cookie_error:
+            account["status"] = "unknown"
+            account["last_error"] = redact_text(
+                (result.error + "; " if result.error else "") + cookie_error, 500,
+            )
+            self.log((launch_message + " " if launch_message else "") + cookie_error, "error")
+            self.status_message.configure(text=cookie_error)
+            self.toast(cookie_error, "error")
+        elif result.ok and result.cookie_validated and result.user and not unsaved_rotation:
+            account["status"] = "valid"
+            account["last_error"] = ""
+            self.log(launch_message)
+            self.status_message.configure(text=launch_message)
+            self.toast(self.tr("Launch requested — check Roblox client"), "success")
+        elif result.ok and unsaved_rotation:
+            notice = "Launch requested, but rotated cookie was not saved because it was not validated."
+            account["status"] = "unknown"
+            account["last_error"] = redact_text(
+                (result.error + "; " if result.error else "") + notice, 500,
+            )
+            self.log(f"{launch_message} {notice}", "warning")
+            self.status_message.configure(text=notice)
+            self.toast(self.tr("Launch requested — rotated cookie not saved"), "warning")
+        elif result.ok:
+            # Ticket-first launch does not invent an identity validation result.
+            notice = "Launch requested; identity was not rechecked before this launch."
+            self.log(f"{launch_message} {notice}")
+            self.status_message.configure(text=launch_message)
+            self.toast(self.tr("Launch requested — check Roblox client"), "success")
+        else:
+            error = result.error or "Launch failed"
+            if unsaved_rotation:
+                error += "; rotated cookie was not saved because it was not validated"
+            account["last_error"] = redact_text(error, 500)
+            if confirmed_expired:
+                account["status"] = "expired"
+            elif result.cookie_validated and result.user and not unsaved_rotation:
+                account["status"] = "valid"
+            elif unsaved_rotation:
+                account["status"] = "unknown"
+            # Network errors on the same cookie preserve last-known status. An
+            # auth error for only a replacement does not expire the stored original.
+            self.log(f"{name}: {result.stage} failed: {account['last_error']}", "error")
+            self.status_message.configure(text=account["last_error"])
+            self.toast(redact_text(account["last_error"], 240), "error")
+            if result.error_code == "multi_instance_blocked":
+                self.update_multi_status()
+        if not self._save_accounts():
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            self.update_stats()
+            self.update_details()
+        else:
+            self.update_account_rows()
+        self._update_cancel_button()
+
+    def _on_cancel_queued(self, account_id: str) -> None:
+        self.launch_ids.discard(account_id)
+        if self.busy_stages.get(account_id) in {"queued", "maintenance"}:
+            self.busy_stages.pop(account_id, None)
+        self.update_account_rows()
+        self._update_cancel_button()
+
+    def _on_launch_worker_done(self, generation: int) -> None:
+        if generation != self.launch_generation:
+            return  # callback cũ không được đụng tới worker thế hệ mới
+        self.launch_thread = None
+        if not self._closing and not self.launch_cancel.is_set() and not self.launch_queue.empty():
+            self._start_launch_worker()
+        self._update_cancel_button()
+        self.update_account_rows()
+
+    def _update_cancel_button(self) -> None:
+        active = bool(self.launch_ids) or not self.launch_queue.empty() or bool(
+            self.launch_thread and self.launch_thread.is_alive()
+        )
+        cancelling = active and self.launch_cancel.is_set()
+        self.cancel_launch_btn.configure(
+            state="disabled" if cancelling or not active else "normal",
+            text="Cancelling..." if cancelling else "Cancel",
+        )
+
+    def cancel_launch(self) -> None:
+        self.launch_cancel.set()
+        self.cancel_launch_btn.configure(state="disabled", text="Cancelling...")
+        while True:
+            try:
+                job = self.launch_queue.get_nowait()
+            except queue.Empty:
+                break
+            account_id = job["request"].account_id
+            self.launch_ids.discard(account_id)
+            if self.busy_stages.get(account_id) == "queued":
+                self.busy_stages.pop(account_id, None)
+        self.log("Launch cancellation requested; the current network operation will finish first", "warning")
+        self.update_account_rows()
+
+    # ------------------------------------------------------------------
+    # Dialog/actions phụ
+    # ------------------------------------------------------------------
+    def _focus_dialog(self, dialog) -> None:
+        try:
+            if not dialog.winfo_exists():
+                return
+            dialog.lift()
+            dialog.focus_force()
+            dialog.grab_set()
+        except tk.TclError:
+            pass
+
+    def _open_managed_dialog(self, key: str, factory, *args):
+        # One modal manager dialog at a time; repeated clicks only focus it.
+        for other_key, other in list(self._dialogs.items()):
+            try:
+                exists = bool(other.winfo_exists())
+            except tk.TclError:
+                exists = False
+            if not exists:
+                self._dialogs.pop(other_key, None)
+                continue
+            if other_key != key:
+                self._focus_dialog(other)
+                self.toast(self.tr("Close the open dialog first; duplicate windows are blocked"))
+                return other
+            if key in {"add", "web"}:
+                mode = args[0] if args else "add"
+                account = args[1] if len(args) > 1 else None
+                old_account = getattr(other, "account", None)
+                old_context = (getattr(other, "mode", "add"),
+                               old_account.get("id") if old_account else None)
+                new_context = (mode, account.get("id") if account else None)
+                if old_context != new_context:
+                    self._focus_dialog(other)
+                    self.toast(self.tr("Finish or close the current account dialog first"))
+                    return other
+            self._focus_dialog(other)
+            return other
+        dialog = factory(self, *args)
+        self._dialogs[key] = dialog
+        return dialog
+
+    def _dialog_closed(self, dialog) -> None:
+        for key, current in list(self._dialogs.items()):
+            if current is dialog:
+                self._dialogs.pop(key, None)
+
+    def open_add_dialog(self, mode: str = "add", account: dict | None = None):
+        if account and account["id"] in self.busy_stages:
+            self.toast(self.tr("Wait for the current operation before relinking"))
+            return None
+        return self._open_managed_dialog("add", AddAccountDialog, mode, account)
+
+    def open_web_login(self, mode: str = "add", account: dict | None = None):
+        if account and account["id"] in self.busy_stages:
+            self.toast(self.tr("Wait for the current operation before relinking"))
+            return None
+        return self._open_managed_dialog("web", WebLoginDialog, mode, account)
+
+    def open_import_dialog(self):
+        return self._open_managed_dialog("import", ImportDialog)
+
+    def open_settings(self):
+        return self._open_managed_dialog("settings", SettingsDialog)
+
+    def retry_multi(self) -> None:
+        if self.settings.get("multi_instance", True):
+            self.multi.enable()
+        self.update_multi_status()
+        self.update_account_rows()
+
+    def update_multi_status(self) -> None:
+        if not hasattr(self, "multi_pill"):
+            return
+        c = self.theme.colors
+        if not self.settings.get("multi_instance", True):
+            self.multi_pill.set("Disabled by settings", c["muted"], c["sidebar"])
+        elif self.multi.active:
+            self.multi_pill.set("Mutex held — keep app open", c["green"], c["sidebar"])
+        else:
+            self.multi_pill.set("Blocked / unavailable", c["amber"], c["sidebar"])
+            self.status_message.configure(text=self.multi.last_error)
+        self.localize_tree(self.multi_pill)
+
+    def copy_to_clipboard(self, text: str) -> None:
+        if not text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.toast(self.tr("Copied user ID"))
+        self.after(30000, lambda: self._clear_clipboard_if(text))
+
+    def _clear_clipboard_if(self, text: str) -> None:
+        try:
+            if self.clipboard_get() == text:
+                self.clipboard_clear()
+        except Exception:  # noqa: S110
+            pass
+
+    def open_data_folder(self) -> None:
+        try:
+            self.config_dir.mkdir(parents=True, exist_ok=True)
+            self._open_folder(self.config_dir)
+        except Exception as exc:
+            messagebox.showerror(self.tr("Open folder"), safe_exception(exc), parent=self)
+
+    # ------------------------------------------------------------------
+    # Log và toast
+    # ------------------------------------------------------------------
+    def log(self, message: str, level: str = "info") -> None:
+        clean = redact_text(message, 700)
+        timestamp = datetime.now().astimezone().strftime("%H:%M:%S")
+        self.logs.append((timestamp, level, clean))
+        if len(self.logs) > 600:
+            self.logs = self.logs[-600:]
+        if hasattr(self, "log_text") and self.log_text.winfo_exists():
+            self.log_text.configure(state="normal")
+            self.log_text.insert("end", f"[{timestamp}] [{level.upper()}] {clean}\n")
+            self.log_text.see("end")
+            self.log_text.configure(state="disabled")
+        if level == "error":
+            self.status_message.configure(text=clean)
+
+    def refresh_log_text(self) -> None:
+        if not hasattr(self, "log_text"):
+            return
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        for timestamp, level, message in self.logs:
+            self.log_text.insert("end", f"[{timestamp}] [{level.upper()}] {message}\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def clear_logs(self) -> None:
+        self.logs.clear()
+        self.refresh_log_text()
+        self.log("Activity cleared")
+
+    def export_logs(self) -> None:
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Export redacted activity log", defaultextension=".log",
+            filetypes=(("Log file", "*.log"), ("Text file", "*.txt")),
+        )
+        if not path:
+            return
+        try:
+            content = "".join(f"[{ts}] [{level.upper()}] {redact_text(message)}\n" for ts, level, message in self.logs)
+            Path(path).write_text(content, encoding="utf-8")
+            self.toast(self.tr("Redacted log exported"), "success")
+        except Exception as exc:
+            messagebox.showerror("Export failed", safe_exception(exc), parent=self)
+
+    def toast(self, message: str, kind: str = "info") -> None:
+        if self._closing:
+            return
+        if self.toast_win:
+            try:
+                if self.toast_win.winfo_exists():
+                    self.toast_win.destroy()
+            except tk.TclError:
+                pass
+            self.toast_win = None
+        c = self.theme.colors
+        color = {"success": c["green"], "error": c["red"], "warning": c["amber"]}.get(kind, c["accent"])
+        win = tk.Toplevel(self)
+        self.toast_win = win
+        win.overrideredirect(True)
+        win.configure(bg=c["panel"], highlightthickness=1, highlightbackground=color)
+        tk.Frame(win, bg=color, width=3).pack(side="left", fill="y")
+        wrap = max(140, min(330, self.winfo_screenwidth() - 72))
+        # Toast callers translate static UI messages explicitly. Raw account
+        # names and diagnostics must never become catalog keys.
+        tk.Label(win, text=redact_text(message, 240), bg=c["panel"], fg=c["text"],
+                 font=self.theme.font(8), wraplength=wrap, justify="left", padx=10, pady=8).pack(side="left")
+        win.update_idletasks()
+        win_w, win_h = win.winfo_width(), win.winfo_height()
+        x = self.winfo_rootx() + self.winfo_width() - win_w - 20
+        y = self.winfo_rooty() + self.winfo_height() - win_h - 40
+        x = min(max(0, x), max(0, self.winfo_screenwidth() - win_w - 8))
+        y = min(max(0, y), max(0, self.winfo_screenheight() - win_h - 8))
+        if not self.settings.get("animations", True):
+            win.geometry(f"+{x}+{y}")
+            self.after(3600, lambda: self._close_toast(win))
+            return
+
+        try:
+            speed = min(3.0, max(0.25, float(self.settings.get("animation_speed", 1.0))))
+        except (TypeError, ValueError):
+            speed = 1.0
+        frame_delay = max(10, round(30 / speed))
+        start_y = y + 12
+        win.geometry(f"+{x}+{start_y}")
+        try:
+            win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            pass
+
+        def frame(step: int) -> None:
+            if self._closing or self.toast_win is not win:
+                return
+            try:
+                if not win.winfo_exists():
+                    return
+                ratio = step / 4
+                frame_y = round(start_y + (y - start_y) * ratio)
+                win.geometry(f"+{x}+{frame_y}")
+                win.attributes("-alpha", ratio)
+            except tk.TclError:
+                pass
+            if step < 4:
+                self.after(frame_delay, lambda next_step=step + 1: frame(next_step))
+
+        frame(1)
+        self.after(3600, lambda: self._close_toast(win))
+
+    def _close_toast(self, win: tk.Toplevel) -> None:
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        except tk.TclError:
+            pass
+        if self.toast_win is win:
+            self.toast_win = None
+
+    # ------------------------------------------------------------------
+    # Shutdown
+    # ------------------------------------------------------------------
+    def _on_close(self) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self.launch_cancel.set()
+        self.check_cancel.set()
+        self.maintenance_cancel.set()
+        self.browser.cancel()
+        self.multi.disable()
+        self.cookie_lock.disable()
+        if not self.store.read_only:
+            try:
+                self.store.save_accounts(self.accounts)
+            except Exception as exc:
+                self.log(safe_exception(exc), "error")
+        self.destroy()

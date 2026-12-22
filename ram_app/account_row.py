@@ -1,0 +1,174 @@
+# Display fallback intentionally contains unexpected value/format failures.
+# ruff: noqa: BLE001
+from __future__ import annotations
+
+import tkinter as tk
+from datetime import datetime
+
+from .core import account_display_name
+from .widgets import Card, ModernButton, StatusPill
+
+
+def format_timestamp(value: str) -> str:
+    if not value:
+        return "Never"
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))  # noqa: FURB162
+        return parsed.astimezone().strftime("%d/%m/%y %H:%M")
+    except Exception:
+        return value[:16]
+
+
+class AccountRow(Card):
+    def __init__(self, parent, app, account: dict):
+        self.app = app
+        self.account = account
+        self.colors = app.theme.colors
+        super().__init__(parent, self.colors)
+        self.pack(fill="x", padx=2, pady=3)
+        self.stripe = tk.Frame(self, bg=self.colors["panel"], width=3)
+        self.stripe.pack(side="left", fill="y")
+        self.check_var = tk.BooleanVar(value=account["id"] in app.selected_ids)
+        self.check = tk.Checkbutton(
+            self, variable=self.check_var, command=self._toggle,
+            bg=self.colors["panel"], activebackground=self.colors["panel"],
+            selectcolor=self.colors["input"], fg=self.colors["text"],
+            highlightthickness=0, borderwidth=0, cursor="hand2",
+        )
+        self.check.pack(side="left", padx=(5, 1), pady=6)
+        self.avatar = tk.Label(
+            self, text=self._initials(account), width=3, height=1,
+            bg=self.colors["panel_alt"], fg=self.colors["accent"],
+            font=("Segoe UI", 11, "bold"),
+        )
+        self.avatar.pack(side="left", padx=6, pady=6)
+        info = tk.Frame(self, bg=self.colors["panel"])
+        info.pack(side="left", fill="x", expand=True, padx=2)
+        self.info = info
+        self.name_label = tk.Label(info, bg=self.colors["panel"], fg=self.colors["text"],
+                                   font=("Segoe UI", 9, "bold"), anchor="w")
+        self.name_label.pack(fill="x", pady=(5, 0))
+        self.sub_label = tk.Label(info, bg=self.colors["panel"], fg=self.colors["muted"],
+                                  font=("Segoe UI", 8), anchor="w")
+        self.sub_label.pack(fill="x", pady=(1, 5))
+        right = tk.Frame(self, bg=self.colors["panel"])
+        right.pack(side="right", padx=6)
+        self.right = right
+        self.status = StatusPill(right, self.colors)
+        self.status.pack(anchor="e", pady=(4, 0))
+        self.last_label = tk.Label(right, bg=self.colors["panel"], fg=self.colors["muted"],
+                                   font=("Segoe UI", 8), anchor="e")
+        self.last_label.pack(anchor="e")
+        buttons = tk.Frame(right, bg=self.colors["panel"])
+        buttons.pack(anchor="e", pady=(2, 4))
+        self.buttons = buttons
+        self.launch_btn = ModernButton(buttons, "Launch", lambda: app.launch_accounts([self.account]),
+                                       self.colors, "success", True)
+        self.launch_btn.pack(side="left", padx=(0, 5))
+        self.menu_btn = ModernButton(buttons, "...", self.show_menu, self.colors, "panel", True)
+        self.menu_btn.pack(side="left")
+        # Account names, IDs, initials and timestamps are data, not catalog keys.
+        # Static fragments such as "No username"/"Never" are translated in update().
+        for widget in (self.avatar, self.name_label, self.sub_label, self.last_label):
+            widget._ram_i18n_skip = True
+        for widget in (self, self.avatar, info, self.name_label, self.sub_label,
+                       self.status, self.last_label):
+            widget.bind("<Button-1>", self._focus, add="+")
+        self.update(account)
+
+    @staticmethod
+    def _initials(account: dict) -> str:
+        name = account.get("username") or account_display_name(account) or "?"
+        parts = [part for part in name.replace("_", " ").split() if part]
+        return "".join(part[0] for part in parts[:2]).upper() or "?"
+
+    def _focus(self, _event=None) -> None:
+        self.app.focus_account(self.account["id"])
+
+    def _toggle(self) -> None:
+        self.app.focus_account(self.account["id"])
+        self.app.toggle_select(self.account["id"], self.check_var.get())
+
+    def show_menu(self) -> None:
+        self.app.focus_account(self.account["id"])
+        menu = tk.Menu(self, tearoff=0, bg=self.colors["panel"], fg=self.colors["text"],
+                       activebackground=self.colors["accent"],
+                       activeforeground=self.colors["on_accent"], borderwidth=1,
+                       relief="flat", font=("Segoe UI", 9))
+        menu.add_command(label=self.app.tr("Check session"), command=lambda: self.app.check_accounts([self.account]))
+        menu.add_command(label=self.app.tr("Launch"), command=lambda: self.app.launch_accounts([self.account]))
+        menu.add_separator()
+        menu.add_command(label=self.app.tr("Relink with Web login"), command=lambda: self.app.open_web_login("relink", self.account))
+        menu.add_command(label=self.app.tr("Paste new cookie"), command=lambda: self.app.open_add_dialog("relink", self.account))
+        menu.add_command(label=self.app.tr("Renew current session"), command=lambda: self.app.refresh_account(self.account))
+        menu.add_command(label=self.app.tr("Copy user ID"), command=lambda: self.app.copy_to_clipboard(str(self.account.get("user_id") or "")))
+        menu.add_separator()
+        menu.add_command(label=self.app.tr("Remove account"), command=lambda: self.app.delete_account(self.account))
+        try:
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        finally:
+            menu.grab_release()
+
+    def update(self, account: dict) -> None:
+        self.account = account
+        account_id = account["id"]
+        self.check_var.set(account_id in self.app.selected_ids)
+        name = account_display_name(account)
+        self.name_label.configure(text=name)
+        username = account.get("username") or self.app.tr("No username")
+        uid = account.get("user_id") or "?"
+        self.sub_label.configure(text=f"@{username}   •   ID {uid}")
+        stage = self.app.busy_stages.get(account_id)
+        status = account.get("status", "unknown")
+        error = account.get("last_error", "")
+        if stage:
+            labels = {
+                "queued": ("Queued", "muted"), "checking": ("Checking", "accent"),
+                "validating": ("Validating", "accent"), "refreshing": ("Refreshing", "purple"),
+                "refresh_validate": ("Validating renewal", "accent"),
+                "ticket": ("Getting ticket", "accent"), "launching": ("Launching", "green"),
+            }
+            text, color = labels.get(stage, (stage.title(), "accent"))
+        elif status == "valid":
+            text, color = ("Valid", "green")
+            if error:
+                text, color = ("Valid · last known", "amber")
+        elif status == "expired":
+            text, color = ("Expired", "red")
+        else:
+            text, color = ("Not checked", "muted")
+            if error:
+                text, color = ("Check failed", "amber")
+        self.status.set(text, self.colors.get(color, self.colors["muted"]))
+        last_check = account.get("last_check", "")
+        self.last_label.configure(
+            text=format_timestamp(last_check) if last_check else self.app.tr("Never"),
+        )
+        busy = account_id in self.app.busy_stages or self.app.store.read_only
+        self.launch_btn.configure(state="disabled" if busy else "normal")
+        focused = self.app.focused_id == account_id
+        selected = account_id in self.app.selected_ids
+        self.configure(highlightbackground=self.colors["accent"] if focused else self.colors["border"])
+        self.stripe.configure(bg=self.colors["accent"] if selected or focused else self.colors["panel"])
+        photo = self.app.avatar_photo(account)
+        if photo is not None:
+            self.avatar.configure(image=photo, text="")
+        else:
+            self.avatar.configure(image="", text=self._initials(account))
+        self.app.localize_tree(self)
+
+    def set_colors(self, colors: dict, border: str | None = None) -> None:
+        self.colors = colors
+        super().set_colors(colors, border)
+        for widget in (self.stripe, self.info, self.right, self.buttons):
+            widget.configure(bg=colors["panel"])
+        self.check.configure(bg=colors["panel"], activebackground=colors["panel"],
+                             selectcolor=colors["input"], fg=colors["text"])
+        self.avatar.configure(bg=colors["panel_alt"], fg=colors["accent"])
+        self.name_label.configure(bg=colors["panel"], fg=colors["text"])
+        self.sub_label.configure(bg=colors["panel"], fg=colors["muted"])
+        self.last_label.configure(bg=colors["panel"], fg=colors["muted"])
+        self.status.set_colors(colors)
+        self.launch_btn.set_colors(colors)
+        self.menu_btn.set_colors(colors)
+        self.update(self.account)
