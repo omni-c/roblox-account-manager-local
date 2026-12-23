@@ -150,13 +150,13 @@ target\release\ram-core.exe --info
 ```
 
 Measured on run
-[51355656548](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355656548):
+[51363847994](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51363847994):
 
 | Check | Result |
 | --- | --- |
-| `cargo test` | 79 passed, 0 failed |
+| `cargo test` | 80 passed, 0 failed |
 | `cargo clippy --all-targets` | no warnings |
-| `ram-core.exe` (release, stripped, LTO) | 1,565,184 bytes |
+| `ram-core.exe` (release, stripped, LTO) | 1,566,208 bytes |
 | `--info` | reports DPAPI available, resolves the data folder and page folder |
 | DPAPI round trip in a test | `CryptProtectData` → `CryptUnprotectData` returns the original cookie |
 

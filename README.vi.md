@@ -129,8 +129,8 @@ Thư mục `rust/` là bản Rust của phần đứng sau cửa sổ: lưu tài
 tra cookie, danh sách phiên, tuỳ chọn, và đúng cầu nối `/api/state` +
 `/api/action` — dùng chung một giao diện HTML/CSS/JS. **Đây không phải file bạn
 tải về**: phần mở game, Web login và re-login vẫn chỉ có trong bản Python, nên
-EXE phát hành không đổi. Trên `windows-latest` nó build được, qua 79 test và tạo
-ra file 1.565.184 byte; xem [docs/RUST_CORE.md](docs/RUST_CORE.md) để biết hợp
+EXE phát hành không đổi. Trên `windows-latest` nó build được, qua 80 test và tạo
+ra file 1.566.208 byte; xem [docs/RUST_CORE.md](docs/RUST_CORE.md) để biết hợp
 đồng dữ liệu và giới hạn thật của con số đó.
 
 ## Mục Phiên chạy — xem cái gì đang mở

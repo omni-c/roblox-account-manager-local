@@ -129,8 +129,8 @@ session maintenance and rotated-cookie persistence are still Tk-only — start w
 store, DPAPI protection, cookie checks, sessions, preferences and the same
 `/api/state` + `/api/action` bridge — serving the same page. It is **not** what
 you download: launching a client, Web login and re-login are still Python-only,
-so the published EXE is unchanged. On `windows-latest` it builds, passes 79
-tests and produces a 1,565,184-byte binary; see
+so the published EXE is unchanged. On `windows-latest` it builds, passes 80
+tests and produces a 1,566,208-byte binary; see
 [docs/RUST_CORE.md](docs/RUST_CORE.md) for the contract and the honest limits of
 that number.
 

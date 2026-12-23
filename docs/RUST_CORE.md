@@ -87,7 +87,7 @@ Then:
 
 | Command | What it does |
 | --- | --- |
-| `cargo test` | the 79 tests, including the DPAPI round trip |
+| `cargo test` | the 80 tests, including the DPAPI round trip |
 | `cargo run --release -- --info` | prints the data folder, the page folder, DPAPI status |
 | `cargo run --release` | starts the bridge and prints the page URL with its token |
 | `cargo run --release -- --dev-insecure` | non-Windows only |
@@ -152,13 +152,13 @@ implements but cannot complete answer `{"ok": false, "error": "…"}`.
 ## What CI has actually measured
 
 The `Rust core` job on `windows-latest` (run
-[51355656548](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355656548))
+[51363847994](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51363847994))
 reported:
 
 | Measurement | Value |
 | --- | --- |
-| `cargo test` | **79 passed, 0 failed** (59 unit + 3 CLI + 8 bridge + 5 file format + 4 page parity) |
-| `cargo build --release` | `ram-core.exe` = **1,565,184 bytes** (1.49 MB) |
+| `cargo test` | **80 passed, 0 failed** (59 unit + 4 CLI + 8 bridge + 5 file format + 4 page parity) |
+| `cargo build --release` | `ram-core.exe` = **1,566,208 bytes** (1.49 MB) |
 | `ram-core --info` on Windows | reports DPAPI as available |
 | DPAPI round trip | `CryptProtectData` → `CryptUnprotectData` passes on a normal Windows user account |
 
