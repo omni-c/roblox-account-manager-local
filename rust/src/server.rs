@@ -271,7 +271,7 @@ impl Server {
     }
 
     fn handle_connection(&self, stream: TcpStream) -> std::io::Result<()> {
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
         let mut writer = stream.try_clone()?;
         let mut reader = BufReader::new(stream);
 
@@ -312,7 +312,15 @@ impl Server {
         }
         let mut body = vec![0u8; length];
         if length > 0 {
-            reader.read_exact(&mut body)?;
+            // A client that promises more than it sends must not hold the thread
+            // until the read timeout: answer and close.
+            if reader.read_exact(&mut body).is_err() {
+                return write_response(
+                    &mut writer,
+                    &Response::text(400, "Truncated body"),
+                    false,
+                );
+            }
         }
 
         let response = self.handle(&method, &target, &headers, &body);

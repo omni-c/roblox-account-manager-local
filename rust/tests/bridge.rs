@@ -63,6 +63,9 @@ impl Harness {
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         stream.write_all(raw).expect("write");
         stream.flush().unwrap();
+        // Half-close, so the server never waits for a body the client promised
+        // and did not send.
+        let _ = stream.shutdown(std::net::Shutdown::Write);
         let mut buffer = Vec::new();
         let _ = stream.read_to_end(&mut buffer);
         Reply::parse(&buffer)
@@ -217,12 +220,21 @@ fn bad_actions_and_bad_bodies_are_answered_precisely() {
     assert_eq!(harness.post("not json", TOKEN).status, 400);
     assert_eq!(harness.post(r#"{"action":"refresh_sessions"}"#, "wrong").status, 401);
     // A cross-origin form post is refused even with the right token.
+    let body = r#"{"action":"check_all"}"#;
     let hostile = format!(
         "POST /api/action HTTP/1.1\r\nHost: {}\r\nX-RAM-Token: {TOKEN}\r\n\
-         Origin: http://evil.example\r\nContent-Length: 25\r\n\r\n{{\"action\":\"check_all\"}}",
-        harness.address
+         Origin: http://evil.example\r\nContent-Length: {}\r\n\r\n{body}",
+        harness.address,
+        body.len()
     );
     assert_eq!(harness.send(hostile.as_bytes()).status, 403);
+    // A body that is shorter than its Content-Length is answered, not waited on.
+    let truncated = format!(
+        "POST /api/action HTTP/1.1\r\nHost: {}\r\nX-RAM-Token: {TOKEN}\r\n\
+         Content-Length: 400\r\n\r\n{{\"action\":",
+        harness.address
+    );
+    assert_eq!(harness.send(truncated.as_bytes()).status, 400);
     // A missing action name is a 404, not a crash.
     assert_eq!(harness.post("{}", TOKEN).status, 404);
 }
