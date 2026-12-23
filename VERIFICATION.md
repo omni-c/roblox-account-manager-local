@@ -53,15 +53,20 @@ throwing on every card repaint.
 | Item | Value |
 | --- | --- |
 | Version | `1.0.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
-| CI run (push) | see the Actions tab for the commit that carries tag `v1.0.0` |
-| Release run (tag) | `.github/workflows/release.yml`, triggered by `v1.0.0` |
+| Source commit | `4c189f7` |
+| CI run (push) | [51216308414](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51216308414) — success (compile, Ruff, version gate, complete suite, secret scan) |
+| CI run (tag) | [51216657261](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51216657261) — success |
+| Release run | [51216657206](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51216657206) — success, tag `v1.0.0` |
+| `RobloxAccountManager.exe` | 22,447,705 B |
+| `RAM-1.0.0-windows-x64.zip` | 22,212,310 B |
+| `RAM-1.0.0-windows-x64.exe.sha256` | 92 B |
+| `RAM-1.0.0-source.zip` | 307,848 B |
 | Local suite (Linux, no Tk display) | 250 passed, 107 skipped (Tk tests skip without a display) |
-| CI suite (Windows, real Tk) | full suite, including every Tk test |
+| CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
 
-Asset sizes are listed on the release page. The sidecar hash cannot be read back
-from the sandbox that produced these notes (`release-assets.githubusercontent.com`
-returns `EOF`), so it is not quoted here: verify a downloaded EXE against the
-`.sha256` from the same release with
+The sidecar hash cannot be read back from the sandbox that produced these notes
+(`release-assets.githubusercontent.com` returns `EOF`), so it is not quoted here:
+verify a downloaded EXE against the `.sha256` from the same release with
 `Get-FileHash .\RobloxAccountManager.exe -Algorithm SHA256`.
 
 ## Not verified here

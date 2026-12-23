@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 >
 > **Verification boundary:** this is a first public release, not a guarantee that every “Session expired” report is fixed. Automated tests use fake HTTP/Tk objects. Real Windows, WebView2/.NET, DPAPI, mutex/cookie-lock, Roblox refresh and launch behavior still require testing on a clean Windows machine with disposable accounts. See [VERIFICATION.md](VERIFICATION.md).
 
-Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
+Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md) · Publishing this repo: [docs/PUBLISHING.md](docs/PUBLISHING.md)
 
 ## What RAM does
 
