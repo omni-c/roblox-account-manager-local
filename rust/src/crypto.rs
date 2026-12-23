@@ -97,17 +97,16 @@ impl Crypto for DpapiCrypto {
     }
 }
 
-/// Development-only: base64 with the same `dev-only:` prefix the Python build
-/// uses when it is told to allow insecure storage. Refused on Windows.
+/// Development and test storage: base64 with the same `dev-only:` prefix the
+/// Python build uses when it is told to allow insecure storage.
+///
+/// This type never protects anything, so `default_crypto` refuses to choose it on
+/// Windows. It exists for tests and for a non-Windows build, where DPAPI does not
+/// exist at all.
 pub struct DevCrypto;
 
 impl Crypto for DevCrypto {
     fn protect(&self, plaintext: &str) -> Result<String, SecurityError> {
-        if cfg!(windows) {
-            return Err(SecurityError(
-                "Refusing to store a readable cookie on Windows.".into(),
-            ));
-        }
         Ok(format!("dev-only:{}", b64::encode(plaintext.as_bytes())))
     }
 
@@ -124,16 +123,20 @@ impl Crypto for DevCrypto {
     }
 }
 
+/// Pick the storage backend. On Windows this is always DPAPI, with or without
+/// `allow_insecure_dev`: a readable cookie must never be written to a Windows
+/// profile by mistake. Elsewhere, DPAPI does not exist, so the insecure backend is
+/// available only when it is asked for explicitly.
 pub fn default_crypto(allow_insecure_dev: bool) -> Box<dyn Crypto> {
     if DpapiCrypto::available() {
-        Box::new(DpapiCrypto)
-    } else if allow_insecure_dev {
-        Box::new(DevCrypto)
-    } else {
-        // Still returns a crypto object: every write will fail with a readable
-        // message instead of the app silently storing a plain cookie.
-        Box::new(DpapiCrypto)
+        return Box::new(DpapiCrypto);
     }
+    if allow_insecure_dev && !cfg!(windows) {
+        return Box::new(DevCrypto);
+    }
+    // Still returns a crypto object: every write will fail with a readable
+    // message instead of the app silently storing a plain cookie.
+    Box::new(DpapiCrypto)
 }
 
 #[cfg(windows)]
@@ -261,12 +264,10 @@ mod dpapi {
 mod tests {
     use super::*;
 
+    /// The envelope shape is what these tests are about, so they do not depend on
+    /// a machine-level DPAPI provider. The DPAPI round trip has its own test.
     fn crypto_for_tests() -> Box<dyn Crypto> {
-        if DpapiCrypto::available() {
-            Box::new(DpapiCrypto)
-        } else {
-            Box::new(DevCrypto)
-        }
+        Box::new(DevCrypto)
     }
 
     #[test]
@@ -306,5 +307,26 @@ mod tests {
         assert!(DpapiCrypto::available(), "DPAPI should work for a normal user");
         let stored = DpapiCrypto.protect("x").unwrap();
         assert!(stored.starts_with("dpapi:"));
+        assert_eq!(DpapiCrypto.unprotect(&stored).unwrap(), "x");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_build_never_picks_the_readable_backend() {
+        for allow in [false, true] {
+            let crypto = default_crypto(allow);
+            assert_eq!(
+                crypto.name(),
+                "dpapi",
+                "a Windows build must protect cookies even when allow_insecure_dev is {allow}"
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_development_build_can_opt_into_the_readable_backend() {
+        assert_eq!(default_crypto(true).name(), "dev");
+        assert_eq!(default_crypto(false).name(), "dpapi");
     }
 }

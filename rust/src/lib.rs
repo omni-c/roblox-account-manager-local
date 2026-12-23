@@ -94,15 +94,22 @@ fn next_secret(text: &str) -> Option<(usize, usize, &'static str)> {
         }
     }
     for (index, _) in text.char_indices() {
-        if !text.is_char_boundary(index) {
-            break;
-        }
-        let run = text[index..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c))
-            .count();
-        if run > 80 {
-            consider(index, index + run, "<long value hidden>");
+        let run: &str = {
+            let tail = &text[index..];
+            let length = tail
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c))
+                .count();
+            &tail[..length]
+        };
+        // A base64 blob has digits or a `+`/`/`; a run of one letter padded to
+        // look long is just text and is left visible (it gets cut by `limit`).
+        let looks_secret = run.len() > 80
+            && run
+                .chars()
+                .any(|c| c.is_ascii_digit() || c == '+' || c == '/' || c == '=');
+        if looks_secret {
+            consider(index, index + run.len(), "<long value hidden>");
             break;
         }
     }
