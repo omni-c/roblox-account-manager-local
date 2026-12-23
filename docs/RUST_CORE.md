@@ -34,24 +34,79 @@ open instead of being rewritten in private.
 - **Packaging.** No installer, no icon, no signed binary. There is nothing to
   download.
 
-## Build and run (Windows)
+## Try it without installing anything
+
+The `Rust core` job uploads a zip from every run:
+
+1. Open [Actions → CI](https://github.com/omni-c/roblox-account-manager-local/actions/workflows/ci.yml)
+   and pick the newest green run on this branch.
+2. Download the artifact **`ram-core-windows-x64`** (GitHub asks you to be signed in).
+3. Unzip, then in PowerShell in that folder:
 
 ```bat
-cd rust
-cargo test
-cargo run --release -- --info
-cargo run --release -- --dev-insecure   :: only outside Windows
+.\ram-core.exe --info
+.\ram-core.exe
 ```
 
-`cargo run --release` prints the page URL with its one-run token. Open it in a
-browser on the same machine, or point a WebView2 window at it later.
+The second command prints a URL with a one-run token. Open it in Edge or Chrome:
+that is the real 1.2.1 page, served by the Rust core. It reads the same
+`%LOCALAPPDATA%\RobloxAccountManager` profile as the Python build. Windows may
+warn about an unsigned binary; the zip is built by CI from this branch, nothing
+else.
+
+**This is not a replacement app.** It cannot launch Roblox and it has no window of
+its own — no launcher, no Web login, no re-login. `READ-ME-FIRST.txt` inside the
+zip says the same thing.
+
+## Build and run from source (Windows)
+
+The `rust/` folder exists **only on this branch**, not on `main`. Cloning the
+default branch and then `cd rust` is the first thing that goes wrong:
+
+```bat
+git clone -b arena/9ca011e2-roblox-account-manager-local https://github.com/omni-c/roblox-account-manager-local.git
+cd roblox-account-manager-local\rust
+cargo run --release
+```
+
+`cargo` is not part of Windows. Two prerequisites, both one-time:
+
+```bat
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Rustlang.Rustup -e
+```
+
+Rust on Windows links with MSVC, so the C++ build tools are required, and they are
+a few gigabytes. **Close and reopen PowerShell** afterwards (the new `cargo` is
+only on the PATH of a new shell), then check `cargo --version` before building.
+
+Rustup asks for a default toolchain the first time; press Enter to take `stable`.
+
+Then:
+
+| Command | What it does |
+| --- | --- |
+| `cargo test` | the 79 tests, including the DPAPI round trip |
+| `cargo run --release -- --info` | prints the data folder, the page folder, DPAPI status |
+| `cargo run --release` | starts the bridge and prints the page URL with its token |
+| `cargo run --release -- --dev-insecure` | non-Windows only |
+
+### If it did not work
+
+| Message | Cause |
+| --- | --- |
+| `cd : Cannot find path ...\rust because it does not exist` | the clone is on `main`; clone with `-b arena/9ca011e2-roblox-account-manager-local` |
+| `The term 'cargo' is not recognized` | Rust is not installed, or the shell predates the install; finish `winget install Rustlang.Rustup`, then reopen PowerShell |
+| `error: linker 'link.exe' not found` | the MSVC build tools are missing; install `Microsoft.VisualStudio.2022.BuildTools` with the `VCTools` workload |
+| The page shows `{"error": "Bad token"}` | the URL lost its `?t=...`; copy the whole line the program printed |
+| `Adding an account failed: DPAPI is not available` | this binary was run somewhere other than a normal Windows user session |
 
 Options:
 
 | Option | Meaning |
 | --- | --- |
 | `--data-dir <PATH>` | Where `accounts.json`/`settings.json` live. Default `%LOCALAPPDATA%\RobloxAccountManager`. |
-| `--web-root <PATH>` | The page folder. Default: this checkout's `ram_app/webui`. |
+| `--web-root <PATH>` | The page folder. Default: the `ram_app/webui` next to the binary, else this checkout's. |
 | `--port <PORT>` | Loopback port; `0` (default) asks the OS for a free one. |
 | `--token <TOKEN>` | Bridge token; random per run by default. |
 | `--allow-host <HOST>` | Also accept this `Host` header. Only for a deliberate tunnel. |

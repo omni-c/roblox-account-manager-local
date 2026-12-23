@@ -118,6 +118,50 @@ jobs:
           $exe = Get-Item target/release/ram-core.exe
           Write-Host ("ram-core.exe: {0:N0} bytes" -f $exe.Length)
           Write-Host ("::notice title=ram-core.exe::{0} bytes" -f $exe.Length)
+      - name: Package the core for testing
+        working-directory: rust
+        shell: pwsh
+        run: |
+          # A zip nobody has to install a toolchain to try. It is not a release
+          # asset and the file inside says so.
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item target/release/ram-core.exe stage/
+          # The page travels with the binary, so `ram-core.exe` alone works:
+          # it looks for ./webui next to itself.
+          Copy-Item ../ram_app/webui stage/webui -Recurse
+          $lines = @(
+            "ram-core.exe - the Rust core of Roblox Account Manager",
+            "",
+            "This is NOT the Roblox Account Manager app. It is the layer behind the",
+            "window: accounts.json + settings.json, DPAPI cookies, cookie checks,",
+            "sessions, preferences, and the local bridge that serves the page.",
+            "",
+            "It cannot launch Roblox yet, and there is no window: launch, Web login",
+            "and re-login are still Python-only. Use it to review and test the port,",
+            "not to play.",
+            "",
+            "Run:",
+            "  ram-core.exe               start the bridge and print the page URL",
+            "  ram-core.exe --info        show the data folder and DPAPI status",
+            "  ram-core.exe --help        list the options",
+            "",
+            "The page it serves is the webui folder next to this file, from the same",
+            "commit. Only static files are read from it; nothing is written there.",
+            "Data lives in",
+            "%LOCALAPPDATA%\RobloxAccountManager, the same folder the Python build uses,",
+            "so the two can be tried side by side.",
+            "",
+            "Built by .github/workflows/ci.yml on windows-latest. Not signed."
+          )
+          Set-Content -Path stage/READ-ME-FIRST.txt -Value $lines -Encoding utf8
+          Compress-Archive -Path stage/* -DestinationPath ram-core-windows-x64.zip -Force
+          Get-Item ram-core-windows-x64.zip | Select-Object Name, Length
+      - name: Upload the core for testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ram-core-windows-x64
+          path: rust/ram-core-windows-x64.zip
+          if-no-files-found: error
       - name: Startup smoke test
         working-directory: rust
         shell: pwsh
