@@ -1081,7 +1081,9 @@ mod tests {
         let urls = starter.protocol_urls.lock().unwrap().clone();
         assert_eq!(urls.len(), 1);
         assert!(urls[0].starts_with("roblox-player:1+launchmode:play+gameinfo:ticket-1"));
-        assert!(urls[0].contains("placeId=920587237"));
+        // The join URL is escaped as one `placelauncherurl:` value.
+        assert!(urls[0].contains("placelauncherurl:https%3A%2F%2Fwww.roblox.com"));
+        assert!(urls[0].contains("placeId%3D920587237"));
         assert!(app.state()["log"].as_array().unwrap().iter().any(|entry| {
             entry["text"].as_str().unwrap_or("").contains("launched via protocol")
         }));
@@ -1098,13 +1100,25 @@ mod tests {
         );
         let id = add_account(&app);
         app.action("launch", &launch_payload(&id, "12345")).unwrap();
-        wait_for(|| !app.state()["accounts"][0]["last_error"].as_str().unwrap_or("").is_empty());
+        wait_for(|| {
+            app.state()["log"]
+                .as_array()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .any(|entry| entry["text"].as_str().unwrap_or("").contains("launch failed"))
+                })
+                .unwrap_or(false)
+        });
         let state = app.state();
         assert_eq!(state["accounts"][0]["status"], "valid");
-        assert!(state["accounts"][0]["last_error"]
-            .as_str()
-            .unwrap()
-            .contains("401"));
+        // `last_error` is stored but not published to the page, so it is read here.
+        let stored = app.inner.lock().unwrap().accounts[0]
+            .get("last_error")
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
+        assert!(stored.contains("401"), "{stored}");
     }
 
     #[test]
