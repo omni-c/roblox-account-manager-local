@@ -64,3 +64,41 @@ jobs:
             Where-Object { $_.FullName -notmatch '\\(build|dist|\.git)\\' }
           $hits = Select-String -Path $files.FullName -Pattern 'AKIA[0-9A-Z]{16}', '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
           if ($hits) { $hits | Format-Table; exit 1 }
+
+  rust-core:
+    name: Rust core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile every target
+        working-directory: rust
+        run: cargo build --all-targets
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --all-targets
+      - name: Tests
+        working-directory: rust
+        run: cargo test -- --test-threads=4
+      - name: Release build
+        working-directory: rust
+        run: cargo build --release
+      - name: Record the binary size
+        working-directory: rust
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/ram-core.exe
+          Write-Host ("ram-core.exe: {0:N0} bytes" -f $exe.Length)
+      - name: Startup smoke test
+        working-directory: rust
+        shell: pwsh
+        run: |
+          $out = & target/release/ram-core.exe --info 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Host
+          if ($code -ne 0) { Write-Error "ram-core --info exited $code"; exit 1 }
+          $text = $out -join "`n"
+          foreach ($needle in @("data dir", "page folder", "cookie encryption")) {
+            if (-not $text.Contains($needle)) { Write-Error "--info is missing: $needle"; exit 1 }
+          }
+          if (-not $text.Contains("DPAPI")) { Write-Error "DPAPI should be available on Windows"; exit 1 }

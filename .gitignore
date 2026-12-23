@@ -18,6 +18,7 @@ image-search/
 build/
 dist/
 out/
+rust/target/
 *.exe
 *.zip
 *.log
