@@ -123,6 +123,17 @@ session maintenance and rotated-cookie persistence are still Tk-only — start w
 `--ui tk` for those. The bridge exposes no cookie to the page at all; see
 [docs/WEBUI.md](docs/WEBUI.md) for the security model and the exact limits.
 
+### Rust core (branch only)
+
+`rust/` is a Rust implementation of the layer behind the window — the account
+store, DPAPI protection, cookie checks, sessions, preferences and the same
+`/api/state` + `/api/action` bridge — serving the same page. It is **not** what
+you download: launching a client, Web login and re-login are still Python-only,
+so the published EXE is unchanged. On `windows-latest` it builds, passes 78
+tests and produces a 1,565,184-byte binary; see
+[docs/RUST_CORE.md](docs/RUST_CORE.md) for the contract and the honest limits of
+that number.
+
 ## Running sessions — what is open right now
 
 **Sessions** in the sidebar answers one question: which Roblox clients are running on this PC?

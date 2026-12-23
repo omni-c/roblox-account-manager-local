@@ -6,6 +6,20 @@ release; earlier internal iterations were never published and are not supported.
 Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`.
 This file describes the source, not a certification of any built binary.
 
+## Unreleased — the Rust core (branch only, no download)
+
+A second implementation of everything behind the window now lives in `rust/`:
+`accounts.json`/`settings.json` read and written byte-compatibly, DPAPI cookie
+envelopes, cookie checks, the session list, preferences, and the same loopback
+bridge (`/api/state`, `/api/action`). The page in `ram_app/webui` is served
+unchanged, so there is still one UI.
+
+It is **not** a release. Launching a client, Web login and re-login are not
+ported, so this build can manage accounts but not start a session; the published
+EXE is still the Python build. See [docs/RUST_CORE.md](docs/RUST_CORE.md) for the
+contract, the option list and the exact CI numbers (78 tests, `ram-core.exe` at
+1,565,184 bytes on `windows-latest`).
+
 ## v1.2.1 — the layout the window actually needed (2026-12-22)
 
 `v1.2.0` shipped an animated window that looked broken the moment it opened: a
