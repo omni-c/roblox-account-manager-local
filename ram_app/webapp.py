@@ -19,7 +19,7 @@ WINDOW_TITLE = "Roblox Account Manager"
 # without a single /api/state request the page is not running, and a quiet Tk
 # window beats a blank one.
 WATCHDOG_SECONDS = 20.0
-WINDOW_SIZE = (1040, 660)
+WINDOW_SIZE = (1000, 640)
 MIN_SIZE = (780, 500)
 
 

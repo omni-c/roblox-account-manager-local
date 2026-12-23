@@ -28,7 +28,7 @@ stray scrollbar. Three CSS mistakes, each now covered by a test:
 
 Also tightened for the real window: a 78 px rail with stroked icons that stay
 visible, smaller statistics cards, 38 px avatars, 54 px rows (six fit at
-1040×660), one scroll container per page with a thin scrollbar, a two-line network
+1000×640), one scroll container per page with a thin scrollbar, a two-line network
 banner, and a `max-width: 860px` pass for the 780×500 minimum.
 
 ## v1.2.0 — the animated window (2026-12-22)
@@ -43,7 +43,7 @@ Tk window is still there and still complete: `python main.py --ui tk` (or
   `opacity` only — no layout, no repaint of the list — and the Settings checkbox or
   `prefers-reduced-motion` switches all of it off.
 - **Six themes** (Midnight, Aurora, Catppuccin, Forest, Sunset, Light) with text
-  contrast asserted in the test suite, in a 1040×660 window that cannot be dragged
+  contrast asserted in the test suite, in a 1000×640 window that cannot be dragged
   below 780×500.
 - **The page cannot see a cookie.** It talks to a loopback-only HTTP bridge with a
   fresh random token per window, a `Host` check (DNS rebinding), an `Origin` check,

@@ -18,7 +18,7 @@ was three CSS mistakes, and this build fixes all three.
 
 ## What else changed
 
-Six rows now fit in the default 1040×660 window instead of three: a 78 px rail
+Six rows now fit in the default 1000×640 window instead of three: a 78 px rail
 with icons that stay visible at any size, smaller statistic cards, 38 px avatars,
 one scroll container per page with a thin scrollbar, and a layout pass for the
 780×500 minimum width.
@@ -50,7 +50,7 @@ window is untouched and still the complete one.
 **A new window.** `--ui auto` (the default) opens it when WebView2 is available;
 `--ui tk` opens the classic window; `--ui web` refuses to fall back silently.
 Six themes (Midnight, Aurora, Catppuccin, Forest, Sunset, Light), all contrast
-checked, in a 1040×660 window that cannot be dragged below 780×500.
+checked, in a 1000×640 window that cannot be dragged below 780×500.
 
 **Smooth without cheating.** Every animation touches only `transform` and
 `opacity` — nothing that forces layout — and one checkbox (or
