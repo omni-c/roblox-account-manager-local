@@ -1,6 +1,6 @@
 # Tk teardown intentionally contains unexpected cleanup failures.
 # ruff: noqa: BLE001
-"""Tk coverage for the v1.3.0 dashboard hero and the Running sessions page.
+"""Tk coverage for the dashboard hero and the Running sessions page.
 
 Roblox itself is never contacted here: the process enumeration and the
 ``terminate`` helper are patched, so these tests also run on a CI box with no
@@ -196,7 +196,7 @@ class RunningSessionsUiTests(unittest.TestCase):
     def test_no_widget_callback_errors_while_switching_pages(self):
         """A raising Tk callback only shows a dialog in the real app.
 
-        v1.4.0 shipped `Canvas.lower()` (a canvas *item* command) inside the card
+        An earlier build shipped `Canvas.lower()` (a canvas *item* command) inside the card
         redraw, which threw "wrong # args" on every <Configure> while the test
         suite stayed green because the error dialog was patched. This test fails
         instead of showing that dialog.

@@ -5,7 +5,7 @@ A tag or executable is not “release verified” merely because it builds.
 ## First public GitHub repository
 
 - Publish the **complete reviewed source tree or source ZIP**, not a diff against an internal baseline. A diff only applies to an exactly matching base tree; do not apply it to an empty repository.
-- `1.4.1` is the current source candidate; `1.1.0` and `1.0.0` are previous source versions. Internal 3.x versions are pre-public history, not earlier GitHub releases.
+- `1.0.0` is the current public release, and the only published release. Bump `ram_app/core.py:VERSION`, the CI version gate and `.github/workflows/release.yml` together, then tag `vX.Y.Z`.
 - Review the complete source and secret scan before pushing. Never include local account data, browser profiles, cookies, tokens, logs, screenshots, old executables, or internal build directories.
 - Do not attach or tag an EXE as verified until its exact hash, archive, commands, and real Windows/Roblox checks are complete.
 

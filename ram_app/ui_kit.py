@@ -431,13 +431,13 @@ __all__ = [
 ]
 
 # ---------------------------------------------------------------------------
-# "Sam" glass-blue art direction (Milkinside-style widget, v1.4.0)
+# "Sam" glass-blue art direction (Milkinside-style widget)
 #
 # Tk cannot blur, so the look is built from layered shapes: a deep navy -> royal
 # blue backdrop, big dithered "petals" that read as soft folds, and light glass
 # cards with concentric shadow rings instead of a Gaussian shadow.
 # ---------------------------------------------------------------------------
-SAM_BACKDROP = ("#01040F", "#020B60", "#13389E")
+SAM_BACKDROP = ("#02061A", "#03135A", "#0F35A8")
 SAM_CARD = "#EFF2FC"
 SAM_CARD_EDGE = "#FFFFFF"
 SAM_INK = "#050A2E"

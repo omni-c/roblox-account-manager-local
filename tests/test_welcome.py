@@ -1,6 +1,6 @@
 # Tk teardown intentionally contains unexpected cleanup failures.
 # ruff: noqa: BLE001
-"""The "Introducing RAM" welcome card — the v1.4.0 reference shot, in Tk."""
+"""The "Introducing RAM" welcome card — the reference shot, in Tk."""
 from __future__ import annotations
 
 import faulthandler

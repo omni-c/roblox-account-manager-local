@@ -1,6 +1,6 @@
 """The "Introducing RAM" welcome card.
 
-This is the v1.4.0 art direction as a single surface: a deep navy/royal-blue
+This is the app's art direction as a single surface: a deep navy/royal-blue
 backdrop with soft folded petals, and one light glass card carrying the ribbon
 mark, a short introduction, one dark pill (primary), one white pill
 (secondary), a letter-spaced micro link and a close glyph.

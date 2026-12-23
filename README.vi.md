@@ -1,6 +1,8 @@
-# Roblox Account Manager (RAM) v1.4.1 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.0.0 — Tiếng Việt
 
-Bản **source candidate hiện tại — v1.4.1**, giao diện **glass blue** theo phong cách widget *Sam* của Milkinside (nền xanh navy → royal blue với các "cánh hoa" mờ, card kính sáng, nút pill đen nhánh, nhãn chữ in hoa giãn cách) cùng thẻ chào **Giới thiệu RAM** và mục **Phiên chạy** xem tiến trình Roblox nào đang mở trên máy, bên cạnh *egress guard* + *Re-login/Launch thông minh* của v1.2.1, *Session Health* của v1.1.0 và phần tăng cứng bảo mật session, parser cookie, storage của v1.0.0, dành cho Windows x64. Bản phát hành (tag) được GitHub Actions build trên runner Windows thật: trang release có `RobloxAccountManager.exe`, file SHA-256 và source archive tương ứng. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
+**Roblox Account Manager (RAM) là app Windows miễn phí, mã nguồn mở, để quản lý nhiều tài khoản Roblox trên một máy:** giữ cookie mã hoá bằng DPAPI, kiểm tra phiên nào còn sống, đăng nhập lại mà không mất tài khoản, và mở game cho từng account — kể cả khi Roblox chỉ vào được qua VPN và IP đổi liên tục làm phiên bị "đá".
+
+App viết bằng Python + Tk, không kèm asset: tải `RobloxAccountManager.exe` từ trang release, hoặc chạy từ source. Trạng thái phiên được báo thật (`valid` / `expired` / `inconclusive`), Re-login giữ nguyên bí danh, và trang *Phiên chạy* cho biết tiến trình Roblox nào đang thật sự mở. Build thành công là bằng chứng mức mã nguồn, không phải chứng nhận Windows/Roblox cho tài khoản của bạn.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,13 +10,13 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.4.1
+## RAM làm được gì
 
-- **Giao diện "Sam" (glass blue):** trang Accounts mở đầu bằng đúng bố cục ảnh mẫu — nền navy → royal blue với các cánh hoa mờ, một card kính sáng chứa mark dải lụa, lời chào, dòng đếm và 3 nút (*Re-login expired* pill đen nhánh, *Check all* và *Sessions* pill trắng), thêm hai link chữ in hoa giãn cách tới *Session Doctor* và *Nhật ký hoạt động*; ba khối số liệu `hợp lệ / hết hạn / đang mở` nằm trên nền.
+- **Giao diện "Sam" (glass blue):** trang Accounts mở đầu bằng nền navy → royal blue với các cánh hoa mờ, card kính sáng chứa mark dải lụa, lời chào, dòng đếm, pill đen *Re-login expired*, pill trắng *Check all*, và các link chữ in hoa giãn cách tới *Sessions*, *Session Doctor*, *Nhật ký hoạt động*; ba khối số liệu `hợp lệ / hết hạn / đang mở` nằm trên nền.
 - **Thẻ chào "Giới thiệu RAM":** cùng bố cục đó dưới dạng một cửa sổ thật — không viền, kéo được, đóng bằng ✕ hoặc Esc, có *Bắt đầu* (về Accounts) và *Đăng nhập* (mở Web login) cùng link *Xem mã nguồn*. Mở lại bất cứ lúc nào bằng nút **?** trên header; thẻ **không tự bật** nên không chen ngang lúc đang kiểm tra phiên.
 - **Vẫn là Tk thuần:** card kính là canvas bo tròn với 4 lớp bóng, cánh hoa là oval stipple, mark vẽ bằng line smooth. Không cần Pillow, không kèm ảnh, không thêm dependency; theme cũ giữ nguyên bố cục, chỉ đổi màu.
 - **Mục Phiên chạy (mới)** trong sidebar: liệt kê tiến trình Roblox đang chạy trên máy — PID, tên file (`RobloxPlayerBeta.exe`), thời gian chạy và RAM — khớp với tài khoản qua `last_pid` đã lưu, kèm nút *Kiểm tra phiên* cho tài khoản khớp và *Kết thúc* (có xác nhận) để đóng một hoặc tất cả tiến trình. Tiến trình đang chạy **không** chứng minh cookie còn hiệu lực; app nói rõ điều đó và *Kiểm tra phiên* mới là bước hỏi Roblox.
-- **7 theme có sẵn (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* là mặc định cho cài mới; máy đang để `midnight`/`aurora` được chuyển sang Sam một lần (`ui_rev` trong `settings.json`) và nút đổi theme vẫn quay lại được.
+- **7 theme có sẵn (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* là mặc định; nút đổi theme trên header xoay vòng cả 7 theme cùng theme JSON của bạn.
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
 - Backup dùng snapshot đã bảo vệ rõ ràng hoặc bỏ qua khi main không hợp lệ; legacy cookie/metadata được migrate sang DPAPI, unknown account field được giữ nguyên, và backup legacy dùng để recovery được mã hoá trước khi sử dụng. Main hợp lệ nhưng không thể bảo vệ sẽ mở read-only thay vì âm thầm khôi phục backup cũ.
@@ -31,6 +33,19 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - **Automatic maintenance `/v1` mặc định TẮT** với cài đặt mới/thiếu khóa; lựa chọn bật rõ ràng trước đó vẫn được giữ.
 - Sửa lỗi khôi phục vị trí cuộn của Details sau khi Tk rebuild canvas.
 
+## Dành cho ai, và những câu người ta thật sự tìm
+
+- **“Roblox bị session expired sau khi bật/tắt VPN”** — Roblox gắn phiên với IP đã tạo ra nó; app phát hiện mạng đổi, ngừng tự refresh để không "đá" phiên, và cho Re-login một nút. [Chi tiết](#sự-cố-session-expired-khi-bậttắt-vpn-hoặc-đổi-mạng).
+- **“Quản lý nhiều tài khoản Roblox trên một máy”** — một danh sách, cookie riêng từng account, mở nhiều instance, không phải chuyển qua lại trình duyệt.
+- **“Roblox account manager cho Windows”** — một file `RobloxAccountManager.exe`, không installer, không cloud, dữ liệu nằm trong `%LOCALAPPDATA%\RobloxAccountManager\`.
+- **“Kiểm tra cookie Roblox còn sống không”** — *Check* hỏi Roblox bằng đúng cookie đã lưu và trả về `valid` / `expired` / `inconclusive`, không đoán.
+- **“Tiến trình Roblox nào đang dùng tài khoản của tôi?”** — trang *Phiên chạy* liệt kê `RobloxPlayerBeta.exe` đang mở kèm PID, thời gian chạy, RAM và account khớp qua `last_pid`.
+- **“Ở Việt Nam phải dùng VPN mới vào Roblox”** — app được làm cho đúng tình huống đó: một exit cố định, mã `net <code>` hiển thị, và Re-login thay vì Launch mù. [Hướng dẫn](#bắt-buộc-phải-dùng-vpn-mới-vào-được-roblox-ví-dụ-ở-việt-nam).
+
+**Từ khoá:** quản lý tài khoản Roblox · nhiều tài khoản Roblox một máy · kiểm tra cookie Roblox ·
+session Roblox hết hạn · mở nhiều Roblox cùng lúc · Roblox launcher Windows · app Python Tkinter ·
+mã hoá cookie DPAPI · VPN và Roblox.
+
 ## Cảnh báo session
 
 | Trạng thái | Ý nghĩa |
@@ -46,7 +61,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - Chỉ replacement được validate chính xác mới được DPAPI-lưu tự động. Add/Import có opt-in lưu unverified riêng, nhưng không override rejection chính thức.
 - RAM **không** cung cấp VPN/proxy/giả IP hoặc cách vượt region/age/security control của Roblox. Người dùng tại Việt Nam cần tuân theo Terms và kênh Roblox-VNG chính thức hiện hành.
 
-## Sự cố “Session expired” khi bật/tắt VPN hoặc đổi mạng (v1.1.0+)
+## Sự cố “Session expired” khi bật/tắt VPN hoặc đổi mạng
 
 Đây là hành vi **phía Roblox**, không phải lỗi hiển thị của app:
 
@@ -75,7 +90,7 @@ Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến 
 
 ## Ngôn ngữ thiết kế
 
-v1.4.1 theo ảnh mẫu *Sam* (Milkinside): **xanh đậm, kính, một nút pill đen**.
+v1.0.0 theo ảnh mẫu *Sam* (Milkinside): **xanh đậm, kính, một nút pill đen**.
 
 | Thành phần | Cách làm trong Tk |
 | --- | --- |
@@ -150,7 +165,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.4.1`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.0.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

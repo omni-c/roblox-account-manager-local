@@ -561,7 +561,7 @@ DIALOG_TRANSLATIONS = {
     },
 }
 
-# Session-health vocabulary (v1.1.0).  Source strings double as keys; long
+# Session-health vocabulary.  Source strings double as keys; long
 # advice is translated where it is most useful and falls back to English.
 EN.update({
     "Last verified: {value}": "Last verified: {value}",
@@ -777,7 +777,7 @@ SESSION_TRANSLATIONS = {
     },
 }
 
-# Running-sessions vocabulary (v1.3.0).  Process names, PIDs and account names
+# Running-sessions vocabulary.  Process names, PIDs and account names
 # are data and never pass through the translator.
 EN.update({
     "{count} accounts": "{count} accounts",
@@ -884,7 +884,7 @@ RUNNING_TRANSLATIONS = {
     },
 }
 
-# Welcome card + hero stat vocabulary (v1.4.0).
+# Welcome card + hero vocabulary.
 EN.update({
     "valid": "valid",
         "expired": "expired",

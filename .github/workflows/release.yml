@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish (must match ram_app/core.py, e.g. 1.2.0)"
+        description: "Version to publish (must match ram_app/core.py, e.g. 1.0.0)"
         required: true
 
 permissions:

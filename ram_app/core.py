@@ -46,7 +46,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.4.1"
+VERSION = "1.0.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -525,12 +525,12 @@ class AccountStore:
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)
         # Redesign migration, once per generation:
-        #   ui_rev 1 (v1.3.0) — untouched "midnight" installs move to "aurora".
-        #   ui_rev 2 (v1.4.1) — "aurora"/"midnight" installs move to "sam".
-        #   ui_rev 3 (v1.4.1) — every built-in theme moves to "sam" once: the
-        #     glass-blue redesign is the point of 1.4.x, and a saved "sunset"
-        #     would otherwise hide it. Custom themes are never touched. After
-        #     this generation a theme choice sticks for good.
+        #   ui_rev 1 — untouched "midnight" installs move to "aurora".
+        #   ui_rev 2 — "aurora"/"midnight" installs move to "sam".
+        #   ui_rev 3 — every built-in theme moves to "sam" once: the glass-blue
+        #     redesign is the point, and a saved "sunset" would otherwise hide
+        #     it. Custom themes are never touched. After this generation a
+        #     theme choice sticks for good.
         try:
             ui_rev = int(settings.get("ui_rev", 0))
         except (TypeError, ValueError):

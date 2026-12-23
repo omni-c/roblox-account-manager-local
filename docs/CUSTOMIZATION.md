@@ -4,7 +4,7 @@ RAM customization is **data-only**. Theme JSON and PNG files are never evaluated
 
 ## Built-in themes
 
-`sam`, `aurora`, `midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes. **Sam** is the default for a fresh install: near-black navy type on white glass cards, royal-blue accent, periwinkle canvas — the palette the v1.4.0 glass-blue dashboard was drawn for. An untouched install is migrated to it once (`ui_rev` in `settings.json`).
+`sam`, `aurora`, `midnight`, `catppuccin`, `light`, `forest`, and `sunset` are included. The header **Theme** button cycles through built-in, JSON, and runtime-registered themes. **Sam** is the default for a fresh install: near-black navy type on white glass cards, royal-blue accent, periwinkle canvas — the palette the glass-blue dashboard was drawn for. An untouched install is migrated to it once (`ui_rev` in `settings.json`).
 
 The dashboard layout (pill navigation, gradient hero, rounded cards) is the same in every theme. The only theme-specific part is the hero gradient, chosen by `ram_app.theme.theme_gradient(name)`:
 
@@ -102,7 +102,7 @@ app.apply_settings()
 
 ## UI kit (source API)
 
-`ram_app/ui_kit.py` holds the drawing helpers the v1.3.0 layout is built from. They are plain Tk and need no Pillow, image files, or extra dependencies:
+`ram_app/ui_kit.py` holds the drawing helpers the dashboard layout is built from. They are plain Tk and need no Pillow, image files, or extra dependencies:
 
 | Helper | What it does |
 | --- | --- |
@@ -110,7 +110,7 @@ app.apply_settings()
 | `RoundCard(parent, colors, radius=..., pad=...)` | Rounded surface with a normal `Frame` in `.body`, so ordinary widgets size the card. |
 | `PillButton(parent, text, command, colors, kind, small, background=...)` | Pill-shaped button drawn on a canvas; supports the used Button API (`configure`/`config`, `cget("text")`, `invoke`, `state`, `set_colors`) and `localize(translator)` so a language switch retranslates the drawn label. |
 | `mix`, `gradient_color`, `rounded_points`, `hex_to_rgb` | Colour and geometry helpers; out-of-range ratios and radii are clamped instead of raising. |
-| `paint_backdrop(canvas, w, h)` | The navy → royal-blue backdrop with dithered petals and rim arcs (v1.4.0 "Sam" look). |
+| `paint_backdrop(canvas, w, h)` | The navy → royal-blue backdrop with dithered petals and rim arcs (the "Sam" look). |
 | `GlassCard(parent, radius, pad, width, height)` | Light glass surface with four stacked shadow polygons and a normal `.body` Frame. |
 | `PillButton(..., kind="ink"\|"glass", caps=True)` | The near-black primary and white secondary pills of the reference; `caps` letter-spaces the drawn label while `cget("text")` keeps the plain string. |
 | `draw_logo_mark(canvas, cx, cy, size)` | The ribbon mark, three smoothed lines with a shadow offset. |

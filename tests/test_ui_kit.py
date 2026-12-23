@@ -1,5 +1,5 @@
 # ruff: noqa: BLE001
-"""Geometry/paint helpers behind the v1.3.0 rounded, gradientless-image UI."""
+"""Geometry/paint helpers behind the glass-blue, image-free UI."""
 from __future__ import annotations
 
 import os

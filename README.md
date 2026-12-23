@@ -1,22 +1,24 @@
-# Roblox Account Manager (RAM) v1.4.1
+# Roblox Account Manager (RAM) v1.0.0
 
-**Current source candidate — v1.4.1 — a "glass blue" dashboard in the style of the Milkinside *Sam* widget (deep blue petal backdrop, light glass cards, dark pill CTAs, letter-spaced micro labels) with an *Introducing RAM* welcome card, plus the Running sessions page, on top of the v1.2.1 egress guard and the v1.1.0 Session Health work, targeting Windows x64.** Tagged releases are built by GitHub Actions on a real Windows runner: the release page carries `RobloxAccountManager.exe`, its SHA-256 sidecar and the matching source archive. A build is code-level evidence, not Windows/Roblox certification of your account.
+**Roblox Account Manager (RAM) is a free, open-source Windows app to manage multiple Roblox accounts on one PC:** keep every cookie encrypted with Windows DPAPI, check which sessions still work, sign in again without losing the account, and launch the game for any account — including when Roblox only works through a VPN and a changed IP keeps ending your session.
+
+It is plain Python + Tk with no bundled assets: download `RobloxAccountManager.exe` from the release page, or run the source. Session checks are honest (`valid` / `expired` / `inconclusive`), Re-login keeps your alias, and the *Running sessions* page shows which Roblox clients are actually open. A build is code-level evidence, not Windows/Roblox certification of your account.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
 > **Important:** RAM is an independent third-party tool and is not affiliated with Roblox Corporation or VNGGames. A cookie is equivalent to a password. Never publish it, send it to another person, or attach it to an issue/log. Follow Roblox's Terms of Use and applicable local rules.
 >
-> **Verification boundary:** this is a candidate, not a guarantee that every “Session expired” report is fixed. Automated tests use fake HTTP/Tk objects. Real Windows, WebView2/.NET, DPAPI, mutex/cookie-lock, Roblox refresh and launch behavior still require testing on a clean Windows machine with disposable accounts. See [VERIFICATION.md](VERIFICATION.md).
+> **Verification boundary:** this is a first public release, not a guarantee that every “Session expired” report is fixed. Automated tests use fake HTTP/Tk objects. Real Windows, WebView2/.NET, DPAPI, mutex/cookie-lock, Roblox refresh and launch behavior still require testing on a clean Windows machine with disposable accounts. See [VERIFICATION.md](VERIFICATION.md).
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.4.1
+## What RAM does
 
-- **"Sam"-style glass blue design:** the Accounts page now opens on the reference composition — a deep navy → royal-blue backdrop with soft folded petals, and a light glass card carrying the ribbon mark, a greeting, live counters and three actions (*Re-login expired* in a near-black pill, *Check all* and *Sessions* in white glass pills), with letter-spaced micro links to *Session Doctor* and the *Activity log*. Live stat blocks (`valid / expired / open`) sit on the backdrop.
+- **"Sam"-style glass blue design:** the Accounts page opens on a deep navy → royal-blue backdrop with soft folded petals, and a light glass card carrying the ribbon mark, a greeting, live counters, a near-black *Re-login expired* pill, a white *Check all* pill, and letter-spaced micro links to *Sessions*, *Session Doctor* and the *Activity log*. Live stat blocks (`valid / expired / open`) sit on the backdrop.
 - **Introducing RAM welcome card:** the same composition as a real window — frameless, draggable, closes with ✕ or Esc, and offers *Get started* (back to Accounts) and *Sign in* (opens the Web login flow) plus a *Visit the repo* link. Reopen it any time from the **?** button in the header; it is not auto-shown, so it never interrupts a session check.
 - **Everything is still plain Tk:** the glass card is a canvas-painted rounded surface with layered shadow rings, the petals are dithered ovals, and the mark is drawn with smoothed lines. No Pillow, no bundled imagery, no new dependency; older themes keep the layout and simply swap the palette.
 - **Running sessions** (new sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
-- **Seven built-in themes (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* is the default for a fresh install; an untouched `midnight`/`aurora` install is moved to Sam once (`ui_rev` in `settings.json`) and the theme button still cycles back.
+- **Seven built-in themes (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* is the default; the header theme button cycles through all of them plus your JSON themes.
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
 - **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
@@ -35,6 +37,19 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - **Automatic `/v1` session maintenance is now opt-in (OFF by default for new/missing settings).** An explicit existing opt-in is preserved.
 - More robust details-scroll restoration after rebuilding a Tk canvas.
 - GitHub-oriented CI, security/contributing docs, release checklist, clean-source packaging, and reproducible test commands.
+
+## Who it is for, and the questions people actually search for
+
+- **“Roblox session expired after turning VPN off/on”** — Roblox binds a session to the IP that created it; this app detects the change, stops automatic refresh from provoking a revocation, and gives you a one-click Re-login. [Details](#session-expired-after-switching-vpn-or-network).
+- **“How to manage multiple Roblox accounts on one PC”** — one list, per-account cookies, multi-instance launch, no browser juggling.
+- **“Roblox account manager for Windows”** — a single `RobloxAccountManager.exe`, no installer, no account cloud, data stays in `%LOCALAPPDATA%\RobloxAccountManager\`.
+- **“How to check if a Roblox cookie is still valid”** — *Check* asks Roblox for the exact stored cookie and reports `valid`, `expired` or `inconclusive` instead of guessing.
+- **“Which Roblox client is using my account?”** — the *Running sessions* page lists the open `RobloxPlayerBeta.exe` processes with PID, uptime and RAM, matched to an account through its recorded `last_pid`.
+- **“Roblox needs a VPN in my country”** — the app is built for that setup: one fixed exit, a visible `net <code>`, and Re-login instead of blind launches. [Guide](#when-a-vpn-is-mandatory-to-reach-roblox).
+
+**Topics:** roblox account manager · multiple Roblox accounts · Roblox cookie manager ·
+Roblox session checker · Roblox multi-instance · Roblox launcher for Windows ·
+Python Tkinter desktop app · DPAPI cookie encryption · VPN-stable Roblox sessions.
 
 ## Session safety — read before enabling refresh
 
@@ -55,7 +70,7 @@ RAM distinguishes three states:
 
 The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verification, or Roblox security-control bypass functionality. Users in Vietnam should consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
 
-## “Session expired” after switching VPN or network (v1.1.0+)
+## “Session expired” after switching VPN or network
 
 Roblox binds a login session to the IP address that created it. Turning a VPN or proxy off/on, switching Wi-Fi/hotspot, or a new ISP address changes that IP, and Roblox can end the session on the next request (usually `401` from `users.roblox.com/v1/users/authenticated`). Once Roblox has ended a session, **no client can revive it** — `/v1` refresh and `/v2` renewal included. Signing in again on the network you will keep using is the only fix.
 
@@ -74,7 +89,7 @@ The fingerprint is read from the local routing table only (a UDP `connect()` sen
 
 ## The design language
 
-v1.4.1 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
+v1.0.0 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
 
 | Piece | How it is made in Tk |
 | --- | --- |
@@ -121,13 +136,13 @@ The app supports this directly: a changed network triggers *Yes = sign in again 
 
 **Download the EXE and its `.sha256` from the same release page and compare hashes before running it. Any executable supplied outside a release is unverified and is not Windows/Roblox-certified by this document.**
 
-1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
+1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before replacing anything.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
 3. Start the reviewed source with `python main.py`. New installations start with automatic maintenance **OFF**.
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-Releases are produced by `.github/workflows/release.yml`, which builds on `windows-latest`, runs the same gates as CI, compares the built EXE's `--version` with the source version, and publishes the EXE, the SHA-256 sidecar, a Windows ZIP and a source archive. Follow the [release checklist](docs/RELEASE_CHECKLIST.md), run PowerShell `Get-FileHash` on the exact downloaded file, and compare it before running. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as a current version.
+Releases are produced by `.github/workflows/release.yml`, which builds on `windows-latest`, runs the same gates as CI, compares the built EXE's `--version` with the source version, and publishes the EXE, the SHA-256 sidecar, a Windows ZIP and a source archive. Follow the [release checklist](docs/RELEASE_CHECKLIST.md), run PowerShell `Get-FileHash` on the exact downloaded file, and compare it before running. Do not run an executable whose hash does not match, and do not take a build from anywhere except this repository's release page.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -179,7 +194,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.4.1
+1.0.0
 ```
 
 On Linux with a virtual display, the local source checks are:
@@ -202,7 +217,8 @@ ram_app/dialogs.py          Account/Web/Import workflows
 ram_app/settings_dialog.py  Validated public settings
 ram_app/i18n.py             Five-language catalogs and widget localization
 ram_app/theme.py            Built-in/custom theme manager + gradient stops
-ram_app/ui_kit.py           Gradient canvas, rounded cards, pill buttons
+ram_app/ui_kit.py           Gradient canvas, glass cards, pills, petals
+ram_app/welcome.py          "Introducing RAM" welcome card
 ram_app/sessions.py         Roblox process enumeration, matching, kill
 ram_app/customization.py    Data-only theme/PNG validation
 ram_app/widgets.py          Buttons, cards, scrolling, dialogs

@@ -109,7 +109,6 @@ from .ui_kit import (
     draw_logo_mark,
     paint_backdrop,
     pill_buttons,
-    rounded_points,
     tracked,
 )
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
@@ -699,7 +698,7 @@ class App(tk.Tk):
     # Hero — the "Introducing" glass card on the blue petal backdrop
     # ------------------------------------------------------------------
     def _build_hero(self) -> None:
-        self.hero = tk.Frame(self.accounts_page, bg=SAM_BACKDROP[0], height=224)
+        self.hero = tk.Frame(self.accounts_page, bg=SAM_BACKDROP[0], height=248)
         self.hero.pack(fill="x", padx=12, pady=(8, 8))
         self.hero.pack_propagate(False)
         self.hero_canvas = tk.Canvas(
@@ -709,7 +708,7 @@ class App(tk.Tk):
         self.hero_canvas.bind("<Configure>", lambda _event: self._paint_hero(self.hero_canvas))
 
         self.hero_card = GlassCard(
-            self.hero_canvas, radius=24, pad=18, width=470, height=176,
+            self.hero_canvas, radius=24, pad=18, width=452, height=208,
         )
         body = self.hero_card.body
         head = tk.Frame(body, bg=SAM_CARD)
@@ -730,20 +729,20 @@ class App(tk.Tk):
         )
         self.hero_subtitle_label.pack(anchor="w")
 
+        # Stacked, full-width pills like the reference: side by side they were
+        # clipped, and a white pill on a white card needs its own row to read.
         actions = tk.Frame(body, bg=SAM_CARD)
-        actions.pack(fill="x", pady=(10, 2))
-        # Two pills only: the reference puts one dark CTA beside one quiet
-        # control, and three letter-spaced pills overflow a 434 px card.
+        actions.pack(fill="x", pady=(8, 2))
         self.hero_relogin = PillButton(
             actions, "Re-login expired", self.relogin_expired, self.theme.colors,
-            "ink", True, background=SAM_CARD, width=196, caps=True,
+            "ink", True, background=SAM_CARD, width=380, caps=True,
         )
-        self.hero_relogin.pack(side="left")
+        self.hero_relogin.pack(fill="x", pady=(0, 6))
         self.hero_check = PillButton(
             actions, "Check all", self.check_accounts, self.theme.colors,
-            "glass", True, background=SAM_CARD, width=124, caps=True,
+            "glass", True, background=SAM_CARD, width=380, caps=True,
         )
-        self.hero_check.pack(side="left", padx=(8, 0))
+        self.hero_check.pack(fill="x")
 
         self.hero_links = tk.Canvas(
             body, height=20, bg=SAM_CARD, highlightthickness=0, bd=0,
@@ -792,26 +791,25 @@ class App(tk.Tk):
             return
         canvas.delete("all")
         paint_backdrop(canvas, width, height)
-        canvas.create_window(26, height / 2, anchor="w", window=self.hero_card)
+        canvas.create_window(24, height / 2, anchor="w", window=self.hero_card)
         stats = getattr(self, "hero_stats", ())
-        chip_width, chip_height = 232, 104
-        if not stats or width < 470 + 26 + chip_width + 40:
+        if not stats or width < 452 + 24 + 300:
             return
-        left = width - 28 - chip_width
-        top = (height - chip_height) / 2
-        # White numerals need a dark plate: the petals behind them are mid-blue.
-        canvas.create_polygon(
-            rounded_points(left, top, left + chip_width, top + chip_height, 22),
-            smooth=True, splinesteps=24, fill="#061033", outline="#1E4DC6", width=1,
+        # The backdrop is dark navy, so the numerals need no plate: only a thin
+        # rule separates them from the card.
+        base_x = width - 40 - 72 * (len(stats) - 1)
+        canvas.create_line(
+            base_x - 40, height * 0.30, base_x - 40, height * 0.70,
+            fill="#2E63C9", width=1,
         )
         for index, (label, value) in enumerate(stats):
-            x = left + 24 + index * 68
+            x = base_x + index * 72
             canvas.create_text(
-                x, top + 34, text=str(value), fill="#FFFFFF",
-                font=("Segoe UI", 19, "bold"), anchor="w",
+                x, height * 0.42, text=str(value), fill="#FFFFFF",
+                font=("Segoe UI", 21, "bold"), anchor="w",
             )
             canvas.create_text(
-                x, top + 64, text=tracked(label.upper()), fill="#9FB4E0",
+                x, height * 0.42 + 26, text=tracked(label.upper()), fill="#9FB4E0",
                 font=("Segoe UI", 7, "bold"), anchor="w",
             )
 
