@@ -142,6 +142,7 @@ jobs:
             "",
             "Run:",
             "  ram-core.exe               start the bridge and print the page URL",
+            "  ram-core.exe --open        start it and open the page in a browser",
             "  ram-core.exe --info        show the data folder and DPAPI status",
             "  ram-core.exe --help        list the options",
             "",

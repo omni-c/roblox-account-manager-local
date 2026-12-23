@@ -45,10 +45,11 @@ The `Rust core` job uploads a zip from every run:
 
 ```bat
 .\ram-core.exe --info
-.\ram-core.exe
+.\ram-core.exe --open
 ```
 
-The second command prints a URL with a one-run token. Open it in Edge or Chrome:
+`--open` starts the bridge and opens the page in your default browser. Without it,
+the program prints a URL with a one-run token; open it in Edge or Chrome:
 that is the real 1.2.1 page, served by the Rust core. It reads the same
 `%LOCALAPPDATA%\RobloxAccountManager` profile as the Python build. Windows may
 warn about an unsigned binary; the zip is built by CI from this branch, nothing
@@ -111,6 +112,7 @@ Options:
 | `--token <TOKEN>` | Bridge token; random per run by default. |
 | `--allow-host <HOST>` | Also accept this `Host` header. Only for a deliberate tunnel. |
 | `--dev-insecure` | Allow non-DPAPI cookie storage on a non-Windows machine. Ignored on Windows. |
+| `--open` | Open the page in the default browser once the bridge is listening. |
 | `--info` | Print the resolved paths and whether DPAPI is available, then exit. |
 
 ## The storage contract

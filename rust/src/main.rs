@@ -30,7 +30,8 @@ OPTIONS:
     --token <TOKEN>       Bridge token (default: random per run)
     --allow-host <HOST>   Also accept this Host header (repeatable; only for a
                           deliberate tunnel, never for a normal run)
-    --dev-insecure        Allow non-DPAPI cookie storage. Refused on Windows.
+    --dev-insecure        Allow non-DPAPI cookie storage. Ignored on Windows.
+    --open                Open the page in the default browser
     --info                Print the resolved paths and exit
     -h, --help            Print this help
 ";
@@ -42,6 +43,7 @@ struct Options {
     token: Option<String>,
     allowed_hosts: Vec<String>,
     dev_insecure: bool,
+    open: bool,
     info: bool,
 }
 
@@ -53,6 +55,7 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
         token: None,
         allowed_hosts: Vec::new(),
         dev_insecure: false,
+        open: false,
         info: false,
     };
     let mut index = 0;
@@ -78,6 +81,7 @@ fn parse_args(arguments: Vec<String>) -> Result<Options, String> {
                 }
             }
             "--dev-insecure" => options.dev_insecure = true,
+            "--open" => options.open = true,
             "--info" => options.info = true,
             "-h" | "--help" => {
                 print!("{USAGE}");
@@ -127,6 +131,35 @@ fn resolve_web_root(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     Err("could not find the page folder; pass --web-root".to_string())
 }
 
+/// How to hand a URL to the desktop, per platform. Kept separate from the spawn
+/// so it can be asserted without launching anything.
+fn browser_command(url: &str) -> (&'static str, Vec<String>) {
+    if cfg!(windows) {
+        (
+            "cmd",
+            vec![
+                "/c".to_string(),
+                "start".to_string(),
+                String::new(), // an empty title, so `start` does not eat the URL
+                url.to_string(),
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        ("open", vec![url.to_string()])
+    } else {
+        ("xdg-open", vec![url.to_string()])
+    }
+}
+
+fn open_page(url: &str) -> Result<(), String> {
+    let (program, arguments) = browser_command(url);
+    std::process::Command::new(program)
+        .args(arguments)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("could not open a browser: {error}"))
+}
+
 fn run() -> Result<(), String> {
     let options = parse_args(std::env::args().skip(1).collect())?;
     let web_root = resolve_web_root(options.web_root.clone())?;
@@ -174,7 +207,22 @@ fn run() -> Result<(), String> {
     println!("Roblox Account Manager (Rust core) {APP_VERSION}");
     println!("open: {}", server.managed_url());
     println!("data: {}", options.data_dir.display());
+    println!(
+        "note: the page is a demo of the core — launch, Web login and re-login are \
+         still Python-only"
+    );
+    if options.open {
+        if let Err(error) = open_page(&server.managed_url()) {
+            eprintln!("{error}");
+        }
+    }
     let _ = app.action("refresh_sessions", &serde_json::Map::new());
+    let count = app.state()["accounts"]
+        .as_array()
+        .map(|accounts| accounts.len())
+        .unwrap_or(0);
+    println!("accounts loaded: {count}");
+    println!("press Ctrl+C to stop");
     Arc::new(server).serve(listener);
     Ok(())
 }
@@ -211,6 +259,23 @@ mod tests {
         assert!(parse_args(args(&["--port"])).is_err());
         assert!(parse_args(args(&["--port", "not-a-number"])).is_err());
         assert!(parse_args(args(&["--nonsense"])).is_err());
+    }
+
+    #[test]
+    fn open_is_opt_in_and_asks_the_right_program() {
+        assert!(!parse_args(args(&[])).unwrap().open);
+        assert!(parse_args(args(&["--open"])).unwrap().open);
+        let (program, arguments) = browser_command("http://127.0.0.1:1/?t=x");
+        if cfg!(windows) {
+            assert_eq!(program, "cmd");
+            assert_eq!(arguments[0], "/c");
+            assert_eq!(arguments[1], "start");
+            assert_eq!(arguments[2], "");
+            assert_eq!(arguments[3], "http://127.0.0.1:1/?t=x");
+        } else {
+            assert!(program == "open" || program == "xdg-open");
+            assert_eq!(arguments, vec!["http://127.0.0.1:1/?t=x"]);
+        }
     }
 
     #[test]
