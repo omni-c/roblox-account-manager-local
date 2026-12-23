@@ -65,6 +65,8 @@ class RunningSessionsUiTests(unittest.TestCase):
         )
         self.config_patch.start()
         # Never touch the real tasklist.exe/ps of the machine running the tests.
+        # The patched value is also what a background refresh returns, so a scan
+        # that finishes after a test injected rows cannot wipe them again.
         self.lister = mock.patch("ram_app.ui.list_roblox_processes", return_value=[])
         self.lister_mock = self.lister.start()
         self.terminate = mock.patch("ram_app.ui.terminate", return_value=(True, "Ended PID"))
@@ -79,7 +81,15 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app.settings["multi_instance"] = False
         self.app.settings["launch_delay"] = 0
         self.app.multi.disable()
+        # Background scans are disabled for the whole class: `show_page` starts
+        # one, and a scan that lands after a test injected rows would wipe them
+        # again. `test_refresh_runs_in_the_background` restores the real method.
+        self.refresh_calls = []
+        self.app.refresh_sessions = self._record_refresh
         self.app.update()
+
+    def _record_refresh(self):
+        self.refresh_calls.append(True)
 
     def tearDown(self):
         self.app._closing = True
@@ -118,6 +128,12 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app.update()
         return bool(predicate())
 
+    def set_processes(self, *pids):
+        """Stage a scan result and apply it, so a late refresh agrees with it."""
+        staged = self.processes(*pids)
+        self.lister_mock.return_value = staged
+        self.app._on_sessions_loaded(list(staged))
+
     @staticmethod
     def processes(*pids):
         return [RobloxProcess(pid=pid, image="RobloxPlayerBeta.exe", memory_kb=2048)
@@ -132,6 +148,7 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.assertEqual(self.app.sessions_page.winfo_manager(), "pack")
         self.assertEqual(self.app.accounts_page.winfo_manager(), "")
         self.assertEqual(self.app.nav_sessions.kind, "primary")
+        self.assertTrue(self.refresh_calls, "opening the page should scan once")
         self.assertEqual(self.app.nav_accounts.kind, "nav")
         # Nothing to show yet: the guided empty state is visible instead of blank.
         self.assertTrue(self.app.sessions_empty.winfo_exists())
@@ -156,7 +173,7 @@ class RunningSessionsUiTests(unittest.TestCase):
         account["last_pid"] = 4242
         self.app.show_page("sessions")
         self.app.update()
-        self.app._on_sessions_loaded(self.processes(4242, 777))
+        self.set_processes(4242, 777)
         self.app.update()
 
         # Matched clients are listed first: those are the rows the user can act on.
@@ -173,17 +190,18 @@ class RunningSessionsUiTests(unittest.TestCase):
         # A refresh that returns the same PIDs must not rebuild the whole list
         # (that would steal mouse hover and scroll position every four seconds).
         before = {pid: id(card) for pid, card in self.app.session_cards.items()}
-        self.app._on_sessions_loaded(self.processes(4242, 777))
+        self.set_processes(4242, 777)
         self.app.update()
         after = {pid: id(card) for pid, card in self.app.session_cards.items()}
         self.assertEqual(before, after)
 
         # A closed client disappears on the next scan.
-        self.app._on_sessions_loaded(self.processes(4242))
+        self.set_processes(4242)
         self.app.update()
         self.assertEqual(list(self.app.session_cards), [4242])
 
     def test_refresh_runs_in_the_background(self):
+        del self.app.refresh_sessions  # the real method, not the recorder
         self.lister_mock.return_value = self.processes(5150)
         self.app.show_page("sessions")
         self.assertTrue(self.pump_until(lambda: 5150 in self.app.session_cards))
@@ -204,7 +222,7 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.app._rebuild_main_view()
         self.app.update()
         self.app.show_page("sessions")
-        self.app._on_sessions_loaded(self.processes(4242))
+        self.set_processes(4242)
         self.app.update()
         self.app._rebuild_main_view()
         self.app.update()
@@ -247,7 +265,7 @@ class RunningSessionsUiTests(unittest.TestCase):
     def test_end_all_asks_once_for_every_client(self):
         self.add_account("Main")
         self.app.show_page("sessions")
-        self.app._on_sessions_loaded(self.processes(11, 22))
+        self.set_processes(11, 22)
         with mock.patch("ram_app.ui.messagebox.askyesno", return_value=True) as ask:
             self.app.end_all_sessions()
             self.assertTrue(self.pump_until(lambda: self.terminate_mock.call_count >= 2))
