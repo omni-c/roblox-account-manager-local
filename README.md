@@ -1,4 +1,4 @@
-# Roblox Account Manager (RAM) v1.0.0
+# Roblox Account Manager (RAM)
 
 **Roblox Account Manager (RAM) is a free, open-source Windows app to manage multiple Roblox accounts on one PC:** keep every cookie encrypted with Windows DPAPI, check which sessions still work, sign in again without losing the account, and launch the game for any account — including when Roblox only works through a VPN and a changed IP keeps ending your session.
 
@@ -99,9 +99,11 @@ Tk. What is left is the composition that has to work every day:
 | Sessions page | One card per running Roblox client: PID, image, uptime, RAM, account match, *End client*. |
 | Status bar | Selected / valid / expired counts, the `net` fingerprint and the version. |
 
-Rounded cards and pills are drawn with Tk canvases (`ram_app/ui_kit.py`), the
-themes are data-only palettes, and nothing depends on a screenshot or an image
-asset.
+The window opens at 980×620 (or the screen minus margins, whichever is smaller)
+and cannot be dragged below 780×500, so it fits above a taskbar and leaves room
+for the game beside it. Rounded cards and pills are drawn with Tk canvases
+(`ram_app/ui_kit.py`), the themes are data-only palettes, and nothing depends on a
+screenshot or an image asset.
 
 ## Running sessions — what is open right now
 

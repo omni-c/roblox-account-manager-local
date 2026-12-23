@@ -25,7 +25,7 @@ class AccountRow(Card):
         self.account = account
         self.colors = app.theme.colors
         super().__init__(parent, self.colors)
-        self.pack(fill="x", padx=2, pady=3)
+        self.pack(fill="x", padx=2, pady=2)
         self.stripe = tk.Frame(self, bg=self.colors["panel"], width=3)
         self.stripe.pack(side="left", fill="y")
         self.check_var = tk.BooleanVar(value=account["id"] in app.selected_ids)
@@ -35,22 +35,22 @@ class AccountRow(Card):
             selectcolor=self.colors["input"], fg=self.colors["text"],
             highlightthickness=0, borderwidth=0, cursor="hand2",
         )
-        self.check.pack(side="left", padx=(5, 1), pady=6)
+        self.check.pack(side="left", padx=(5, 1), pady=5)
         self.avatar = tk.Label(
             self, text=self._initials(account), width=3, height=1,
             bg=self.colors["panel_alt"], fg=self.colors["accent"],
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 10, "bold"),
         )
-        self.avatar.pack(side="left", padx=6, pady=6)
+        self.avatar.pack(side="left", padx=5, pady=4)
         info = tk.Frame(self, bg=self.colors["panel"])
         info.pack(side="left", fill="x", expand=True, padx=2)
         self.info = info
         self.name_label = tk.Label(info, bg=self.colors["panel"], fg=self.colors["text"],
                                    font=("Segoe UI", 9, "bold"), anchor="w")
-        self.name_label.pack(fill="x", pady=(5, 0))
+        self.name_label.pack(fill="x", pady=(4, 0))
         self.sub_label = tk.Label(info, bg=self.colors["panel"], fg=self.colors["muted"],
                                   font=("Segoe UI", 8), anchor="w")
-        self.sub_label.pack(fill="x", pady=(1, 5))
+        self.sub_label.pack(fill="x", pady=(1, 4))
         right = tk.Frame(self, bg=self.colors["panel"])
         right.pack(side="right", padx=6)
         self.right = right
@@ -64,7 +64,7 @@ class AccountRow(Card):
                                    font=("Segoe UI", 8, "bold"), anchor="e")
         self.note_label._ram_i18n_skip = True
         buttons = tk.Frame(right, bg=self.colors["panel"])
-        buttons.pack(anchor="e", pady=(2, 4))
+        buttons.pack(anchor="e", pady=(2, 3))
         self.buttons = buttons
         self.launch_btn = ModernButton(buttons, "Launch", lambda: app.launch_accounts([self.account]),
                                        self.colors, "success", True)

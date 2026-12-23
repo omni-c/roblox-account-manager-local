@@ -1,6 +1,6 @@
-# Verification — Roblox Account Manager v1.0.0
+# Verification — Roblox Account Manager v1.1.0
 
-This document describes what has been checked for the **1.0.0** release, what the
+This document describes what has been checked for the **1.1.0** release, what the
 tests actually exercise, and what remains unproven. It is not a certification of
 any binary and it does not claim that a specific "session expired" report was
 caused by, or fixed by, this code.
@@ -26,9 +26,9 @@ builds the onefile EXE, compares the built binary's `--version` with
 | Asset | Purpose |
 | --- | --- |
 | `RobloxAccountManager.exe` | onefile Windows build |
-| `RAM-1.0.0-windows-x64.exe.sha256` | hash sidecar for that EXE |
-| `RAM-1.0.0-windows-x64.zip` | EXE + sidecar in one archive |
-| `RAM-1.0.0-source.zip` | the matching source tree |
+| `RAM-1.1.0-windows-x64.exe.sha256` | hash sidecar for that EXE |
+| `RAM-1.1.0-windows-x64.zip` | EXE + sidecar in one archive |
+| `RAM-1.1.0-source.zip` | the matching source tree |
 
 ## Coverage highlights
 
@@ -40,6 +40,7 @@ builds the onefile EXE, compares the built binary's `--version` with
 | Launch | Protocol and direct argv construction, ticket validation, retry only for transient failures, expired-mid-launch recovery, generation guards against stale callbacks. |
 | Egress | Fingerprint stability, tracker persistence, maintenance pause on change, pre-launch guard branches. |
 | Sessions page | `tasklist` CSV and `ps` parsing, quoted `"812,345 K"` memory, `RobloxStudioBeta` excluded, `last_pid` matching, `kill_command` per platform, `terminate` reporting, card reuse when the PID set is unchanged, confirmation before ending, `last_pid` cleared only after a successful end. |
+| Window | Compact geometry (980×620 default, 780×500 minimum) and dialog sizes, so the app cannot open larger than the screen it sits on. |
 | UI | Accounts toolbar and page wiring, sessions page, dialogs, pill Button-API subset and caps labels, theme cycling (including the retired-theme fallback), `localize_tree`, and a callback-error recorder that fails the suite if any Tk callback raises during a rebuild or a page switch. |
 | i18n | Every catalog covers the same core labels, placeholders always render, unknown strings are never invented, draft input survives a language switch. |
 
@@ -52,17 +53,25 @@ throwing on every card repaint.
 
 | Item | Value |
 | --- | --- |
-| Version | `1.0.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
-| Source commit | `a4fd913` (tag `v1.0.0`) |
-| CI run (push) | [51220507860](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51220507860) — success (compile, Ruff, version gate, complete suite, secret scan) |
+| Version | `1.1.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
+| Source commit | the commit behind tag `v1.1.0` |
+| CI run (push) | see the Actions tab for that commit — compile, Ruff, version gate, complete suite, secret scan |
+| CI run (tag) / release run | see the Actions tab for tag `v1.1.0` |
+| Local suite (Linux, no Tk display) | 252 passed, 101 skipped (Tk tests skip without a display) |
+| CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
+
+### Previous release: v1.0.0
+
+| Item | Value |
+| --- | --- |
+| Source commit | `a4fd913` |
+| CI run (push) | [51220507860](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51220507860) — success |
 | CI run (tag) | [51220786454](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51220786454) — success |
 | Release run | [51220786476](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51220786476) — success, tag `v1.0.0` |
 | `RobloxAccountManager.exe` | 22,432,277 B |
 | `RAM-1.0.0-windows-x64.zip` | 22,196,298 B |
 | `RAM-1.0.0-windows-x64.exe.sha256` | 92 B |
 | `RAM-1.0.0-source.zip` | 299,753 B |
-| Local suite (Linux, no Tk display) | 252 passed, 99 skipped (Tk tests skip without a display) |
-| CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
 
 The sidecar hash cannot be read back from the sandbox that produced these notes
 (`release-assets.githubusercontent.com` returns `EOF`), so it is not quoted here:

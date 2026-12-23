@@ -1,4 +1,4 @@
-# Roblox Account Manager (RAM) v1.0.0 — Tiếng Việt
+# Roblox Account Manager (RAM) — Tiếng Việt
 
 **Roblox Account Manager (RAM) là app Windows miễn phí, mã nguồn mở, để quản lý nhiều tài khoản Roblox trên một máy:** giữ cookie mã hoá bằng DPAPI, kiểm tra phiên nào còn sống, đăng nhập lại mà không mất tài khoản, và mở game cho từng account — kể cả khi Roblox chỉ vào được qua VPN và IP đổi liên tục làm phiên bị "đá".
 
@@ -100,8 +100,10 @@ cách nhanh nhất để chữ nọ đè lên chữ kia trong Tk. Thứ còn l�
 | Trang Sessions | Mỗi Roblox client đang chạy là một card: PID, tên file, thời gian chạy, RAM, tài khoản khớp, nút *End client*. |
 | Status bar | Số đã chọn / hợp lệ / hết hạn, mã `net` và số version. |
 
-Card bo tròn và pill được vẽ bằng canvas Tk (`ram_app/ui_kit.py`), theme chỉ là
-bảng màu dữ liệu, không phụ thuộc ảnh chụp hay file asset.
+Cửa sổ mở ở 980×620 (hoặc nhỏ hơn nếu màn hình nhỏ) và không thu nhỏ dưới 780×500,
+nên vừa trên màn hình có taskbar và còn chỗ cho cửa sổ game bên cạnh. Card bo tròn
+và pill được vẽ bằng canvas Tk (`ram_app/ui_kit.py`), theme chỉ là bảng màu dữ
+liệu, không phụ thuộc ảnh chụp hay file asset.
 
 ## Mục Phiên chạy — xem cái gì đang mở
 

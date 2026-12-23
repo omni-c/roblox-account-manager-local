@@ -6,6 +6,32 @@ release; earlier internal iterations were never published and are not supported.
 Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`.
 This file describes the source, not a certification of any built binary.
 
+## v1.1.0 — a window that fits (2026-12-22)
+
+**Smaller by default.** The window opens at 980×620 (or the screen minus margins,
+whichever is smaller) instead of 1120×680, and cannot be dragged below 780×500.
+The sidebar is 168 px, the details panel 232 px, the header title 14 pt, and the
+paddings, rows, status bar and dialogs were tightened to match, so the app no
+longer covers the screen it is sitting next to.
+
+### Fixes
+
+- **A theme change emptied the Running sessions page.** `_rebuild_main_view()`
+  destroyed the widgets and rebuilt them, but the rows and the summary line were
+  only filled by the next four-second scan — so the page looked empty right after
+  switching theme. The rebuild now re-renders the cached rows and their summary.
+- **The first theme before settings load was still "midnight"**, while the
+  validated default is *Aurora*; a fresh window therefore had to repaint once on
+  startup. Both now come from one constant, and an unknown saved name falls back
+  to the same palette.
+- Dialogs open at 460×400 (minimum 360×280) instead of 520×480, so they no longer
+  sit on top of the account list they are asking about.
+
+### Known limits
+
+Same as v1.0.0: no live Roblox/WebView2/DPAPI verification in CI, and the binary
+is unsigned. See `VERIFICATION.md`.
+
 ## v1.0.0 — Roblox Account Manager, first public release (2026-12-22)
 
 A local Windows app for managing **your own** Roblox accounts: keep each cookie

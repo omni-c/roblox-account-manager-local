@@ -1,12 +1,35 @@
-# Roblox Account Manager v1.0.0 — first public release
+# Roblox Account Manager v1.1.0 — smaller window, three fixes
+
+Same app as 1.0.0, now one size smaller and with the rough edges sanded off.
+
+## What changed
+
+**The window is compact.** It opens at 980×620 (screen width minus margins on a
+smaller display) and refuses to go below 780×500 — instead of 1120×680. Sidebar,
+details panel, header, paddings, list rows, status bar and dialogs shrank with it,
+so RAM can sit beside the game instead of on top of it.
+
+**Three fixes**
+
+- Switching theme no longer leaves *Running sessions* blank: the rebuild now
+  re-renders the rows it already had, instead of waiting up to four seconds.
+- The window no longer starts on an intermediate palette before applying the
+  saved one — the startup default and the validated default are the same value.
+- Add/Import/Settings dialogs are 460×400 (minimum 360×280) instead of 520×480.
+
+Nothing else changed: same storage, same session rules, same commands.
+
+---
+
+# v1.0.0 — first public release
 
 A local Windows app for managing **your own** Roblox accounts: encrypted cookies,
 honest session checks, Re-login that keeps the account, and launching the game
 without opening a browser for every alt.
 
-Download `RobloxAccountManager.exe` (or `RAM-1.0.0-windows-x64.zip`), verify it
-against `RAM-1.0.0-windows-x64.exe.sha256` from the same release, then run it.
-Source is in `RAM-1.0.0-source.zip`; the repository is the same code.
+Download `RobloxAccountManager.exe` (or `RAM-1.1.0-windows-x64.zip`), verify it
+against the `.sha256` sidecar from the same release, then run it. Source is in
+`RAM-1.1.0-source.zip`; the repository is the same code.
 
 ## What it does
 

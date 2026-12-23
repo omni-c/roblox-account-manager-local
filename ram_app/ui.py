@@ -25,6 +25,7 @@ from .account_row import AccountRow, format_timestamp
 from .browser_login import BrowserLoginManager
 from .core import (
     APP_TITLE,
+    DEFAULT_SETTINGS,
     VERSION,
     AccountStore,
     CookieError,
@@ -126,10 +127,12 @@ class App(tk.Tk):
         self.title(f"{APP_TITLE} v{VERSION}")
         screen_w = max(1, self.winfo_screenwidth())
         screen_h = max(1, self.winfo_screenheight())
-        width = max(1, min(1120, screen_w - 32))
-        height = max(1, min(680, screen_h - 72))
+        # Compact by default: the window has to fit above a taskbar on a laptop
+        # screen and still leave room for the game next to it.
+        width = max(1, min(980, screen_w - 40))
+        height = max(1, min(620, screen_h - 96))
         self.geometry(f"{width}x{height}")
-        self.minsize(min(940, width), min(600, height))
+        self.minsize(min(780, width), min(500, height))
         self._closing = False
         self._events = queue.Queue()
         self.config_dir = get_config_dir()
@@ -173,12 +176,12 @@ class App(tk.Tk):
         self._sessions_timer = None
         self._sessions_primed = False
         self.theme = ThemeManager(
-            self, self.settings.get("theme", "midnight"),
+            self, self.settings.get("theme", DEFAULT_SETTINGS["theme"]),
             custom_themes=self.custom_themes, settings=self.settings,
         )
         if self.settings.get("theme") not in self.theme.available_themes():
-            self.settings["theme"] = "midnight"
-            self.theme.apply("midnight", self.settings)
+            self.settings["theme"] = DEFAULT_SETTINGS["theme"]
+            self.theme.apply(DEFAULT_SETTINGS["theme"], self.settings)
         self._image_references = []
         self.image_warnings = []
         self.logo_photo = None
@@ -442,7 +445,7 @@ class App(tk.Tk):
     def _build_ui(self) -> None:
         c = self.theme.colors
         self.configure(bg=c["bg"])
-        self.sidebar = tk.Frame(self, bg=c["sidebar"], width=188)
+        self.sidebar = tk.Frame(self, bg=c["sidebar"], width=168)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
         self.main = tk.Frame(self, bg=c["bg"])
@@ -464,11 +467,11 @@ class App(tk.Tk):
 
     def _build_sidebar(self) -> None:
         c = self.theme.colors
-        brand = tk.Frame(self.sidebar, bg=c["sidebar"], height=64)
-        brand.pack(fill="x", padx=8, pady=(10, 6))
+        brand = tk.Frame(self.sidebar, bg=c["sidebar"], height=54)
+        brand.pack(fill="x", padx=8, pady=(8, 4))
         logo = tk.Label(brand, text="RAM", image=self.logo_photo or "",
                         bg=c["accent"], fg=c["on_accent"],
-                        font=self.theme.font(10, True), width=4, height=1)
+                        font=self.theme.font(9, True), width=3, height=1)
         if self.logo_photo:
             logo.configure(width=52, height=52, bg=c["sidebar"])
         logo.pack(side="left")
@@ -480,7 +483,7 @@ class App(tk.Tk):
                  font=("Segoe UI", 9, "bold")).pack(anchor="w")
 
         tk.Label(self.sidebar, text="WORKSPACE", bg=c["sidebar"], fg=c["muted"],
-                 font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x", padx=14, pady=(6, 3))
+                 font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x", padx=10, pady=(4, 2))
         self.nav_accounts = ModernButton(self.sidebar, "  Accounts", lambda: self.show_page("accounts"),
                                          c, "ghost", True, anchor="w")
         self.nav_accounts.pack(fill="x", padx=8, pady=1)
@@ -492,7 +495,7 @@ class App(tk.Tk):
         self.nav_activity.pack(fill="x", padx=8, pady=1)
 
         stats = tk.Frame(self.sidebar, bg=c["sidebar"])
-        stats.pack(fill="x", padx=14, pady=9)
+        stats.pack(fill="x", padx=10, pady=7)
         self.side_total = tk.Label(stats, bg=c["sidebar"], fg=c["text"], font=("Segoe UI", 8))
         self.side_total.pack(anchor="w", pady=1)
         self.side_valid = tk.Label(stats, bg=c["sidebar"], fg=c["green"], font=("Segoe UI", 8))
@@ -500,19 +503,19 @@ class App(tk.Tk):
         self.side_expired = tk.Label(stats, bg=c["sidebar"], fg=c["red"], font=("Segoe UI", 8))
         self.side_expired.pack(anchor="w", pady=1)
 
-        tk.Frame(self.sidebar, bg=c["border"], height=1).pack(fill="x", padx=12, pady=3)
+        tk.Frame(self.sidebar, bg=c["border"], height=1).pack(fill="x", padx=8, pady=3)
         self.sidebar_add = ModernButton(self.sidebar, "+  Add account", self.open_add_dialog,
                                         c, "primary", True, anchor="w")
-        self.sidebar_add.pack(fill="x", padx=10, pady=(8, 3))
+        self.sidebar_add.pack(fill="x", padx=8, pady=(6, 2))
         self.sidebar_import = ModernButton(self.sidebar, "Import cookies", self.open_import_dialog,
                                            c, "panel", True, anchor="w")
-        self.sidebar_import.pack(fill="x", padx=10, pady=3)
+        self.sidebar_import.pack(fill="x", padx=8, pady=2)
         self.sidebar_web = ModernButton(self.sidebar, "Roblox Web login", lambda: self.open_web_login(),
                                         c, "panel", True, anchor="w")
-        self.sidebar_web.pack(fill="x", padx=10, pady=3)
+        self.sidebar_web.pack(fill="x", padx=8, pady=2)
 
         bottom = tk.Frame(self.sidebar, bg=c["sidebar"])
-        bottom.pack(side="bottom", fill="x", padx=10, pady=8)
+        bottom.pack(side="bottom", fill="x", padx=8, pady=6)
         tk.Label(bottom, text="MULTI-INSTANCE", bg=c["sidebar"], fg=c["muted"],
                  font=("Segoe UI", 7, "bold"), anchor="w").pack(fill="x")
         self.multi_pill = StatusPill(bottom, c)
@@ -530,7 +533,7 @@ class App(tk.Tk):
     def _build_header(self) -> None:
         c = self.theme.colors
         self.header = tk.Frame(self.main, bg=c["bg"], height=64)
-        self.header.pack(fill="x", padx=14, pady=(8, 2))
+        self.header.pack(fill="x", padx=10, pady=(6, 2))
         self.header.pack_propagate(False)
         if self.header_photo:
             tk.Label(self.header, image=self.header_photo, bg=c["bg"]).pack(
@@ -539,7 +542,7 @@ class App(tk.Tk):
         titles = tk.Frame(self.header, bg=c["bg"])
         titles.pack(side="left", fill="y")
         self.page_title = tk.Label(titles, text="Accounts", bg=c["bg"], fg=c["text"],
-                                   font=("Segoe UI", 16, "bold"))
+                                   font=("Segoe UI", 14, "bold"))
         self.page_title.pack(anchor="w")
         self.page_subtitle = tk.Label(titles, text="Sessions and launches",
                                       bg=c["bg"], fg=c["muted"], font=("Segoe UI", 8))
@@ -547,24 +550,24 @@ class App(tk.Tk):
         controls = tk.Frame(self.header, bg=c["bg"])
         controls.pack(side="right", fill="y")
         self.search_var = tk.StringVar()
-        self.search_entry = ttk.Entry(controls, textvariable=self.search_var, width=18)
-        self.search_entry.pack(side="left", padx=(0, 6), pady=14)
+        self.search_entry = ttk.Entry(controls, textvariable=self.search_var, width=14)
+        self.search_entry.pack(side="left", padx=(0, 6), pady=10)
         self.search_var.trace_add("write", lambda *_: self.apply_filter())
         self.language_var = tk.StringVar(value=LANGUAGE_LABELS[self.translator.language])
         self.language_box = ttk.Combobox(
             controls, textvariable=self.language_var, state="readonly",
-            width=13, values=language_values(),
+            width=11, values=language_values(),
         )
-        self.language_box.pack(side="left", padx=(0, 6), pady=14)
+        self.language_box.pack(side="left", padx=(0, 6), pady=10)
         self.language_box.bind("<<ComboboxSelected>>", self._language_changed)
         theme_label = self.theme.available_themes()[self.theme.name]["label"]
         self.theme_btn = ModernButton(controls, f"Theme: {theme_label}",
                                       self.cycle_theme, c, "panel", True)
-        self.theme_btn.pack(side="left", pady=14)
+        self.theme_btn.pack(side="left", pady=10)
 
     def _build_statusbar(self) -> None:
         c = self.theme.colors
-        self.statusbar = tk.Frame(self.main, bg=c["sidebar"], height=26)
+        self.statusbar = tk.Frame(self.main, bg=c["sidebar"], height=22)
         self.statusbar.pack(side="bottom", fill="x")
         self.statusbar.pack_propagate(False)
         self.status_message = tk.Label(self.statusbar, text=self.tr("Ready"), bg=c["sidebar"],
@@ -579,9 +582,9 @@ class App(tk.Tk):
         c = self.theme.colors
         self.accounts_page = tk.Frame(self.content, bg=c["bg"])
         launch_card = Card(self.accounts_page, c)
-        launch_card.pack(fill="x", padx=12, pady=(6, 6))
+        launch_card.pack(fill="x", padx=8, pady=(4, 4))
         inner = tk.Frame(launch_card, bg=c["panel"])
-        inner.pack(fill="x", padx=10, pady=8)
+        inner.pack(fill="x", padx=8, pady=6)
         tk.Label(inner, text="LAUNCH TARGET", bg=c["panel"], fg=c["muted"],
                  font=("Segoe UI", 7, "bold")).grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 4))
         labels = ("Place ID or Roblox game URL", "Job ID (optional)", "Launch data (optional)")
@@ -625,7 +628,7 @@ class App(tk.Tk):
         except tk.TclError:
             pass
         toolbar = tk.Frame(self.accounts_page, bg=c["bg"])
-        toolbar.pack(fill="x", padx=12, pady=2)
+        toolbar.pack(fill="x", padx=8, pady=2)
         self.accounts_toolbar = toolbar
         self.select_visible_btn = ModernButton(toolbar, "Select visible", self.select_visible,
                                                c, "ghost", True)
@@ -644,10 +647,10 @@ class App(tk.Tk):
         self.visible_count_label.pack(side="right")
 
         body = tk.Frame(self.accounts_page, bg=c["bg"])
-        body.pack(fill="both", expand=True, padx=12, pady=(2, 8))
+        body.pack(fill="both", expand=True, padx=8, pady=(2, 6))
         self.list_scroll = ScrollFrame(body, c)
         self.list_scroll.pack(side="left", fill="both", expand=True)
-        self.details = Card(body, c, width=260)
+        self.details = Card(body, c, width=232)
         self.details.pack(side="right", fill="y", padx=(8, 0))
         self.details.pack_propagate(False)
         if not self.settings.get("sidebar_visible", True):
@@ -658,11 +661,11 @@ class App(tk.Tk):
         c = self.theme.colors
         self.activity_page = tk.Frame(self.content, bg=c["bg"])
         toolbar = tk.Frame(self.activity_page, bg=c["bg"])
-        toolbar.pack(fill="x", padx=16, pady=10)
+        toolbar.pack(fill="x", padx=10, pady=8)
         ModernButton(toolbar, "Export redacted log", self.export_logs, c, "panel", True).pack(side="left")
         ModernButton(toolbar, "Clear", self.clear_logs, c, "ghost", True).pack(side="left", padx=6)
         holder = tk.Frame(self.activity_page, bg=c["bg"])
-        holder.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+        holder.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         self.log_text = tk.Text(holder, wrap="word", relief="flat", state="disabled",
                                 bg=c["input"], fg=c["text"], insertbackground=c["text"],
                                 font=("Consolas", 9), highlightthickness=1,
@@ -685,7 +688,7 @@ class App(tk.Tk):
         c = self.theme.colors
         self.sessions_page = tk.Frame(self.content, bg=c["bg"])
         header = RoundCard(self.sessions_page, c, radius=20, pad=16)
-        header.pack(fill="x", padx=12, pady=(10, 8))
+        header.pack(fill="x", padx=8, pady=(6, 6))
         head = header.body
         tk.Label(
             head, text="Roblox clients on this PC", bg=c["panel"], fg=c["text"],
@@ -711,9 +714,9 @@ class App(tk.Tk):
             ),
             bg=c["bg"], fg=c["muted"], font=self.theme.font(8), anchor="w", justify="left",
         )
-        hint.pack(fill="x", padx=16, pady=(0, 6))
+        hint.pack(fill="x", padx=10, pady=(0, 4))
         self.sessions_scroll = ScrollFrame(self.sessions_page, c)
-        self.sessions_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.sessions_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.sessions_body = self.sessions_scroll.interior
         self.session_cards = {}
         self.session_signature = ()
@@ -771,15 +774,18 @@ class App(tk.Tk):
         self.sessions_summary.configure(text=self.tr("Could not list processes"))
         self.log(f"Session scan failed: {redact_text(message, 200)}", "warning")
 
-    def _on_sessions_loaded(self, processes) -> None:
-        self.session_refreshing = False
-        self.sessions_rows = match_processes(processes, self.accounts)
+    def _update_sessions_summary(self) -> None:
         summary = summarize_sessions(self.sessions_rows)
         self.sessions_summary.configure(text=self.tr(
             "{total} client(s) · {matched} matched to an account · {memory} RAM",
             total=summary["total"], matched=summary["matched"],
             memory=format_memory(summary["memory_kb"]),
         ))
+
+    def _on_sessions_loaded(self, processes) -> None:
+        self.session_refreshing = False
+        self.sessions_rows = match_processes(processes, self.accounts)
+        self._update_sessions_summary()
         signature = tuple(
             (row.process.pid, row.account_id, row.name) for row in self.sessions_rows
         )
@@ -790,6 +796,8 @@ class App(tk.Tk):
     def _render_sessions(self) -> None:
         if not hasattr(self, "sessions_body") or not self.sessions_body.winfo_exists():
             return
+        if hasattr(self, "sessions_summary") and self.sessions_summary.winfo_exists():
+            self._update_sessions_summary()
         for child in self.sessions_body.winfo_children():
             child.destroy()
         self.session_cards = {}
@@ -979,6 +987,10 @@ class App(tk.Tk):
         self.update_multi_status()
         self.update_details()
         self.show_page(values["page"])
+        if values["page"] == "sessions":
+            # The rebuild dropped the rows with the old widgets: show what the
+            # last scan found instead of an empty page until the next tick.
+            self._render_sessions()
         self.refresh_log_text()
 
     def _language_changed(self, _event=None) -> None:

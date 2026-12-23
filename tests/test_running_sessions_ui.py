@@ -272,6 +272,30 @@ class RunningSessionsUiTests(unittest.TestCase):
         ask.assert_called_once()
         self.assertIn("2", ask.call_args[0][1])
 
+    # -- window chrome -------------------------------------------------
+    def test_window_opens_compact(self):
+        """The window has to fit above a taskbar and leave the game visible."""
+        self.app.update()
+        width, height = self.app.winfo_width(), self.app.winfo_height()
+        self.assertLessEqual(width, 1000, f"window too wide: {width}")
+        self.assertLessEqual(height, 640, f"window too tall: {height}")
+        min_width, min_height = self.app.minsize()
+        self.assertLessEqual(min_width, 800, f"minimum width too big: {min_width}")
+        self.assertLessEqual(min_height, 520, f"minimum height too big: {min_height}")
+
+    def test_theme_change_keeps_the_sessions_page_usable(self):
+        self.set_processes(4242)
+        self.app.show_page("sessions")
+        self.app.update()
+        self.assertEqual(list(self.app.session_cards), [4242])
+        self.app.cycle_theme()
+        self.app.update()
+        # The rebuild drops the old widgets; the rows must come back at once
+        # instead of an empty page until the next four-second scan.
+        self.assertEqual(self.app.current_page, "sessions")
+        self.assertEqual(list(self.app.session_cards), [4242])
+        self.assertTrue(self.app.sessions_summary.cget("text"))
+
     # -- language ------------------------------------------------------
     def test_pill_buttons_follow_the_language(self):
         self.assertEqual(self.app.sessions_refresh_btn.cget("text"), "Refresh")

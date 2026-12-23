@@ -335,7 +335,7 @@ class ScrollFrame(tk.Frame):
 class Dialog(tk.Toplevel):
     """Responsive dialog; workers must call app.post_event, never Tk directly."""
 
-    def __init__(self, app, title: str, width: int = 520, height: int = 480,
+    def __init__(self, app, title: str, width: int = 460, height: int = 400,
                  scroll: bool = False):
         self.app = app
         self.colors = app.theme.colors
@@ -350,7 +350,7 @@ class Dialog(tk.Toplevel):
         super().__init__(app)
         self.title(title)
         self.geometry(f"{width}x{height}")
-        self.minsize(min(420, width), min(320, height))
+        self.minsize(min(360, width), min(280, height))
         self.resizable(True, True)
         self.configure(bg=self.colors["bg"], highlightthickness=1,
                        highlightbackground=self.colors["border"])
@@ -360,14 +360,14 @@ class Dialog(tk.Toplevel):
         self.scroll = None
         if scroll:
             # Pack the fixed footer first so a short screen can never push it off.
-            self.footer.pack(side="bottom", fill="x", padx=14, pady=(0, 12))
+            self.footer.pack(side="bottom", fill="x", padx=10, pady=(0, 10))
             self.scroll = ScrollFrame(self, self.colors)
-            self.scroll.pack(fill="both", expand=True, padx=14, pady=(12, 8))
+            self.scroll.pack(fill="both", expand=True, padx=10, pady=(10, 6))
             self.body = tk.Frame(self.scroll.interior, bg=self.colors["bg"])
             self.body.pack(fill="x", expand=True)
         else:
             self.body = tk.Frame(self, bg=self.colors["bg"])
-            self.body.pack(fill="both", expand=True, padx=14, pady=12)
+            self.body.pack(fill="both", expand=True, padx=10, pady=10)
         self.bind("<Configure>", self._on_configure)
         self._center(width, height)
         self.grab_set()
