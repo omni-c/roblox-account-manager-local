@@ -102,12 +102,22 @@ jobs:
       - name: Release build
         working-directory: rust
         run: cargo build --release
+      - name: Publish the test totals
+        working-directory: rust
+        if: always()
+        shell: pwsh
+        run: |
+          # Notices are readable through the API, unlike raw job logs.
+          if (-not (Test-Path rust-tests.log)) { Write-Host "no test log"; exit 0 }
+          Select-String -Path rust-tests.log -Pattern '^test result: ' |
+            ForEach-Object { Write-Host ("::notice title=Rust tests::{0}" -f $_.Line) }
       - name: Record the binary size
         working-directory: rust
         shell: pwsh
         run: |
           $exe = Get-Item target/release/ram-core.exe
           Write-Host ("ram-core.exe: {0:N0} bytes" -f $exe.Length)
+          Write-Host ("::notice title=ram-core.exe::{0} bytes" -f $exe.Length)
       - name: Startup smoke test
         working-directory: rust
         shell: pwsh
