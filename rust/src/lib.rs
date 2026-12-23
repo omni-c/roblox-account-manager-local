@@ -14,6 +14,7 @@ pub mod account;
 pub mod app;
 pub mod b64;
 pub mod crypto;
+pub mod launch;
 pub mod netid;
 pub mod roblox;
 pub mod rng;

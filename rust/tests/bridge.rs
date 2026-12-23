@@ -34,6 +34,7 @@ impl Harness {
             Store::new(scratch_dir("bridge"), Box::new(dev_crypto())),
             Arc::new(FakeApi::valid()),
             Arc::new(FakeSessions::default()),
+            None,
         );
         let web_root = page_root();
         let (server, listener) = Server::bind(
@@ -320,6 +321,7 @@ fn a_second_run_on_the_same_profile_sees_the_same_accounts() {
             Store::new(dir, Box::new(dev_crypto())),
             Arc::new(FakeApi::valid()),
             Arc::new(FakeSessions::default()),
+            None,
         )
     };
     let first = start(dir.clone());

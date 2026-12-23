@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use ram_core::app::{App, APP_VERSION};
 use ram_core::crypto::{default_crypto, DpapiCrypto};
+use ram_core::launch::{HttpTickets, Launcher, WindowsExeFinder, WindowsStarter};
 use ram_core::roblox::HttpApi;
 use ram_core::server::{new_token, Server};
 use ram_core::sessions::WindowsSessions;
@@ -187,10 +188,16 @@ fn run() -> Result<(), String> {
         );
     }
     let store = Store::new(options.data_dir.clone(), crypto);
+    let launcher = Arc::new(Launcher::new(
+        Arc::new(HttpTickets::default()),
+        Arc::new(WindowsStarter),
+        Arc::new(WindowsExeFinder),
+    ));
     let app = App::new(
         store,
         Arc::new(HttpApi::default()),
         Arc::new(WindowsSessions),
+        Some(launcher),
     );
     let token = options.token.unwrap_or_else(new_token);
     let address: SocketAddr = format!("127.0.0.1:{}", options.port)

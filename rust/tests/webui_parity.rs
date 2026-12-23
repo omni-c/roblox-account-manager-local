@@ -22,6 +22,7 @@ fn server() -> Arc<Server> {
         Store::new(scratch_dir("parity"), Box::new(dev_crypto())),
         Arc::new(FakeApi::valid()),
         Arc::new(FakeSessions::default()),
+        None,
     );
     let (server, _listener) = Server::bind(
         "127.0.0.1:0".parse().unwrap(),

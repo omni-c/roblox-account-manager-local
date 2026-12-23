@@ -12,8 +12,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::crypto::{Crypto, DevCrypto};
+use crate::launch::{ExeFinder, Starter, TicketFailure, TicketSource};
 use crate::roblox::{RobloxApi, Status, Validation};
 use crate::sessions::{RobloxProcess, SessionBackend};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -144,4 +146,79 @@ pub fn json_map(pairs: &[(&str, Value)]) -> Map<String, Value> {
         .iter()
         .map(|(key, value)| (key.to_string(), value.clone()))
         .collect()
+}
+
+/// A ticket that never touches the network.
+pub struct FakeTickets {
+    ticket: Result<String, TicketFailure>,
+}
+
+impl FakeTickets {
+    pub fn ok(ticket: &str) -> Arc<FakeTickets> {
+        Arc::new(FakeTickets {
+            ticket: Ok(ticket.to_string()),
+        })
+    }
+
+    pub fn rejected() -> Arc<FakeTickets> {
+        Arc::new(FakeTickets {
+            ticket: Err(TicketFailure {
+                message: "HTTP 401: Roblox rejected the ticket request.".to_string(),
+                auth_rejected: true,
+                status: 401,
+            }),
+        })
+    }
+}
+
+use std::sync::Arc;
+
+impl TicketSource for FakeTickets {
+    fn ticket(&self, _cookie: &str) -> Result<String, TicketFailure> {
+        self.ticket.clone()
+    }
+}
+
+/// Records what would have been started instead of starting it.
+#[derive(Default)]
+pub struct FakeStarter {
+    pub protocol_urls: Mutex<Vec<String>>,
+    pub direct_args: Mutex<Vec<Vec<String>>>,
+    pub fail_protocol: bool,
+}
+
+impl FakeStarter {
+    pub fn failing_protocol() -> FakeStarter {
+        FakeStarter {
+            fail_protocol: true,
+            ..FakeStarter::default()
+        }
+    }
+}
+
+impl Starter for FakeStarter {
+    fn protocol(&self, url: &str) -> Result<u32, String> {
+        if self.fail_protocol {
+            return Err("Could not open the roblox-player protocol (shell error 2).".into());
+        }
+        self.protocol_urls.lock().unwrap().push(url.to_string());
+        Ok(0)
+    }
+
+    fn direct(&self, _exe: &Path, args: &[String]) -> Result<u32, String> {
+        self.direct_args.lock().unwrap().push(args.to_vec());
+        Ok(4321)
+    }
+}
+
+/// Pretends the client is installed at a stable path.
+pub struct FakeExe;
+
+impl ExeFinder for FakeExe {
+    fn find(&self, custom: &str) -> Result<PathBuf, String> {
+        if custom.trim().is_empty() {
+            return Ok(PathBuf::from("C:/fake/RobloxPlayerBeta.exe"));
+        }
+        Ok(PathBuf::from(custom))
+    }
 }

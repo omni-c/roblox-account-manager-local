@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::account;
+use crate::launch::{LaunchOutcome, LaunchSettings, Launcher, Target};
 use crate::netid;
 use crate::roblox::{normalize_cookie, RobloxApi, Status, Validation};
 use crate::sessions::SessionBackend;
@@ -79,6 +80,8 @@ pub struct App {
     store: Store,
     api: Arc<dyn RobloxApi>,
     sessions: Arc<dyn SessionBackend>,
+    /// `None` on a build without a launcher: the page is told so through `caps`.
+    launcher: Option<Arc<Launcher>>,
     egress: Mutex<(String, Option<Instant>)>,
     network_lock: Mutex<()>,
 }
@@ -110,6 +113,7 @@ impl App {
         mut store: Store,
         api: Arc<dyn RobloxApi>,
         sessions: Arc<dyn SessionBackend>,
+        launcher: Option<Arc<Launcher>>,
     ) -> Arc<App> {
         let mut log = VecDeque::new();
         let accounts = match store.load_accounts() {
@@ -141,6 +145,7 @@ impl App {
             store,
             api,
             sessions,
+            launcher,
             egress: Mutex::new((String::new(), None)),
             network_lock: Mutex::new(()),
         })
@@ -276,7 +281,7 @@ impl App {
         // The page hides what this build cannot do instead of offering a button
         // that answers "not built yet".
         let mut caps = Map::new();
-        caps.insert("launch".into(), Value::from(false));
+        caps.insert("launch".into(), Value::from(self.launcher.is_some()));
         caps.insert("relogin".into(), Value::from(false));
         caps.insert("end_session".into(), Value::from(true));
         view.insert("caps".into(), Value::Object(caps));
@@ -322,9 +327,7 @@ impl App {
             "relogin_expired" => Some(failure(
                 "Re-login is not built into the Rust core yet; the Python build still has it.",
             )),
-            "launch" => Some(failure(
-                "Launching is not ported to the Rust core yet; use the Python build for now.",
-            )),
+            "launch" => Some(self.launch(payload)),
             _ => None,
         }
     }
@@ -687,6 +690,165 @@ impl App {
         ok()
     }
 
+    fn launch_settings(&self) -> LaunchSettings {
+        let inner = self.inner.lock().unwrap();
+        let text = |key: &str, fallback: &str| {
+            inner
+                .settings
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or(fallback)
+                .to_string()
+        };
+        let flag = |key: &str| {
+            inner
+                .settings
+                .get(key)
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        };
+        LaunchSettings {
+            mode: text("launch_mode", "auto"),
+            custom_exe: text("roblox_exe", ""),
+            multi_instance: flag("multi_instance"),
+            apply_773_fix: flag("apply_773_fix"),
+        }
+    }
+
+    fn launch(self: &Arc<Self>, payload: &Map<String, Value>) -> Value {
+        let launcher = match &self.launcher {
+            Some(launcher) => Arc::clone(launcher),
+            None => {
+                return failure(
+                    "Launching is not built into this Rust core build; use the Python build.",
+                )
+            }
+        };
+        let id = payload
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let place = payload.get("place").and_then(Value::as_str).unwrap_or("");
+        let job = payload.get("job").and_then(Value::as_str).unwrap_or("");
+        let data = payload.get("data").and_then(Value::as_str).unwrap_or("");
+
+        let (cookie, tracker, network_changed) = {
+            let inner = self.inner.lock().unwrap();
+            let index = match Self::index_of(&inner.accounts, &id) {
+                Some(index) => index,
+                None => return failure("That account is gone."),
+            };
+            if inner.busy.contains_key(&id) {
+                return ok_with(vec![("queued", Value::from(false))]);
+            }
+            let account = &inner.accounts[index];
+            let cookie = match self.cookie_of(account) {
+                Ok(cookie) => cookie,
+                Err(error) => return failure(error),
+            };
+            let tracker = account::text(account, "browser_tracker_id");
+            let fingerprint = self.cached_fingerprint(true);
+            let changed = network_changed_since_valid(account, &fingerprint);
+            (cookie, tracker, changed)
+        };
+        if network_changed {
+            return failure(
+                "The network changed since this session was verified. Roblox can end the session \
+                 when it is used from a new address — sign in again on the network you will keep \
+                 using, then launch.",
+            );
+        }
+        let target = match Target::new(place, job, data, &tracker) {
+            Ok(target) => target,
+            Err(error) => return failure(error),
+        };
+        let settings = self.launch_settings();
+        self.inner
+            .lock()
+            .unwrap()
+            .busy
+            .insert(id.clone(), "launching".to_string());
+        let app = Arc::clone(self);
+        thread::spawn(move || {
+            let result = launcher.launch(&cookie, &target, &settings);
+            app.apply_launch_result(&id, result, &cookie);
+        });
+        ok_with(vec![("queued", Value::from(true))])
+    }
+
+    fn apply_launch_result(
+        &self,
+        id: &str,
+        result: Result<LaunchOutcome, String>,
+        cookie: &str,
+    ) {
+        let name = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.busy.remove(id);
+            match Self::index_of(&inner.accounts, id) {
+                Some(index) => account::display_name(&inner.accounts[index]),
+                None => return,
+            }
+        };
+        match result {
+            Ok(outcome) => {
+                let snapshot = {
+                    let mut inner = self.inner.lock().unwrap();
+                    if let Some(index) = Self::index_of(&inner.accounts, id) {
+                        inner.accounts[index]
+                            .insert("last_launch".into(), Value::from(now_iso()));
+                        inner.accounts[index]
+                            .insert("last_pid".into(), Value::from(outcome.pid));
+                    }
+                    inner.accounts.clone()
+                };
+                let _ = self.save_accounts(&snapshot);
+                let pid = if outcome.pid == 0 {
+                    "a new process".to_string()
+                } else {
+                    format!("pid {}", outcome.pid)
+                };
+                self.log(
+                    "success",
+                    &format!("{name}: launched via {} ({pid})", outcome.method),
+                );
+            }
+            Err(message) => {
+                // A rejected ticket is a hint, not proof: ask the identity
+                // endpoint before touching the stored status.
+                let validation = {
+                    let _guard = self.network_lock.lock().unwrap();
+                    self.api.validate(cookie)
+                };
+                let snapshot = {
+                    let mut inner = self.inner.lock().unwrap();
+                    if let Some(index) = Self::index_of(&inner.accounts, id) {
+                        let account = &mut inner.accounts[index];
+                        account.insert("last_error".into(), Value::from(message.clone()));
+                        account.insert("last_check".into(), Value::from(now_iso()));
+                        match validation.status {
+                            Status::Expired => {
+                                account.insert("status".into(), Value::from("expired"));
+                            }
+                            Status::Valid => {
+                                account.insert("status".into(), Value::from("valid"));
+                                account.insert("last_valid_at".into(), Value::from(now_iso()));
+                            }
+                            Status::Unknown => {
+                                // Leave the previous status alone: an unclear
+                                // answer must not flip a working account.
+                            }
+                        }
+                    }
+                    inner.accounts.clone()
+                };
+                let _ = self.save_accounts(&snapshot);
+                self.log("error", &format!("{name}: launch failed — {message}"));
+            }
+        }
+    }
+
     fn set_prefs(&self, payload: &Map<String, Value>) -> Value {
         for key in ["theme", "language", "animations"] {
             if let Some(value) = payload.get(key) {
@@ -728,11 +890,38 @@ mod tests {
     use super::*;
     use crate::sessions::RobloxProcess;
     use crate::store::Store;
-    use crate::testing::{scratch_dir, FakeApi, FakeSessions};
+    use crate::testing::{scratch_dir, FakeApi, FakeExe, FakeSessions, FakeStarter, FakeTickets};
 
     fn app_with(api: FakeApi) -> Arc<App> {
         let store = Store::new(scratch_dir("app"), Box::new(crate::testing::dev_crypto()));
-        App::new(store, Arc::new(api), Arc::new(FakeSessions::default()))
+        App::new(
+            store,
+            Arc::new(api),
+            Arc::new(FakeSessions::default()),
+            None,
+        )
+    }
+
+    fn app_with_launcher(
+        api: FakeApi,
+        tickets: Arc<FakeTickets>,
+        starter: Arc<FakeStarter>,
+    ) -> Arc<App> {
+        let store = Store::new(scratch_dir("launch"), Box::new(crate::testing::dev_crypto()));
+        let launcher = Arc::new(Launcher::new(tickets, starter, Arc::new(FakeExe)));
+        App::new(
+            store,
+            Arc::new(api),
+            Arc::new(FakeSessions::default()),
+            Some(launcher),
+        )
+    }
+
+    fn launch_payload(id: &str, place: &str) -> Map<String, Value> {
+        let mut map = Map::new();
+        map.insert("id".into(), Value::from(id));
+        map.insert("place".into(), Value::from(place));
+        map
     }
 
     #[test]
@@ -812,7 +1001,7 @@ mod tests {
             memory_kb: 2048,
             uptime: String::new(),
         }]);
-        let app = App::new(store, Arc::new(FakeApi::valid()), Arc::new(sessions));
+        let app = App::new(store, Arc::new(FakeApi::valid()), Arc::new(sessions), None);
         add_account(&app);
         app.inner
             .lock()
@@ -873,6 +1062,88 @@ mod tests {
         let relogin = app.action("relogin_expired", &Map::new()).unwrap();
         assert_eq!(relogin["ok"], false);
         assert!(relogin["error"].as_str().unwrap().contains("not built"));
+        // A build without a launcher says that too, instead of pretending.
+        let launch = app.action("launch", &launch_payload("x", "12345")).unwrap();
+        assert_eq!(launch["ok"], false);
+        assert!(launch["error"].as_str().unwrap().contains("not built"));
+        assert_eq!(app.state()["caps"]["launch"], false);
+    }
+
+    #[test]
+    fn a_launcher_is_advertised_and_used() {
+        let starter = Arc::new(FakeStarter::default());
+        let app = app_with_launcher(FakeApi::valid(), FakeTickets::ok("ticket-1"), Arc::clone(&starter));
+        assert_eq!(app.state()["caps"]["launch"], true);
+        let id = add_account(&app);
+        let result = app.action("launch", &launch_payload(&id, "https://www.roblox.com/games/920587237/Adopt-Me")).unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+        wait_for(|| !app.state()["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty());
+        let urls = starter.protocol_urls.lock().unwrap().clone();
+        assert_eq!(urls.len(), 1);
+        assert!(urls[0].starts_with("roblox-player:1+launchmode:play+gameinfo:ticket-1"));
+        assert!(urls[0].contains("placeId=920587237"));
+        assert!(app.state()["log"].as_array().unwrap().iter().any(|entry| {
+            entry["text"].as_str().unwrap_or("").contains("launched via protocol")
+        }));
+    }
+
+    #[test]
+    fn a_rejected_ticket_is_confirmed_before_it_expires_an_account() {
+        // The identity endpoint still says the cookie is good, so a 401 from the
+        // ticket endpoint must not log the account out.
+        let app = app_with_launcher(
+            FakeApi::valid(),
+            FakeTickets::rejected(),
+            Arc::new(FakeStarter::default()),
+        );
+        let id = add_account(&app);
+        app.action("launch", &launch_payload(&id, "12345")).unwrap();
+        wait_for(|| !app.state()["accounts"][0]["last_error"].as_str().unwrap_or("").is_empty());
+        let state = app.state();
+        assert_eq!(state["accounts"][0]["status"], "valid");
+        assert!(state["accounts"][0]["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("401"));
+    }
+
+    #[test]
+    fn a_dead_cookie_is_marked_expired_when_the_identity_endpoint_agrees() {
+        let app = app_with_launcher(
+            FakeApi::expired(),
+            FakeTickets::rejected(),
+            Arc::new(FakeStarter::default()),
+        );
+        let id = add_account(&app);
+        app.action("launch", &launch_payload(&id, "12345")).unwrap();
+        wait_for(|| app.state()["accounts"][0]["status"] == "expired");
+    }
+
+    #[test]
+    fn a_protocol_failure_falls_back_to_the_executable() {
+        let starter = Arc::new(FakeStarter::failing_protocol());
+        let app = app_with_launcher(FakeApi::valid(), FakeTickets::ok("ticket-2"), Arc::clone(&starter));
+        let id = add_account(&app);
+        app.action("launch", &launch_payload(&id, "12345")).unwrap();
+        wait_for(|| app.state()["accounts"][0]["last_pid"] == 4321);
+        let args = starter.direct_args.lock().unwrap().clone();
+        assert_eq!(args.len(), 1);
+        assert_eq!(args[0][0], "--app");
+        assert!(args[0].contains(&"ticket-2".to_string()));
+    }
+
+    #[test]
+    fn launching_without_a_place_is_refused() {
+        let app = app_with_launcher(
+            FakeApi::valid(),
+            FakeTickets::ok("t"),
+            Arc::new(FakeStarter::default()),
+        );
+        let id = add_account(&app);
+        for place in ["", "   ", "https://evil.example/games/1"] {
+            let result = app.action("launch", &launch_payload(&id, place)).unwrap();
+            assert_eq!(result["ok"], false, "place {place:?} should be refused");
+        }
     }
 
     // -- helpers -------------------------------------------------------

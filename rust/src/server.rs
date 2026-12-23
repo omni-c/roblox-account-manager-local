@@ -380,6 +380,7 @@ mod tests {
             Store::new(scratch_dir("server"), Box::new(dev_crypto())),
             Arc::new(FakeApi::valid()),
             Arc::new(FakeSessions::default()),
+            None,
         );
         let root = StaticAssets::write(scratch_dir("assets"));
         let (server, listener) = Server::bind(
@@ -441,6 +442,7 @@ mod tests {
             Store::new(scratch_dir("preview"), Box::new(dev_crypto())),
             Arc::new(FakeApi::valid()),
             Arc::new(FakeSessions::default()),
+            None,
         );
         let root = StaticAssets::write(scratch_dir("preview-assets"));
         let (server, _listener) = Server::bind(
