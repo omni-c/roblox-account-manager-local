@@ -105,6 +105,24 @@ for the game beside it. Rounded cards and pills are drawn with Tk canvases
 (`ram_app/ui_kit.py`), the themes are data-only palettes, and nothing depends on a
 screenshot or an image asset.
 
+## The animated window (preview)
+
+Next to the classic Tk window there is now a second one: the same account list,
+checks and launches drawn as HTML/CSS/JS inside WebView2, with sliding pages,
+spring-y dialogs, a bubble burst on click and a drifting aurora backdrop. It is
+served by the app itself over loopback, so nothing leaves the PC.
+
+```powershell
+python main.py --ui web    # animated window
+python main.py --ui tk     # classic window
+python main.py             # auto: animated, falling back to Tk
+```
+
+It is a **preview**, not what `v1.1.0` ships: Web login/Re-login, batch launch,
+session maintenance and rotated-cookie persistence are still Tk-only, and the
+window is not yet rendered in CI. The bridge exposes no cookie to the page at all —
+see [docs/WEBUI.md](docs/WEBUI.md) for the security model and the exact limits.
+
 ## Running sessions — what is open right now
 
 **Sessions** in the sidebar answers one question: which Roblox clients are running on this PC?
@@ -188,17 +206,18 @@ DPAPI protects data at rest for the same Windows user/machine; it does not make 
 python -m pip install -r requirements.txt
 python -m compileall -q main.py web_login_helper.py ram_app tests
 python -m ruff check .
+node --test ram_app/webui/tests/state.test.mjs
 python -m unittest discover -s tests
 python main.py --version
 python main.py
 ```
 
-To build the Windows onefile executable locally, run `build_exe.bat` (releases use `.github/workflows/release.yml` instead). It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
+To build the Windows onefile executable locally, run `build_exe.bat` (releases use `.github/workflows/release.yml` instead). It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets and bundles `ram_app/webui` so the animated window has its page; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
 
 Expected version:
 
 ```text
-1.0.0
+1.1.0
 ```
 
 On Linux with a virtual display, the local source checks are:
@@ -223,6 +242,10 @@ ram_app/i18n.py             Five-language catalogs and widget localization
 ram_app/theme.py            Built-in/custom theme manager + gradient stops
 ram_app/ui_kit.py           Gradient canvas, rounded cards, pill buttons
 ram_app/sessions.py         Roblox process enumeration, matching, kill
+ram_app/webapp.py           WebView2 window + fallback watchdog (preview)
+ram_app/webui_server.py     Loopback HTTP bridge for that window
+ram_app/webbridge.py        State snapshots and actions over the core
+ram_app/webui/              The HTML/CSS/JS page and its node tests
 ram_app/customization.py    Data-only theme/PNG validation
 ram_app/widgets.py          Buttons, cards, scrolling, dialogs
 tests/                      Fake-HTTP, storage, helper, and Tk tests

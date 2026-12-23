@@ -6,6 +6,32 @@ release; earlier internal iterations were never published and are not supported.
 Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`.
 This file describes the source, not a certification of any built binary.
 
+## Unreleased — the animated window (preview)
+
+Not part of any tagged release yet. `v1.1.0` (the Tk window) is still what the
+release page ships.
+
+A second window, built as HTML/CSS/JS inside WebView2 (`pywebview`), shares the
+same Python core:
+
+- Sliding page transitions, dialogs that fade and lift, a bubble burst on every
+  button, and a slow aurora backdrop — all on `transform`/`opacity` only, all
+  switched off by the Settings checkbox or `prefers-reduced-motion`.
+- Six themes with contrast-checked text colours, a compact 1040×660 window
+  (minimum 780×500).
+- The page talks to a loopback-only HTTP bridge with a per-window token, `Host`
+  and `Origin` checks, a 64 KB body cap, path-traversal-proof static serving, and
+  `default-src 'none'` CSP. **No cookie is ever sent to the page.**
+- If the page does not call the bridge within 20 seconds, the watchdog closes the
+  blank window and the app opens the Tk window instead.
+
+`python main.py --ui web` opens it, `--ui tk` keeps the classic window, and the
+default `--ui auto` tries the web window first.
+
+Limits, stated plainly: Web login / Re-login, batch launch, launch queue, session
+maintenance and rotated-cookie persistence remain Tk-only for now, and CI cannot
+render the window — see [docs/WEBUI.md](docs/WEBUI.md).
+
 ## v1.1.0 — a window that fits (2026-12-22)
 
 **Smaller by default.** The window opens at 980×620 (or the screen minus margins,

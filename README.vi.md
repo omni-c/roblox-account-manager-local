@@ -105,6 +105,24 @@ nên vừa trên màn hình có taskbar và còn chỗ cho cửa sổ game bên 
 và pill được vẽ bằng canvas Tk (`ram_app/ui_kit.py`), theme chỉ là bảng màu dữ
 liệu, không phụ thuộc ảnh chụp hay file asset.
 
+## Cửa sổ có animation (bản xem trước)
+
+Bên cạnh cửa sổ Tk cổ điển giờ có thêm một cửa sổ thứ hai: vẫn là danh sách tài
+khoản, check cookie và launch đó, nhưng vẽ bằng HTML/CSS/JS trong WebView2 — trang
+trượt, hộp thoại bật lên, bong bóng nổ khi bấm, nền aurora trôi chậm. Chính app phục
+vụ trang này qua loopback, nên không có gì rời khỏi máy bạn.
+
+```powershell
+python main.py --ui web    # cửa sổ animation
+python main.py --ui tk     # cửa sổ cổ điển
+python main.py             # auto: thử bản animation, lỗi thì mở Tk
+```
+
+Đây là **bản xem trước**, chưa phải thứ `v1.1.0` phát hành: Web login/Re-login,
+launch hàng loạt, bảo trì session và việc lưu cookie bị xoay vẫn chỉ có ở cửa sổ Tk,
+và CI chưa render được cửa sổ này. Bridge **không gửi cookie xuống trang** — xem
+[docs/WEBUI.md](docs/WEBUI.md) để biết mô hình bảo mật và giới hạn cụ thể.
+
 ## Mục Phiên chạy — xem cái gì đang mở
 
 Bấm **Phiên chạy (Sessions)** ở sidebar để biết tiến trình Roblox nào đang chạy trên máy:
@@ -163,12 +181,13 @@ Dùng Python 3.12 x64 trên Windows:
 python -m pip install -r requirements.txt
 python -m compileall -q main.py web_login_helper.py ram_app tests
 python -m ruff check .
+node --test ram_app/webui/tests/state.test.mjs
 python -m unittest discover -s tests
 python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.0.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.1.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

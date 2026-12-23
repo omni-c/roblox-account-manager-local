@@ -13,6 +13,7 @@ CI (`.github/workflows/ci.yml`, `windows-latest`, Python 3.12 x64) runs:
 python -m compileall -q main.py web_login_helper.py ram_app tests
 python -m ruff check .
 python main.py --version        :: must equal ram_app.core.VERSION
+node --test ram_app/webui/tests/state.test.mjs
 python -m unittest discover -s tests
 ```
 
@@ -63,6 +64,8 @@ throwing on every card repaint.
 | `RAM-1.1.0-windows-x64.exe.sha256` | 92 B |
 | `RAM-1.1.0-source.zip` | 301,639 B |
 | Local suite (Linux, no Tk display) | 252 passed, 101 skipped (Tk tests skip without a display) |
+| Local suite after the web-window work (unreleased, Linux) | 299 passed, 101 skipped, 78 subtests |
+| JavaScript unit tests (unreleased, `node --test`, Node 22) | 13 passed |
 | CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
 
 ### Previous release: v1.0.0
@@ -97,6 +100,14 @@ verify a downloaded EXE against the `.sha256` from the same release with
 - No screenshot comparison for the window: layout is verified by construction and
   by tests that the widgets exist and paint, not by an image diff.
 - The binary is not code-signed.
+- **The web window is not rendered anywhere in CI.** `tests/test_webui.py` runs the
+  real loopback server and the real bridge against fake Roblox/DPAPI/process
+  boundaries; `tests/test_webui_assets.py` checks the CSP, that every id and class
+  the JavaScript uses exists, that every theme defines every token, contrast
+  ratios, that `@keyframes` only animate transform/opacity, and that all four
+  JavaScript modules parse (`node --check` through a `.mjs` copy). None of that
+  paints a pixel, so layout, animation feel and WebView2-specific quirks are
+  checked by hand on Windows only.
 
 ## Manual checks worth doing before relying on it
 
@@ -108,3 +119,8 @@ verify a downloaded EXE against the `.sha256` from the same release with
 3. Confirm `accounts.json` in `%LOCALAPPDATA%\RobloxAccountManager\` contains
    `dpapi:` payloads, not readable cookies.
 4. Confirm the exported Activity log contains no cookie or ticket material.
+5. For the web window: `python main.py --ui web`, then confirm the page uses the
+   WebView2 window (not Tk), that Add/Check/Launch/End client work, that
+   `--ui tk` still opens the classic window, and that closing the window leaves no
+   `python.exe` behind (the bridge is a daemon thread and the server is closed in a
+   `finally`).

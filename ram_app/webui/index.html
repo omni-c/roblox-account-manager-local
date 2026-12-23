@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="midnight" data-page="accounts">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>Roblox Account Manager</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- Animated backdrop: three drifting aurora bubbles plus a grain overlay. -->
+<div class="aurora" aria-hidden="true">
+  <span class="orb orb-a"></span>
+  <span class="orb orb-b"></span>
+  <span class="orb orb-c"></span>
+  <span class="grain"></span>
+</div>
+<div class="bubbles" id="bubbles" aria-hidden="true"></div>
+
+<div class="app" id="app">
+  <nav class="rail" aria-label="Sections">
+    <div class="rail-mark" aria-hidden="true">R</div>
+    <button class="rail-btn is-active" data-goto="accounts" title="Accounts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+      <span>Accounts</span>
+    </button>
+    <button class="rail-btn" data-goto="sessions" title="Running sessions">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M9 20h6"/></svg>
+      <span>Sessions</span>
+    </button>
+    <button class="rail-btn" data-goto="activity" title="Activity log">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V9m5 10V5m5 14v-7m5 7V8"/></svg>
+      <span>Activity</span>
+    </button>
+    <button class="rail-btn rail-bottom" data-action="settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="titles">
+        <h1 id="page-title">Accounts</h1>
+        <p id="page-sub">Your sessions, one window</p>
+      </div>
+      <div class="topbar-actions">
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+          <input id="search" type="search" placeholder="Search accounts…" autocomplete="off" spellcheck="false">
+        </label>
+        <span class="net" id="net" title="Local egress fingerprint">net ?</span>
+        <button class="ghost" id="theme-btn" title="Switch theme">Theme</button>
+      </div>
+    </header>
+
+    <section class="page is-active" id="page-accounts" aria-labelledby="page-title">
+      <div class="stats">
+        <article class="stat">
+          <span class="stat-value" id="stat-total">0</span>
+          <span class="stat-label">Accounts</span>
+        </article>
+        <article class="stat ok">
+          <span class="stat-value" id="stat-valid">0</span>
+          <span class="stat-label">Valid</span>
+        </article>
+        <article class="stat bad">
+          <span class="stat-value" id="stat-expired">0</span>
+          <span class="stat-label">Expired</span>
+        </article>
+        <article class="stat live">
+          <span class="stat-value" id="stat-running">0</span>
+          <span class="stat-label">Open now</span>
+        </article>
+        <div class="stats-actions">
+          <button class="pill ink" id="relogin-expired" hidden>Re-login expired</button>
+          <button class="pill solid" id="check-all">Check all</button>
+          <button class="pill glass" data-action="add">Add account</button>
+        </div>
+      </div>
+
+      <div class="banner" id="banner" hidden></div>
+
+      <ul class="list" id="account-list" aria-live="polite"></ul>
+      <div class="empty" id="accounts-empty" hidden>
+        <p>No accounts yet.</p>
+        <button class="pill glass" data-action="add">Add your first account</button>
+      </div>
+    </section>
+
+    <section class="page" id="page-sessions" aria-labelledby="page-title-sessions">
+      <h2 class="sr-only" id="page-title-sessions">Running sessions</h2>
+      <div class="panel">
+        <div class="panel-head">
+          <strong>Roblox clients on this PC</strong>
+          <span class="muted" id="sessions-summary">No scan yet</span>
+          <button class="pill glass" id="sessions-refresh">Refresh</button>
+        </div>
+        <p class="hint">A client being open is not proof that its cookie still works — use <em>Check</em> on the account.</p>
+        <ul class="list" id="session-list"></ul>
+        <div class="empty" id="sessions-empty">
+          <p>No Roblox client is running.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="page" id="page-activity" aria-labelledby="page-title-activity">
+      <h2 class="sr-only" id="page-title-activity">Activity</h2>
+      <div class="panel">
+        <div class="panel-head">
+          <strong>Activity</strong>
+          <span class="muted">Redacted local events</span>
+        </div>
+        <ol class="log" id="log-list"></ol>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Add account -->
+<dialog class="sheet" id="dlg-add" aria-labelledby="dlg-add-title">
+  <form method="dialog" class="sheet-body" id="form-add">
+    <h2 id="dlg-add-title">Add account</h2>
+    <p class="hint">Paste the <code>.ROBLOSECURITY</code> cookie. It is encrypted with DPAPI before it touches the disk, and it never comes back out to this window.</p>
+    <label class="field">
+      <span>Label</span>
+      <input name="label" maxlength="80" placeholder="Main" autocomplete="off">
+    </label>
+    <label class="field">
+      <span>Cookie</span>
+      <textarea name="cookie" rows="4" spellcheck="false" autocomplete="off"
+                placeholder="_|WARNING:-DO-NOT-SHARE-THIS…"></textarea>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="verify" checked>
+      <span>Verify it with Roblox now</span>
+    </label>
+    <p class="error" id="add-error" hidden></p>
+    <div class="sheet-actions">
+      <button class="pill glass" value="cancel" type="button" data-close>Cancel</button>
+      <button class="pill solid" value="ok" id="add-submit">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Launch -->
+<dialog class="sheet" id="dlg-launch" aria-labelledby="dlg-launch-title">
+  <form method="dialog" class="sheet-body" id="form-launch">
+    <h2 id="dlg-launch-title">Launch</h2>
+    <p class="hint" id="launch-who">Choose a place or a Roblox URL.</p>
+    <label class="field">
+      <span>Place ID or game URL</span>
+      <input name="place" placeholder="1234567890" autocomplete="off" spellcheck="false" required>
+    </label>
+    <div class="row">
+      <label class="field">
+        <span>Job ID (optional)</span>
+        <input name="job" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Launch data (optional)</span>
+        <input name="data" autocomplete="off" spellcheck="false">
+      </label>
+    </div>
+    <p class="error" id="launch-error" hidden></p>
+    <div class="sheet-actions">
+      <button class="pill glass" type="button" data-close>Cancel</button>
+      <button class="pill solid" value="ok" id="launch-submit">Launch</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Confirm -->
+<dialog class="sheet" id="dlg-confirm" aria-labelledby="dlg-confirm-title">
+  <div class="sheet-body">
+    <h2 id="dlg-confirm-title">Are you sure?</h2>
+    <p class="hint" id="confirm-text"></p>
+    <div class="sheet-actions">
+      <button class="pill glass" id="confirm-no">No</button>
+      <button class="pill danger" id="confirm-yes">Yes</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- Settings -->
+<dialog class="sheet" id="dlg-settings" aria-labelledby="dlg-settings-title">
+  <form method="dialog" class="sheet-body">
+    <h2 id="dlg-settings-title">Settings</h2>
+    <label class="field">
+      <span>Theme</span>
+      <select name="theme" id="set-theme"></select>
+    </label>
+    <label class="field">
+      <span>Language</span>
+      <select name="language" id="set-language"></select>
+    </label>
+    <label class="check">
+      <input type="checkbox" id="set-animations" checked>
+      <span>Animations (backdrop, page slide, bubbles)</span>
+    </label>
+    <p class="hint">Account data stays in <code>%LOCALAPPDATA%\RobloxAccountManager</code>.</p>
+    <div class="sheet-actions">
+      <button class="pill glass" type="button" data-close>Close</button>
+      <button class="pill solid" value="ok" id="settings-save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

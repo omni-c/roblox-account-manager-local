@@ -7,6 +7,10 @@ __pycache__/
 .venv/
 venv/
 
+# Optional tooling deps for tools/smoke_webui.mjs (installed with --no-save)
+node_modules/
+package-lock.json
+
 # Scratch reference material (not ours to redistribute)
 image-search/
 

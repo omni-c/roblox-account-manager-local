@@ -8,6 +8,10 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 datas = [("THIRD_PARTY_NOTICES.txt", ".")]
 datas += [(path, "licenses") for path in glob.glob("licenses/*") if os.path.isfile(path)]
+# The animated window is plain files served by an in-process HTTP server, so the
+# HTML/CSS/JS tree has to travel with the exe (webui_server resolves it next to
+# the module, which is _MEIPASS/ram_app/webui once frozen).
+datas += [("ram_app/webui", "ram_app/webui")]
 binaries = []
 for package, subdir in (("webview", "lib"), ("webview", "js"), ("pythonnet", None)):
     datas += collect_data_files(package, subdir=subdir)
@@ -29,6 +33,7 @@ a = Analysis(
         "ram_app.customization",
         "ram_app.settings_dialog",
         "ram_app.session_health", "ram_app.workflow",
+        "ram_app.webapp", "ram_app.webbridge", "ram_app.webui_server",
     ],
     hookspath=[],
     hooksconfig={},

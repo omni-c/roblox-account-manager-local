@@ -22,6 +22,56 @@ def _show_error(message: str) -> None:
             print(message, file=sys.stderr)
 
 
+def _run_web_window(allow_insecure: bool, forced: bool) -> int | None:
+    """Try the animated window. Returns None to let the Tk window start."""
+    try:
+        from ram_app.core import (
+            AccountStore,
+            RobloxAPI,
+            RobloxLauncher,
+            SimpleCrypto,
+            get_config_dir,
+        )
+        from ram_app.webapp import WebApp, WebWindowUnavailable, pywebview_available
+        from ram_app.webbridge import WebBackend
+    except Exception as exc:
+        print(f"Web window unavailable ({exc}); using the classic window", file=sys.stderr)
+        return None
+    if not pywebview_available():
+        if forced:
+            _show_error(
+                "The animated window needs pywebview and the Microsoft Edge WebView2 "
+                "runtime. Install them, or start with --ui tk.",
+            )
+            return 1
+        return None
+    try:
+        config_dir = get_config_dir()
+        crypto = SimpleCrypto(allow_insecure_dev=allow_insecure)
+        store = AccountStore(config_dir, crypto)
+        backend = WebBackend(store, crypto, api=RobloxAPI(), launcher=RobloxLauncher())
+        app = WebApp(backend)
+        status = app.run()
+        if app.fell_back:
+            print("The animated window never reached its bridge; opening the classic window",
+                  file=sys.stderr)
+            return None
+        return status
+    except WebWindowUnavailable as exc:
+        print(f"Web window unavailable ({exc}); using the classic window", file=sys.stderr)
+        if forced:
+            _show_error(f"Could not open the animated window:\n{exc}")
+            return 1
+        return None
+    except Exception as exc:
+        from ram_app.core import safe_exception
+        print(f"Web window failed ({safe_exception(exc)}); using the classic window", file=sys.stderr)
+        if forced:
+            _show_error(f"Could not open the animated window:\n{safe_exception(exc)}")
+            return 1
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # Dispatch phải xảy ra trước singleton/UI/pywebview. Helper là process riêng vì
@@ -36,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
     # A windowed (no-console) build may have no usable stdout, so release
     # verification can ask the binary to write its version to a file instead.
     parser.add_argument("--version-out", metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--ui", choices=("auto", "web", "tk"), default="auto",
+        help="Window to open: 'web' is the animated WebView2 window (falls back to "
+             "'tk' when pywebview or WebView2 is missing), 'tk' forces the classic one.",
+    )
     args = parser.parse_args(argv)
     if args.version:
         from ram_app.core import VERSION
@@ -58,6 +113,13 @@ def main(argv: list[str] | None = None) -> int:
         if not instance.enable():
             _show_error(instance.last_error)
             return 0
+
+    if args.ui in {"auto", "web"}:
+        status = _run_web_window(allow_insecure, forced=args.ui == "web")
+        if status is not None:
+            if instance is not None:
+                instance.disable()
+            return status
 
     try:
         from ram_app.ui import App
