@@ -981,8 +981,8 @@ mod tests {
 
     #[test]
     fn the_join_url_carries_the_place_the_job_and_the_data() {
-        let target = Target::new("12345", "job-1", "hello world", "999888777666").unwrap();
-        let url = place_launcher_url(&target);
+        let with_job = Target::new("12345", "job-1", "hello world", "999888777666").unwrap();
+        let url = place_launcher_url(&with_job);
         assert!(url.starts_with("https://www.roblox.com/Game/PlaceLauncher.ashx?"));
         assert!(url.contains("request=RequestGameJob"));
         assert!(url.contains("placeId=12345"));
