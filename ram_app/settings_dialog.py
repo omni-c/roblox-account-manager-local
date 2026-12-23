@@ -55,7 +55,7 @@ class SettingsDialog(Dialog):
         ).pack(anchor="w", pady=(4, 10))
 
         self.label("Theme").pack(fill="x")
-        self.theme_var = tk.StringVar(value=settings.get("theme", "midnight"))
+        self.theme_var = tk.StringVar(value=settings.get("theme", "aurora"))
         self.theme_box = ttk.Combobox(
             form, textvariable=self.theme_var, state="readonly", width=28,
             values=tuple(app.theme.available_themes()),
@@ -211,7 +211,7 @@ class SettingsDialog(Dialog):
         values = tuple(self.app.theme.available_themes())
         self.theme_box.configure(values=values)
         if self.theme_var.get() not in values:
-            self.theme_var.set("midnight")
+            self.theme_var.set("aurora")
         for warning in warnings:
             self.app.log(warning, "warning")
 

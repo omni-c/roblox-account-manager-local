@@ -12,11 +12,9 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 
 ## RAM làm được gì
 
-- **Giao diện "Sam" (glass blue):** trang Accounts mở đầu bằng nền navy → royal blue với các cánh hoa mờ, card kính sáng chứa mark dải lụa, lời chào, dòng đếm, pill đen *Re-login expired*, pill trắng *Check all*, và các link chữ in hoa giãn cách tới *Sessions*, *Session Doctor*, *Nhật ký hoạt động*; ba khối số liệu `hợp lệ / hết hạn / đang mở` nằm trên nền.
-- **Thẻ chào "Giới thiệu RAM":** cùng bố cục đó dưới dạng một cửa sổ thật — không viền, kéo được, đóng bằng ✕ hoặc Esc, có *Bắt đầu* (về Accounts) và *Đăng nhập* (mở Web login) cùng link *Xem mã nguồn*. Mở lại bất cứ lúc nào bằng nút **?** trên header; thẻ **không tự bật** nên không chen ngang lúc đang kiểm tra phiên.
-- **Vẫn là Tk thuần:** card kính là canvas bo tròn với 4 lớp bóng, cánh hoa là oval stipple, mark vẽ bằng line smooth. Không cần Pillow, không kèm ảnh, không thêm dependency; theme cũ giữ nguyên bố cục, chỉ đổi màu.
+- **Giao diện gọn, không trang trí:** trang Accounts là card nhập mục tiêu launch, một toolbar (*Select visible*, *Check all*, *Re-login expired*, *Session Doctor*), rồi danh sách tài khoản kèm panel chi tiết bên phải; số liệu và mã `net` nằm ở thanh trạng thái. Không có lớp nào vẽ đè lên lớp khác, toàn bộ là Tk thuần — không Pillow, không ảnh, không thêm dependency.
 - **Mục Phiên chạy (mới)** trong sidebar: liệt kê tiến trình Roblox đang chạy trên máy — PID, tên file (`RobloxPlayerBeta.exe`), thời gian chạy và RAM — khớp với tài khoản qua `last_pid` đã lưu, kèm nút *Kiểm tra phiên* cho tài khoản khớp và *Kết thúc* (có xác nhận) để đóng một hoặc tất cả tiến trình. Tiến trình đang chạy **không** chứng minh cookie còn hiệu lực; app nói rõ điều đó và *Kiểm tra phiên* mới là bước hỏi Roblox.
-- **7 theme có sẵn (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* là mặc định; nút đổi theme trên header xoay vòng cả 7 theme cùng theme JSON của bạn.
+- **6 theme có sẵn (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Aurora* là mặc định; nút đổi theme trên header xoay vòng cả 6 theme cùng theme JSON của bạn.
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
 - Backup dùng snapshot đã bảo vệ rõ ràng hoặc bỏ qua khi main không hợp lệ; legacy cookie/metadata được migrate sang DPAPI, unknown account field được giữ nguyên, và backup legacy dùng để recovery được mã hoá trước khi sử dụng. Main hợp lệ nhưng không thể bảo vệ sẽ mở read-only thay vì âm thầm khôi phục backup cũ.
@@ -25,7 +23,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - Các hộp xác nhận refresh/thay thế/lưu unverified/xóa tài khoản mặc định **No**. Redaction phủ các field cookie trong header/JSON và định dạng opaque đã biết; vẫn phải review thủ công log trước khi chia sẻ vì không thể đoán mọi định dạng cookie tương lai trong văn bản tự do.
 - Polling cục bộ khi đăng nhập giảm từ 2 giây xuống 0,5 giây và polling kết quả helper từ 500ms xuống 250ms. Vẫn giữ validate đúng cookie, DPAPI, host allowlist, backoff và xóa profile tạm. Đây **không** phải cam kết Roblox đăng nhập nhanh hơn hoặc session không bao giờ hết hạn.
 - 5 ngôn ngữ: **English, Tiếng Việt, 日本語, 한국어, 中文（简体）**; đổi ngôn ngữ không xóa nội dung đang nhập.
-- 7 theme có sẵn: Sam (glass blue), Aurora, Midnight, Catppuccin, Light, Forest, Sunset.
+- 6 theme có sẵn: Aurora, Midnight, Catppuccin, Light, Forest, Sunset.
 - Theme tùy chỉnh bằng **JSON dữ liệu** hoặc API trong source; app không chạy file Python từ theme.
 - Ảnh PNG logo/header tùy chọn, được kiểm tra chữ ký file, đường dẫn, dung lượng và số pixel.
 - Tùy chỉnh màu nhấn, font/cỡ chữ, kiểu/khoảng đệm nút, tốc độ animation.
@@ -88,19 +86,22 @@ Quy trình khuyến nghị để không gặp lại:
 
 Ghi chú kỹ thuật: dấu vết mạng chỉ đọc **bảng định tuyến cục bộ** (`connect()` UDP không gửi gói tin), nên không có request nào ra ngoài. Nếu ISP đổi IP công khai mà card mạng không đổi, app không phát hiện được — khi đó hãy dựa vào mốc **Last verified** trong Details/Session Doctor.
 
-## Ngôn ngữ thiết kế
+## Bố cục
 
-v1.0.0 theo ảnh mẫu *Sam* (Milkinside): **xanh đậm, kính, một nút pill đen**.
+Không còn "ngôn ngữ thiết kế" để giải thích, và đó là chủ ý: hero kính xanh phía
+trên danh sách đã bị bỏ, vì card + pill + khối số liệu cùng vẽ trên một canvas là
+cách nhanh nhất để chữ nọ đè lên chữ kia trong Tk. Thứ còn lại là bố cục phải chạy
+được hằng ngày:
 
-| Thành phần | Cách làm trong Tk |
+| Vùng | Nội dung |
 | --- | --- |
-| Nền | `ui_kit.paint_backdrop()` — gradient navy → royal blue + oval stipple + cung sáng, gợi các "cánh hoa" gấp khối 3D. |
-| Card kính | `ui_kit.GlassCard` — canvas bo tròn, 4 vòng polygon tối dần thay cho bóng mờ (Tk không có blur), bên trong là Frame `.body` bình thường. |
-| Pill đen / trắng | `PillButton(kind="ink" hoặc "glass", caps=True)`. |
-| Mark dải lụa | `ui_kit.draw_logo_mark()` — 3 line smooth + bóng lệch để tạo cảm giác kính. |
-| Link chữ nhỏ | `ui_kit.draw_caps_link()` — chữ in hoa giãn cách, có hover và click. |
+| Header | Tiêu đề trang, ô tìm kiếm, chọn ngôn ngữ, nút theme. |
+| Trang Accounts | Card nhập mục tiêu launch (Place ID / Job ID / Launch data / phương thức), toolbar, danh sách tài khoản, panel chi tiết. |
+| Trang Sessions | Mỗi Roblox client đang chạy là một card: PID, tên file, thời gian chạy, RAM, tài khoản khớp, nút *End client*. |
+| Status bar | Số đã chọn / hợp lệ / hết hạn, mã `net` và số version. |
 
-Tk không có alpha, nên độ trong được giả lập: stipple cho cánh hoa, polygon xếp lớp cho bóng, card màu `#EFF2FC` thay vì kính thật. Tất cả vẽ lúc chạy — không phải ảnh chụp, nên sắc nét ở mọi kích thước cửa sổ và không cần file asset.
+Card bo tròn và pill được vẽ bằng canvas Tk (`ram_app/ui_kit.py`), theme chỉ là
+bảng màu dữ liệu, không phụ thuộc ảnh chụp hay file asset.
 
 ## Mục Phiên chạy — xem cái gì đang mở
 

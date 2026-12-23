@@ -16,9 +16,8 @@ from .customization import (
     normalize_theme_definition,
 )
 
-# Soft gradients per theme name; ui_kit draws them behind the hero surfaces.
+# Soft gradients per theme name; ui_kit draws them behind the dashboard surfaces.
 THEME_GRADIENTS = {
-    "sam": ("#DFE7FB", "#E9EEFB", "#D7E2FA"),
     "aurora": ("#FDEFF6", "#F1E9FF", "#E6F3FF"),
     "light": ("#F3F6FB", "#EDF3FA", "#E8F1FB"),
     "sunset": ("#1B1218", "#251820", "#30202B"),
@@ -28,6 +27,8 @@ THEME_GRADIENTS = {
 }
 
 DEFAULT_GRADIENT = ("#FDEFF6", "#F1E9FF", "#E6F3FF")
+# The palette the app falls back to when settings name something missing.
+DEFAULT_THEME_NAME = "aurora"
 
 
 def theme_gradient(name: str) -> tuple[str, str, str]:
@@ -35,17 +36,6 @@ def theme_gradient(name: str) -> tuple[str, str, str]:
 
 
 THEMES = {
-    # "Sam" — Milkinside-style glass blue: near-black navy type on white glass
-    # cards, royal-blue accent, soft periwinkle canvas. Pairs with the deep blue
-    # petal backdrop painted by ui_kit.paint_backdrop for the hero/welcome card.
-    "sam": {
-        "label": "Sam (glass blue)",
-        "bg": "#E9EEFB", "sidebar": "#F5F8FF", "panel": "#FFFFFF",
-        "panel_alt": "#EDF2FE", "input": "#F8FAFF", "border": "#D3DEF6",
-        "text": "#050A2E", "muted": "#5C688F", "accent": "#1E4DC6",
-        "accent_hover": "#2B5BE0", "on_accent": "#FFFFFF", "green": "#0F9D63",
-        "red": "#D6455D", "amber": "#B4912B", "purple": "#6C5CE7",
-    },
     # Graphite is intentionally neutral: dark gray surfaces with a restrained
     # slate accent, rather than the previous high-saturation navy/cyan panels.
     "midnight": {
@@ -114,13 +104,13 @@ def _mix(start: str, end: str, ratio: float) -> str:
 class ThemeManager:
     """Apply built-in or data-only custom themes and presentation settings."""
 
-    def __init__(self, root: tk.Tk, name: str = "midnight",
+    def __init__(self, root: tk.Tk, name: str = "aurora",
                  custom_themes: dict | None = None, settings: dict | None = None):
         self.root = root
         self.custom_themes = dict(custom_themes or {})
         self.settings = dict(settings or {})
-        self.name = "midnight"
-        self.colors = dict(THEMES["midnight"])
+        self.name = "aurora"
+        self.colors = dict(THEMES["aurora"])
         self.font_family = "Segoe UI"
         self.font_size = 9
         self.button_style = "flat"
@@ -139,7 +129,7 @@ class ThemeManager:
             raise ValueError("Invalid custom theme name")
         key = "custom:" + clean_name
         self.custom_themes[key] = normalize_theme_definition(
-            definition, THEMES["midnight"], clean_name,
+            definition, THEMES[DEFAULT_THEME_NAME], clean_name,
         )
         return key
 
@@ -156,7 +146,7 @@ class ThemeManager:
         if settings is not None:
             self._presentation(settings)
         available = self.available_themes()
-        selected = name if name in available else "midnight"
+        selected = name if name in available else DEFAULT_THEME_NAME
         self.name = selected
         definition = available[selected]
         if selected.startswith("custom:"):

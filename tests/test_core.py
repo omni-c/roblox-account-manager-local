@@ -11,6 +11,7 @@ from pathlib import Path
 from ram_app.core import (
     AUTH_TICKET_URL,
     CLIENT_ASSERTION_URL,
+    DEFAULT_SETTINGS,
     IDENTITY_URL,
     LEGACY_VALIDATION_URL,
     REFERER_URL,
@@ -378,7 +379,7 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(settings["check_on_startup"])
         self.assertFalse(settings["sidebar_visible"])
         self.assertFalse(settings["animations"])
-        self.assertEqual(settings["theme"], "midnight")
+        self.assertEqual(settings["theme"], DEFAULT_SETTINGS["theme"])
 
 
 class CookieReplacementTests(unittest.TestCase):

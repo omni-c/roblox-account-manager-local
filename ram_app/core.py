@@ -69,8 +69,11 @@ MAX_BODY_BYTES = 2_000_000
 MAX_AVATAR_BYTES = 3_000_000
 
 BUILTIN_THEMES = frozenset(
-    {"sam", "aurora", "midnight", "catppuccin", "light", "forest", "sunset"}
+    {"aurora", "midnight", "catppuccin", "light", "forest", "sunset"}
 )
+# Retired theme names still living in old settings files, mapped to their
+# replacement. "sam" was the glass-blue palette of the abandoned redesign.
+RETIRED_THEMES = {"sam": "aurora"}
 LANGUAGE_CODES = frozenset({"en", "vi", "ja", "ko", "zh"})
 
 DEFAULT_SETTINGS = {
@@ -83,8 +86,7 @@ DEFAULT_SETTINGS = {
     "check_on_startup": False,
     # Public builds are opt-in: /v1 refresh can replace a browser session.
     "session_maintenance": False,
-    "theme": "sam",  # glass-blue dashboard; the theme button still cycles
-    "ui_rev": 0,  # bumped when a redesign should migrate untouched installs
+    "theme": "aurora",  # the theme button still cycles through the rest
     "sidebar_visible": True,
     "animations": True,
     "language": "en",
@@ -524,30 +526,15 @@ class AccountStore:
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)
-        # Redesign migration, once per generation:
-        #   ui_rev 1 — untouched "midnight" installs move to "aurora".
-        #   ui_rev 2 — "aurora"/"midnight" installs move to "sam".
-        #   ui_rev 3 — every built-in theme moves to "sam" once: the glass-blue
-        #     redesign is the point, and a saved "sunset" would otherwise hide
-        #     it. Custom themes are never touched. After this generation a
-        #     theme choice sticks for good.
-        try:
-            ui_rev = int(settings.get("ui_rev", 0))
-        except (TypeError, ValueError):
-            ui_rev = 0
+        # A settings file written by a build that shipped a theme we no longer
+        # have must not leave the window unstyled: map the retired name across,
+        # and fall back to the default theme for anything unknown.
         theme_choice = str(settings.get("theme", ""))
-        if ui_rev < 1 and theme_choice == "midnight":
-            theme_choice = "aurora"
-        if ui_rev < 2 and theme_choice in {"aurora", "midnight"}:
-            theme_choice = "sam"
-        if ui_rev < 3 and theme_choice in BUILTIN_THEMES:
-            theme_choice = "sam"
-        settings["theme"] = theme_choice
-        settings["ui_rev"] = 3
-        theme = str(settings.get("theme", "midnight"))
+        settings["theme"] = RETIRED_THEMES.get(theme_choice, theme_choice)
+        theme = settings["theme"]
         custom_name = theme.removeprefix("custom:") if theme.startswith("custom:") else ""
         if theme not in BUILTIN_THEMES and not (custom_name and clean_theme_name(custom_name)):
-            settings["theme"] = "midnight"
+            settings["theme"] = DEFAULT_SETTINGS["theme"]
         language = str(settings.get("language", "en")).strip().lower().replace("_", "-")
         language = language.split("-", 1)[0]
         settings["language"] = language if language in LANGUAGE_CODES else "en"

@@ -36,12 +36,11 @@ PC — PID, image, uptime, RAM — matched to an account only through the `last_
 it recorded. Refresh runs every four seconds while the page is open; *End client*
 and *End all* ask first and report the OS error verbatim if Windows refuses.
 
-**Interface.** The glass-blue "Sam" design: navy → royal backdrop with soft
-folded petals, a light glass card, one near-black pill and one white pill, and
-letter-spaced micro labels. Open the **Introducing RAM** card from the **?**
-button. Seven themes, five languages, custom JSON themes and optional local PNGs.
-Everything is drawn with Tk canvases — no Pillow, no bundled images, no extra
-dependency.
+**Interface.** A plain window: launch target on top, one toolbar (*Select
+visible*, *Check all*, *Re-login expired*, *Session Doctor*), the account list
+with a details panel beside it, and the counts plus the `net` code in the status
+bar. Six themes, five languages, custom JSON themes and optional local PNGs.
+There is no decorative hero or glass card — that design was dropped.
 
 ## Verify before you trust it
 

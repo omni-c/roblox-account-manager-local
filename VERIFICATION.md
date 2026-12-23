@@ -40,7 +40,7 @@ builds the onefile EXE, compares the built binary's `--version` with
 | Launch | Protocol and direct argv construction, ticket validation, retry only for transient failures, expired-mid-launch recovery, generation guards against stale callbacks. |
 | Egress | Fingerprint stability, tracker persistence, maintenance pause on change, pre-launch guard branches. |
 | Sessions page | `tasklist` CSV and `ps` parsing, quoted `"812,345 K"` memory, `RobloxStudioBeta` excluded, `last_pid` matching, `kill_command` per platform, `terminate` reporting, card reuse when the PID set is unchanged, confirmation before ending, `last_pid` cleared only after a successful end. |
-| UI | Hero/glass card painting, welcome card (size, copy, caps labels, actions, language switch, single instance), pill Button-API subset, theme cycling, `localize_tree`, and a callback-error recorder that fails the suite if any Tk callback raises during a rebuild or page switch. |
+| UI | Accounts toolbar and page wiring, sessions page, dialogs, pill Button-API subset and caps labels, theme cycling (including the retired-theme fallback), `localize_tree`, and a callback-error recorder that fails the suite if any Tk callback raises during a rebuild or a page switch. |
 | i18n | Every catalog covers the same core labels, placeholders always render, unknown strings are never invented, draft input survives a language switch. |
 
 The **callback-error recorder** exists because a Tk exception inside a binding is
@@ -61,7 +61,7 @@ throwing on every card repaint.
 | `RAM-1.0.0-windows-x64.zip` | 22,212,310 B |
 | `RAM-1.0.0-windows-x64.exe.sha256` | 92 B |
 | `RAM-1.0.0-source.zip` | 307,848 B |
-| Local suite (Linux, no Tk display) | 250 passed, 107 skipped (Tk tests skip without a display) |
+| Local suite (Linux, no Tk display) | 252 passed, 99 skipped (Tk tests skip without a display) |
 | CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
 
 The sidecar hash cannot be read back from the sandbox that produced these notes
@@ -80,9 +80,8 @@ verify a downloaded EXE against the `.sha256` from the same release with
   provider-side rotation are the user's setup, not something this repo can prove.
 - No proof that ending a client ends a Roblox session, only that the process was
   terminated and the OS error is reported verbatim when it was not.
-- No pixel comparison against the design reference: the glass card, petals and
-  shadows are Tk approximations (no blur, no alpha), verified by construction and
-  by tests that the painting code runs, not by image diff.
+- No screenshot comparison for the window: layout is verified by construction and
+  by tests that the widgets exist and paint, not by an image diff.
 - The binary is not code-signed.
 
 ## Manual checks worth doing before relying on it

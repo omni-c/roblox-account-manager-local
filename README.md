@@ -14,11 +14,9 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 
 ## What RAM does
 
-- **"Sam"-style glass blue design:** the Accounts page opens on a deep navy → royal-blue backdrop with soft folded petals, and a light glass card carrying the ribbon mark, a greeting, live counters, a near-black *Re-login expired* pill, a white *Check all* pill, and letter-spaced micro links to *Sessions*, *Session Doctor* and the *Activity log*. Live stat blocks (`valid / expired / open`) sit on the backdrop.
-- **Introducing RAM welcome card:** the same composition as a real window — frameless, draggable, closes with ✕ or Esc, and offers *Get started* (back to Accounts) and *Sign in* (opens the Web login flow) plus a *Visit the repo* link. Reopen it any time from the **?** button in the header; it is not auto-shown, so it never interrupts a session check.
-- **Everything is still plain Tk:** the glass card is a canvas-painted rounded surface with layered shadow rings, the petals are dithered ovals, and the mark is drawn with smoothed lines. No Pillow, no bundled imagery, no new dependency; older themes keep the layout and simply swap the palette.
-- **Running sessions** (new sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
-- **Seven built-in themes (Sam, Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Sam* is the default; the header theme button cycles through all of them plus your JSON themes.
+- **A plain window, on purpose.** The Accounts page is the launch target card, one toolbar (*Select visible*, *Check all*, *Re-login expired*, *Session Doctor*), then the account list with a details panel beside it; counts and the `net` code live in the status bar. Nothing is painted over anything else, and everything is stock Tk — no Pillow, no bundled imagery, no new dependency.
+- **Running sessions** (sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
+- **Six built-in themes (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Aurora* is the default; the header theme button cycles through all of them plus your JSON themes.
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
 - **Smart Launch:** one automatic retry for transient failures (network/5xx/worker) and never for a Roblox rejection; an expired session discovered mid-launch offers the one action that works; Activity logs a pre-flight summary (ready / expired / unchecked) before anything is queued.
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
@@ -29,7 +27,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - Refresh/destructive confirmations default to **No**. Activity redaction covers named cookie fields in headers/JSON and known opaque formats; unknown future formats in arbitrary free prose still require manual review before sharing.
 - Local Web login polling latency is reduced (cookie polling 0.5s; helper-result polling 250ms) without removing exact-cookie validation, DPAPI, host allowlists, backoff, or profile cleanup. This does not promise faster Roblox authentication or permanent sessions.
 - Five selectable UI languages with English fallback and preserved draft input when switching languages.
-- Seven built-in themes: Sam (glass blue), Aurora, Midnight, Catppuccin, Light, Forest, and Sunset.
+- Six built-in themes: Aurora, Midnight, Catppuccin, Light, Forest, and Sunset.
 - Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
 - Optional locally imported PNG logo/header images, with file-signature, path, size, and pixel-dimension checks.
 - Configurable accent color, font family/size, button style/padding, and animation speed.
@@ -87,19 +85,23 @@ Recommended routine: pick one stable network for Roblox, sign in there (preferab
 
 The fingerprint is read from the local routing table only (a UDP `connect()` sends no packet). If an ISP re-numbers the public IP without changing the network adapter, RAM cannot see it — rely on **Last verified** in Details/Session Doctor in that case.
 
-## The design language
+## The layout
 
-v1.0.0 follows the *Sam* widget shot (Milkinside): **deep blue, glass, one dark pill**.
+There is no art direction to explain, and that is deliberate: the glass-blue hero
+that used to sit above the list is gone, because a card, pills and stat blocks
+painted on one canvas are the easiest way to end up with text on top of text in
+Tk. What is left is the composition that has to work every day:
 
-| Piece | How it is made in Tk |
+| Area | What is there |
 | --- | --- |
-| Backdrop | `ui_kit.paint_backdrop()` — navy → royal-blue gradient plus dithered ovals and rim arcs that read as folded 3D petals. |
-| Glass card | `ui_kit.GlassCard` — a canvas-painted rounded surface ringed by four darkening shadow polygons (no Gaussian blur in Tk), with a normal Frame in `.body`. |
-| Dark / white pills | `PillButton(kind="ink" | "glass", caps=True)` — the near-black primary and the white secondary, with letter-spaced upper-case labels. |
-| Ribbon mark | `ui_kit.draw_logo_mark()` — three smoothed lines with a shadow offset for the glass bevel. |
-| Micro links | `ui_kit.draw_caps_link()` — letter-spaced caps text items with hover cursor and click binding. |
+| Header | Page title, search box, language selector, theme button. |
+| Accounts page | Launch target card (Place ID / Job ID / Launch data / method), toolbar, account list, details panel. |
+| Sessions page | One card per running Roblox client: PID, image, uptime, RAM, account match, *End client*. |
+| Status bar | Selected / valid / expired counts, the `net` fingerprint and the version. |
 
-Because Tk has no alpha channel, translucency is faked: stipple patterns for the petals, layered polygons for the shadow, and a light `#EFF2FC` card instead of real glass. Nothing here is a screenshot — it is drawn at runtime, so it stays sharp at any window size and needs no asset files.
+Rounded cards and pills are drawn with Tk canvases (`ram_app/ui_kit.py`), the
+themes are data-only palettes, and nothing depends on a screenshot or an image
+asset.
 
 ## Running sessions — what is open right now
 
@@ -217,8 +219,7 @@ ram_app/dialogs.py          Account/Web/Import workflows
 ram_app/settings_dialog.py  Validated public settings
 ram_app/i18n.py             Five-language catalogs and widget localization
 ram_app/theme.py            Built-in/custom theme manager + gradient stops
-ram_app/ui_kit.py           Gradient canvas, glass cards, pills, petals
-ram_app/welcome.py          "Introducing RAM" welcome card
+ram_app/ui_kit.py           Gradient canvas, rounded cards, pill buttons
 ram_app/sessions.py         Roblox process enumeration, matching, kill
 ram_app/customization.py    Data-only theme/PNG validation
 ram_app/widgets.py          Buttons, cards, scrolling, dialogs

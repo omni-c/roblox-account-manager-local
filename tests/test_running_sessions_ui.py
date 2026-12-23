@@ -1,6 +1,6 @@
 # Tk teardown intentionally contains unexpected cleanup failures.
 # ruff: noqa: BLE001
-"""Tk coverage for the dashboard hero and the Running sessions page.
+"""Tk coverage for the accounts toolbar and the Running sessions page.
 
 Roblox itself is never contacted here: the process enumeration and the
 ``terminate`` helper are patched, so these tests also run on a CI box with no
@@ -137,22 +137,18 @@ class RunningSessionsUiTests(unittest.TestCase):
         self.assertTrue(self.app.sessions_empty.winfo_exists())
         self.assertEqual(str(self.app.sessions_end_all_btn.cget("state")), "disabled")
 
-    def test_hero_lives_on_the_accounts_page(self):
+    def test_accounts_page_keeps_its_plain_toolbar(self):
+        # The glass hero card is gone on purpose: the page is the launch target,
+        # one toolbar and the list, so nothing can overlap the way it did.
         self.app.show_page("accounts")
         self.app.update()
-        self.assertTrue(self.app.hero_canvas.winfo_exists())
-        self.assertTrue(self.app.hero_card.winfo_exists())
-        self.assertIn("accounts", self.app.hero_subtitle_label.cget("text"))
-        for pill in (self.app.hero_relogin, self.app.hero_check):
-            self.assertEqual(str(pill.cget("state")), "normal")
-        self.assertEqual(len(self.app._hero_link_items), 3)
-        # The caps pills letter-space what they draw but keep the raw label.
-        self.assertEqual(self.app.hero_relogin.cget("text"), "Re-login expired")
-        self.assertEqual(
-            self.app.hero_relogin._display_text(), "R E - L O G I N   E X P I R E D",
-        )
-        self.assertEqual([label for label, _value in self.app.hero_stats],
-                         ["valid", "expired", "open"])
+        self.assertFalse(hasattr(self.app, "hero_canvas"))
+        self.assertTrue(self.app.accounts_toolbar.winfo_exists())
+        for button in (self.app.check_all_btn, self.app.relogin_all_btn,
+                       self.app.doctor_btn, self.app.select_visible_btn):
+            self.assertEqual(str(button.cget("state")), "normal")
+        self.assertEqual(self.app.check_all_btn.cget("text"), "Check all")
+        self.assertEqual(self.app.relogin_all_btn.cget("text"), "Re-login expired")
 
     # -- rendering -----------------------------------------------------
     def test_rows_match_accounts_and_reuse_cards(self):
@@ -260,12 +256,11 @@ class RunningSessionsUiTests(unittest.TestCase):
 
     # -- language ------------------------------------------------------
     def test_pill_buttons_follow_the_language(self):
-        self.assertEqual(self.app.hero_relogin.cget("text"), "Re-login expired")
+        self.assertEqual(self.app.sessions_refresh_btn.cget("text"), "Refresh")
         self.app.language_var.set("Tiếng Việt")
         self.app._language_changed()
         self.app.update()
         self.assertEqual(self.app.page_title.cget("text"), "Tài khoản")
-        self.assertEqual(self.app.hero_relogin.cget("text"), "Đăng nhập lại phiên hết hạn")
         self.app.show_page("sessions")
         self.app.update()
         self.assertEqual(self.app.sessions_refresh_btn.cget("text"), "Làm mới")

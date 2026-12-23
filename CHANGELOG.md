@@ -56,18 +56,16 @@ account, and launch the game — one window, no browser tab juggling.
 
 ### Interface
 
-- **Glass-blue "Sam" design:** deep navy → royal backdrop with soft folded
-  petals, a light glass card with layered shadow, a near-black primary pill and a
-  white secondary pill, letter-spaced upper-case micro labels — all drawn with
-  Tk canvases (`ram_app/ui_kit.py`), so there is no Pillow, no bundled imagery
-  and no new dependency.
-- **Introducing RAM welcome card** (`ram_app/welcome.py`): the same composition
-  as a frameless, draggable window with *Get started*, *Sign in* and a repo link.
-  Open it from the **?** button; it never opens itself.
-- **Seven built-in themes** (Sam, Aurora, Midnight, Catppuccin, Light, Forest,
-  Sunset), data-only custom themes from JSON, and optional local PNG logo/header.
+- **Plain, predictable layout:** the Accounts page is the launch target card, one
+  toolbar (*Select visible*, *Check all*, *Re-login expired*, *Session Doctor*),
+  then the account list with its details panel. No hero card, no decorative
+  backdrop, no overlapping panels — the redesign that shipped a glass hero was
+  dropped, and a `theme: "sam"` left in an old settings file is mapped back to
+  *Aurora* on load.
+- **Six built-in themes** (Aurora, Midnight, Catppuccin, Light, Forest, Sunset),
+  data-only custom themes from JSON, and optional local PNG logo/header.
 - **Five UI languages** (English, Tiếng Việt, 日本語, 한국어, 中文) with English
-  fallback, letter-spaced labels included.
+  fallback.
 
 ### Storage and privacy
 
@@ -86,8 +84,8 @@ account, and launch the game — one window, no browser tab juggling.
 - 360+ unit and Tk tests: cookie parsing and ambiguity rules, DPAPI round-trips,
   backup/migration, launch URL construction and retry policy, egress gating,
   process parsing/matching/kill commands, i18n catalogs, and Tk tests for the
-  account list, dialogs, sessions page, hero, welcome card, theme switching and
-  the end-client confirmation.
+  account list, dialogs, sessions page, toolbar, theme switching and the
+  end-client confirmation.
 - CI (`windows-latest`) runs compile, Ruff, the version gate, the full suite with
   a real Tk display and a secret-pattern scan; the release workflow rebuilds the
   EXE, compares its `--version` with `ram_app.core.VERSION` and publishes the

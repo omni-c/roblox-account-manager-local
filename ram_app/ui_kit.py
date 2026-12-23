@@ -214,6 +214,11 @@ def _alive(widget) -> bool:
         return False
 
 
+# Solid pill fills. They belong to the button, not to a theme palette: one
+# near-black action and one white action read the same in every theme.
+PILL_INK = "#050A2E"
+
+
 class PillButton(tk.Canvas):
     """Pill-shaped button drawn on a Canvas (Tk has no rounded buttons).
 
@@ -263,12 +268,12 @@ class PillButton(tk.Canvas):
     def _palette(self) -> tuple[str, str, str]:
         c = self.colors
         if self.kind == "ink":
-            return (SAM_INK, SAM_INK, "#FFFFFF") if self._state != "disabled" else (
+            return (PILL_INK, PILL_INK, "#FFFFFF") if self._state != "disabled" else (
                 "#3A4260", "#3A4260", "#C9D1E8",
             )
         if self.kind == "glass":
             fill = "#F3F6FE" if self._hover and self._state != "disabled" else "#FFFFFF"
-            text = SAM_INK if self._state != "disabled" else "#8A93B0"
+            text = PILL_INK if self._state != "disabled" else "#8A93B0"
             return fill, "#D7E0F5", text
         if self._state == "disabled":
             fill = c.get("panel_alt", "#EDEAF5")
@@ -409,55 +414,18 @@ class PillButton(tk.Canvas):
 
 __all__ = [
     "FALLBACK_GRADIENT",
-    "SAM_BACKDROP",
-    "SAM_CARD",
-    "SAM_INK",
-    "SAM_LINK",
-    "GlassCard",
     "GradientCanvas",
     "PillButton",
     "RoundCard",
-    "draw_caps_link",
-    "draw_logo_mark",
     "gradient_color",
     "hex_to_rgb",
     "mix",
-    "paint_backdrop",
     "pill_buttons",
     "rgb_to_hex",
     "rounded_points",
     "send_to_back",
     "tracked",
 ]
-
-# ---------------------------------------------------------------------------
-# "Sam" glass-blue art direction (Milkinside-style widget)
-#
-# Tk cannot blur, so the look is built from layered shapes: a deep navy -> royal
-# blue backdrop, big dithered "petals" that read as soft folds, and light glass
-# cards with concentric shadow rings instead of a Gaussian shadow.
-# ---------------------------------------------------------------------------
-SAM_BACKDROP = ("#02061A", "#03135A", "#0F35A8")
-SAM_CARD = "#EFF2FC"
-SAM_CARD_EDGE = "#FFFFFF"
-SAM_INK = "#050A2E"
-SAM_LINK = "#3E4B79"
-# Soft folds of the reference backdrop: dithered ovals underneath, two darker
-# creases on top, then bright rim arcs. Tk has no alpha, so "soft" is stipple.
-SAM_PETALS = (
-    (-0.34, -0.50, 0.46, 0.62, "#1E4DC6", "gray25"),
-    (0.14, -0.62, 0.98, 0.44, "#2A5CCB", "gray25"),
-    (-0.40, 0.30, 0.40, 1.24, "#1B47B4", "gray25"),
-    (0.40, 0.16, 1.24, 1.14, "#2456C4", "gray12"),
-    (-0.10, -0.20, 0.66, 0.84, "#3F76D8", "gray12"),
-    (0.52, -0.34, 1.16, 0.50, "#4E84DD", "gray12"),
-)
-SAM_CREASES = (
-    ((-0.12, 0.36), (0.34, 0.10), (0.64, 0.32), (0.36, 0.62), (0.00, 0.58), "#081F62"),
-    ((0.30, -0.12), (0.74, -0.28), (1.04, 0.02), (0.78, 0.30), (0.44, 0.22), "#0A2470"),
-    ((0.52, 0.52), (0.98, 0.36), (1.20, 0.66), (0.92, 0.94), (0.58, 0.86), "#061A52"),
-)
-SAM_SHADOW_RINGS = ("#071044", "#050C33", "#030822", "#010514")
 
 
 def send_to_back(widget) -> None:
@@ -479,138 +447,3 @@ def tracked(text: str, spacing: int = 1) -> str:
     gap = " " * (2 + max(0, spacing))
     padded = [(" " * max(0, spacing)).join(word) if len(word) > 1 else word for word in words]
     return gap.join(padded)
-
-
-def paint_backdrop(canvas, width: int, height: int, stops=None) -> None:
-    """Deep blue gradient with soft folded petals (the shot's 3D ribbon flower)."""
-    if width <= 2 or height <= 2:
-        return
-    colours = list(stops or SAM_BACKDROP) or list(SAM_BACKDROP)
-    bands = max(24, height // 3)
-    for index in range(bands):
-        ratio = index / max(1, bands - 1)
-        colour = gradient_color(colours, ratio)
-        top = index * height / bands
-        canvas.create_rectangle(0, top, width, top + height / bands + 1,
-                                fill=colour, outline=colour)
-    for left, top, right, bottom, colour, stipple in SAM_PETALS:
-        canvas.create_oval(
-            left * width, top * height, right * width, bottom * height,
-            fill=colour, outline="", stipple=stipple,
-        )
-    for patch in SAM_CREASES:
-        points = [coordinate for index, coordinate in enumerate(patch[:-1])]
-        scaled = []
-        for index, value in enumerate(points):
-            scaled.append(value * (width if index % 2 == 0 else height))
-        canvas.create_polygon(
-            *scaled, fill=patch[-1], outline="", smooth=True, splinesteps=18,
-        )
-    # Bright rim arcs: the folds catch light on one edge only.
-    canvas.create_arc(
-        -0.16 * width, -0.26 * height, 0.60 * width, 0.54 * height,
-        start=203, extent=96, style="arc", outline="#8FB4F0", width=2,
-    )
-    canvas.create_arc(
-        0.34 * width, 0.12 * height, 1.08 * width, 1.02 * height,
-        start=18, extent=104, style="arc", outline="#A9C4F2", width=2,
-    )
-    canvas.create_arc(
-        -0.30 * width, 0.40 * height, 0.30 * width, 1.10 * height,
-        start=250, extent=90, style="arc", outline="#6E97DE", width=2,
-    )
-    # A single soft highlight, small enough to read as light, not as a ball.
-    canvas.create_oval(
-        -0.06 * width, -0.30 * height, 0.26 * width, 0.02 * height,
-        fill="#DCE6FA", outline="", stipple="gray12",
-    )
-
-
-def draw_logo_mark(canvas, centre_x: float, centre_y: float, size: float,
-                   colour: str = "#F8FAFF", shade: str = "#C6D4F2") -> None:
-    """The glassy ribbon mark: a soft shadowed S-route with a lighter bevel."""
-    half = max(6.0, size / 2)
-    points = (
-        centre_x - half * 0.72, centre_y - half * 0.42,
-        centre_x + half * 0.52, centre_y - half * 0.42,
-        centre_x + half * 0.52, centre_y + half * 0.04,
-        centre_x - half * 0.52, centre_y + half * 0.04,
-        centre_x - half * 0.52, centre_y + half * 0.48,
-        centre_x + half * 0.72, centre_y + half * 0.48,
-    )
-    width = max(3, int(size * 0.22))
-    canvas.create_line(
-        *[value + (2 if index % 2 else 0) for index, value in enumerate(points)],
-        fill="#8FA6D8", width=width, capstyle="round", joinstyle="round",
-        smooth=True, splinesteps=12,
-    )
-    canvas.create_line(
-        *points, fill=colour, width=max(2, width - 2), capstyle="round",
-        joinstyle="round", smooth=True, splinesteps=12,
-    )
-    canvas.create_line(
-        *points[:6], fill=shade, width=max(1, width // 4), capstyle="round",
-        joinstyle="round", smooth=True, splinesteps=12,
-    )
-
-
-def draw_caps_link(canvas, x: float, y: float, text: str, command=None,
-                   colour: str = SAM_LINK, font=("Segoe UI", 7, "bold"),
-                   anchor: str = "center") -> int:
-    """Uppercase tracked link drawn on a canvas; returns the text item id."""
-    item = canvas.create_text(
-        x, y, text=tracked(text.upper()), fill=colour, font=font, anchor=anchor,
-    )
-    if callable(command):
-        canvas.tag_bind(item, "<Button-1>", lambda _event: command())
-        canvas.tag_bind(item, "<Enter>", lambda _event: canvas.configure(cursor="hand2"))
-        canvas.tag_bind(item, "<Leave>", lambda _event: canvas.configure(cursor=""))
-    return item
-
-
-class GlassCard(tk.Frame):
-    """Light glass surface with a faked soft shadow, for the blue backdrops."""
-
-    def __init__(self, parent, radius: int = 26, pad: int = 20,
-                 fill: str = SAM_CARD, width: int | None = None,
-                 height: int | None = None, **kwargs):
-        self.radius = max(0, int(radius))
-        self.pad = max(0, int(pad))
-        self.fill = fill
-        kwargs.setdefault("bg", SAM_INK)
-        kwargs.setdefault("highlightthickness", 0)
-        kwargs.setdefault("bd", 0)
-        super().__init__(parent, **kwargs)
-        if width and height:
-            self.configure(width=width, height=height)
-            self.pack_propagate(False)
-            self.grid_propagate(False)
-        self.canvas = tk.Canvas(self, highlightthickness=0, bd=0, bg=SAM_INK)
-        self.canvas.place(x=0, y=0, relwidth=1, relheight=1)
-        self.body = tk.Frame(self, bg=fill, highlightthickness=0, bd=0)
-        self.body.pack(fill="both", expand=True, padx=self.pad, pady=self.pad)
-        self.bind("<Configure>", lambda _event: self.redraw())
-
-    def redraw(self) -> None:
-        width = self.winfo_width()
-        height = self.winfo_height()
-        if width <= 4 or height <= 4:
-            return
-        self.canvas.delete("card")
-        inset = self.radius * 0.35
-        for order, colour in enumerate(reversed(SAM_SHADOW_RINGS)):
-            spread = (len(SAM_SHADOW_RINGS) - order) * 2
-            self.canvas.create_polygon(
-                rounded_points(
-                    spread, spread + 4, width - spread, height - spread + 4,
-                    self.radius + spread * 0.5,
-                ),
-                smooth=True, splinesteps=24, fill=colour, outline="", tags="card",
-            )
-        self.canvas.create_polygon(
-            rounded_points(inset, inset, width - inset, height - inset, self.radius),
-            smooth=True, splinesteps=28, fill=self.fill, outline=SAM_CARD_EDGE,
-            width=1, tags="card",
-        )
-        send_to_back(self.canvas)
-        self.body.lift()

@@ -884,7 +884,7 @@ RUNNING_TRANSLATIONS = {
     },
 }
 
-# Welcome card + hero vocabulary.
+# Dashboard vocabulary (counts, states, short labels).
 EN.update({
     "valid": "valid",
         "expired": "expired",
