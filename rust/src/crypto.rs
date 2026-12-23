@@ -107,6 +107,9 @@ pub struct DevCrypto;
 
 impl Crypto for DevCrypto {
     fn protect(&self, plaintext: &str) -> Result<String, SecurityError> {
+        if plaintext.is_empty() {
+            return Ok(String::new());
+        }
         Ok(format!("dev-only:{}", b64::encode(plaintext.as_bytes())))
     }
 

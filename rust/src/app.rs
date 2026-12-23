@@ -605,9 +605,11 @@ impl App {
     }
 
     fn end_session(&self, payload: &Map<String, Value>) -> Value {
-        let pid = match payload.get("pid").and_then(Value::as_u64) {
-            Some(pid) if pid > 0 && pid <= u32::MAX as u64 => pid as u32,
-            _ => return failure("That PID is not a number."),
+        // The page sends a number; a person typing a PID into a call or an older
+        // client sends a string. Both are a PID, anything else is not.
+        let pid = match pid_from(payload.get("pid")) {
+            Some(pid) => pid,
+            None => return failure("That PID is not a number."),
         };
         let matched = {
             let inner = self.inner.lock().unwrap();
@@ -692,6 +694,18 @@ impl App {
         }
         ok_with(vec![("message", Value::from("Settings saved"))])
     }
+}
+
+fn pid_from(value: Option<&Value>) -> Option<u32> {
+    let number = match value? {
+        Value::Number(number) => number.as_u64()?,
+        Value::String(text) => text.trim().parse::<u64>().ok()?,
+        _ => return None,
+    };
+    if number == 0 || number > u32::MAX as u64 {
+        return None;
+    }
+    Some(number as u32)
 }
 
 pub fn network_changed_since_valid(account: &Map<String, Value>, fingerprint: &str) -> bool {
@@ -818,6 +832,18 @@ mod tests {
             .action("end_session", &payload(&[("pid", "999")]))
             .unwrap();
         assert_eq!(result["ok"], false);
+    }
+
+    #[test]
+    fn a_pid_is_read_from_a_number_or_a_string_but_never_guessed() {
+        assert_eq!(pid_from(Some(&Value::from(4242))), Some(4242));
+        assert_eq!(pid_from(Some(&Value::from("4242"))), Some(4242));
+        assert_eq!(pid_from(Some(&Value::from(" 4242 "))), Some(4242));
+        assert_eq!(pid_from(Some(&Value::from(0))), None);
+        assert_eq!(pid_from(Some(&Value::from(-1))), None);
+        assert_eq!(pid_from(Some(&Value::from("kill"))), None);
+        assert_eq!(pid_from(Some(&Value::from(4_294_967_296u64))), None);
+        assert_eq!(pid_from(None), None);
     }
 
     #[test]
