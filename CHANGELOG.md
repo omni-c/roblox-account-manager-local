@@ -81,7 +81,7 @@ account, and launch the game — one window, no browser tab juggling.
 
 ### Verification
 
-- 360+ unit and Tk tests: cookie parsing and ambiguity rules, DPAPI round-trips,
+- The unit and Tk suite in `tests/` covers: cookie parsing and ambiguity rules, DPAPI round-trips,
   backup/migration, launch URL construction and retry policy, egress gating,
   process parsing/matching/kill commands, i18n catalogs, and Tk tests for the
   account list, dialogs, sessions page, toolbar, theme switching and the
