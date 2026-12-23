@@ -73,10 +73,44 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Compile every target
         working-directory: rust
-        run: cargo build --all-targets
+        shell: pwsh
+        run: |
+          cargo build --all-targets *> rust-build.log
+          $code = $LASTEXITCODE
+          Get-Content rust-build.log | Write-Host
+          if ($code -ne 0) {
+            $blocks = Select-String -Path rust-build.log -Pattern '^error(\[E[0-9]+\])?:' -Context 0,14 |
+              ForEach-Object { $_.Line + "`n" + ($_.Context.PostContext -join "`n") }
+            if (-not $blocks) { $blocks = Get-Content rust-build.log -Tail 80 }
+            $text = ($blocks -join "`n-----`n")
+            $size = 2000
+            for ($i = 0; $i -lt $text.Length; $i += $size) {
+              $chunk = $text.Substring($i, [Math]::Min($size, $text.Length - $i))
+              $chunk = $chunk -replace "%", "%25" -replace "`r?`n", "%0A"
+              Write-Host "::error title=Rust build $([Math]::Floor($i / $size))::$chunk"
+            }
+            exit $code
+          }
       - name: Clippy
         working-directory: rust
-        run: cargo clippy --all-targets
+        shell: pwsh
+        run: |
+          cargo clippy --all-targets *> rust-clippy.log
+          $code = $LASTEXITCODE
+          Get-Content rust-clippy.log | Write-Host
+          if ($code -ne 0) {
+            $blocks = Select-String -Path rust-clippy.log -Pattern '^error(\(E[0-9]+\))?:' -Context 0,12 |
+              ForEach-Object { $_.Line + "`n" + ($_.Context.PostContext -join "`n") }
+            if (-not $blocks) { $blocks = Get-Content rust-clippy.log -Tail 80 }
+            $text = ($blocks -join "`n-----`n")
+            $size = 2000
+            for ($i = 0; $i -lt $text.Length; $i += $size) {
+              $chunk = $text.Substring($i, [Math]::Min($size, $text.Length - $i))
+              $chunk = $chunk -replace "%", "%25" -replace "`r?`n", "%0A"
+              Write-Host "::error title=Rust clippy $([Math]::Floor($i / $size))::$chunk"
+            }
+            exit $code
+          }
       - name: Tests
         working-directory: rust
         shell: pwsh

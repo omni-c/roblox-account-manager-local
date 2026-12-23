@@ -7,9 +7,8 @@
 #![doc(hidden)]
 
 use serde_json::{Map, Value};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::crypto::{Crypto, DevCrypto};
 use crate::launch::{ExeFinder, Starter, TicketFailure, TicketSource};
@@ -170,8 +169,6 @@ impl FakeTickets {
         })
     }
 }
-
-use std::sync::Arc;
 
 impl TicketSource for FakeTickets {
     fn ticket(&self, _cookie: &str) -> Result<String, TicketFailure> {
