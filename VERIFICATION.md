@@ -55,14 +55,15 @@ throwing on every card repaint.
 | Item | Value |
 | --- | --- |
 | Version | `1.2.1` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
-| Source commit | `1c2cd55` (tag `v1.2.1`) |
+| Source commit | `53410f8` (tag `v1.2.1`) |
 | CI run (push) | [51325540361](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325540361) — success (compile, Ruff, version gate, Web UI unit tests, complete suite, secret scan) |
-| CI run (tag) | [51325869421](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325869421) — success |
-| Release run | [51325869421](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325869421) — success, tag `v1.2.1`, published as Latest |
-| `RobloxAccountManager.exe` | 22,479,716 B |
-| `RAM-1.2.1-windows-x64.zip` | 22,248,678 B |
+| CI run (last push, 1000×640 window) | [51326471475](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51326471475) — success |
+| CI run (tag) | [51326756952](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51326756952) — success |
+| Release run | [51326756952](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51326756952) — success, tag `v1.2.1`, published as Latest |
+| `RobloxAccountManager.exe` | 22,480,235 B |
+| `RAM-1.2.1-windows-x64.zip` | 22,248,984 B |
 | `RAM-1.2.1-windows-x64.exe.sha256` | 92 B |
-| `RAM-1.2.1-source.zip` | 361,858 B |
+| `RAM-1.2.1-source.zip` | 362,004 B |
 | Local suite, 1.2.1 (Linux, no Tk display) | 304 passed, 101 skipped, 78 subtests |
 | JavaScript unit tests (`node --test`, Node 22) | 13 passed |
 | jsdom click-through (`tools/smoke_webui.mjs`) | 45/45 checks, no runtime errors |
