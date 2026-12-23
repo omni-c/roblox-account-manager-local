@@ -184,8 +184,9 @@ pub fn default_settings() -> Vec<(&'static str, Value)> {
     defaults()
 }
 
-/// `%LOCALAPPDATA%\RobloxAccountManager` on Windows, `~/.roblox-account-manager`
-/// elsewhere, matching what the Python build uses.
+/// `%LOCALAPPDATA%\RobloxAccountManager` on Windows, `~/.robloxaccountmanager`
+/// elsewhere. Both are what `ram_app.core.get_config_dir()` returns, so the two
+/// builds open the same profile instead of quietly keeping two.
 pub fn default_data_dir() -> PathBuf {
     #[cfg(windows)]
     {
@@ -197,7 +198,7 @@ pub fn default_data_dir() -> PathBuf {
     }
     if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
         if !home.trim().is_empty() {
-            return PathBuf::from(home).join(".roblox-account-manager");
+            return PathBuf::from(home).join(".robloxaccountmanager");
         }
     }
     std::env::temp_dir().join("RobloxAccountManager")
@@ -273,6 +274,20 @@ mod tests {
         let current = fs::read_to_string(dir.join("accounts.json")).unwrap();
         assert!(current.contains("two"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_default_folder_is_the_one_the_python_build_uses() {
+        let dir = default_data_dir();
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if cfg!(windows) {
+            assert_eq!(name, "RobloxAccountManager", "{}", dir.display());
+        } else {
+            assert_eq!(name, ".robloxaccountmanager", "{}", dir.display());
+        }
     }
 
     #[test]
