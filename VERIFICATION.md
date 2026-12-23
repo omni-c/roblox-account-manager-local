@@ -55,18 +55,25 @@ throwing on every card repaint.
 | Item | Value |
 | --- | --- |
 | Version | `1.2.1` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
-| Source commit | `PENDING_121` (tag `v1.2.1`) |
-| CI run (push) | `PENDING_PUSH121` |
-| CI run (tag) | `PENDING_TAG121` |
-| Release run | `PENDING_RELEASE121` — tag `v1.2.1`, published as Latest |
-| `RobloxAccountManager.exe` | `PENDING_EXE121` B |
-| `RAM-1.2.1-windows-x64.zip` | `PENDING_ZIP121` B |
-| `RAM-1.2.1-windows-x64.exe.sha256` | `PENDING_SHA121` B |
-| `RAM-1.2.1-source.zip` | `PENDING_SRC121` B |
+| Source commit | `1c2cd55` (tag `v1.2.1`) |
+| CI run (push) | [51325540361](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325540361) — success (compile, Ruff, version gate, Web UI unit tests, complete suite, secret scan) |
+| CI run (tag) | [51325869421](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325869421) — success |
+| Release run | [51325869421](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51325869421) — success, tag `v1.2.1`, published as Latest |
+| `RobloxAccountManager.exe` | 22,479,716 B |
+| `RAM-1.2.1-windows-x64.zip` | 22,248,678 B |
+| `RAM-1.2.1-windows-x64.exe.sha256` | 92 B |
+| `RAM-1.2.1-source.zip` | 361,858 B |
 | Local suite, 1.2.1 (Linux, no Tk display) | 304 passed, 101 skipped, 78 subtests |
 | JavaScript unit tests (`node --test`, Node 22) | 13 passed |
 | jsdom click-through (`tools/smoke_webui.mjs`) | 45/45 checks, no runtime errors |
 | CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
+
+### Previous release: v1.2.0 (withdrawn)
+
+The `v1.2.0` tag and release were deleted: the animated window opened with a broken
+layout (a duplicated `.row` rule, pages left in flow behind `visibility: hidden`, and
+`hidden` losing to `display`). Its numbers are not quoted because that build is no
+longer downloadable; `v1.2.1` is the same code with those three fixes.
 
 ### Previous release: v1.1.0
 
