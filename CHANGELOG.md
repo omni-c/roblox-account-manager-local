@@ -17,7 +17,7 @@ unchanged, so there is still one UI.
 It is **not** a release. Launching a client, Web login and re-login are not
 ported, so this build can manage accounts but not start a session; the published
 EXE is still the Python build. See [docs/RUST_CORE.md](docs/RUST_CORE.md) for the
-contract, the option list and the exact CI numbers (78 tests, `ram-core.exe` at
+contract, the option list and the exact CI numbers (79 tests, `ram-core.exe` at
 1,565,184 bytes on `windows-latest`).
 
 ## v1.2.1 — the layout the window actually needed (2026-12-22)

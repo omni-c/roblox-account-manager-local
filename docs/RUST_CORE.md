@@ -95,12 +95,12 @@ implements but cannot complete answer `{"ok": false, "error": "…"}`.
 ## What CI has actually measured
 
 The `Rust core` job on `windows-latest` (run
-[51355058878](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355058878))
+[51355656548](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355656548))
 reported:
 
 | Measurement | Value |
 | --- | --- |
-| `cargo test` | **78 passed, 0 failed** (58 unit + 3 CLI + 8 bridge + 5 file format + 4 page parity) |
+| `cargo test` | **79 passed, 0 failed** (59 unit + 3 CLI + 8 bridge + 5 file format + 4 page parity) |
 | `cargo build --release` | `ram-core.exe` = **1,565,184 bytes** (1.49 MB) |
 | `ram-core --info` on Windows | reports DPAPI as available |
 | DPAPI round trip | `CryptProtectData` → `CryptUnprotectData` passes on a normal Windows user account |

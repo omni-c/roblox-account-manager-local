@@ -150,11 +150,11 @@ target\release\ram-core.exe --info
 ```
 
 Measured on run
-[51355058878](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355058878):
+[51355656548](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51355656548):
 
 | Check | Result |
 | --- | --- |
-| `cargo test` | 78 passed, 0 failed |
+| `cargo test` | 79 passed, 0 failed |
 | `cargo clippy --all-targets` | no warnings |
 | `ram-core.exe` (release, stripped, LTO) | 1,565,184 bytes |
 | `--info` | reports DPAPI available, resolves the data folder and page folder |
