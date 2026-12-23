@@ -251,8 +251,10 @@ class JavaScriptTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed here")
+        # Windows paths are not ESM specifiers; file:// URLs are portable.
+        module_url = (WEBUI / "js" / "ui.js").as_uri()
         result = subprocess.run(
-            [node, "-e", f'await import({str(WEBUI / "js" / "ui.js").replace(chr(92), "/")!r})'],
+            [node, "-e", f"await import({module_url!r})"],
             check=False, capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr.strip())
