@@ -14,11 +14,18 @@ envelopes, cookie checks, the session list, preferences, and the same loopback
 bridge (`/api/state`, `/api/action`). The page in `ram_app/webui` is served
 unchanged, so there is still one UI.
 
-It is **not** a release. Launching a client, Web login and re-login are not
-ported, so this build can manage accounts but not start a session; the published
+It is **not** a release. It can add and check accounts, list and end clients, and
+launch a place — but the ticket flow has never met real Roblox, so the published
 EXE is still the Python build. See [docs/RUST_CORE.md](docs/RUST_CORE.md) for the
-contract, the option list and the exact CI numbers (80 tests, `ram-core.exe` at
-1,566,208 bytes on `windows-latest`).
+contract, the option list and the exact CI numbers (92 tests, `ram-core.exe` at
+1,600,000 bytes on `windows-latest`).
+
+Launching in this build: the client assertion is best effort, the ticket POST
+retries a CSRF challenge exactly once and never blindly, a 401 from the ticket
+endpoint is confirmed against the identity endpoint before any account is marked
+expired, and `--app -t <ticket> -j <join>` is used when the `roblox-player:`
+protocol is unavailable. A rotated cookie is not stored, there is no retry
+ladder, and there is no launch queue: those remain Python-only for now.
 
 ## v1.2.1 — the layout the window actually needed (2026-12-22)
 

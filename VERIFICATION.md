@@ -150,13 +150,13 @@ target\release\ram-core.exe --info
 ```
 
 Measured on run
-[51363847994](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51363847994):
+[51372291844](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51372291844):
 
 | Check | Result |
 | --- | --- |
-| `cargo test` | 80 passed, 0 failed |
+| `cargo test` | 92 passed, 0 failed |
 | `cargo clippy --all-targets` | no warnings |
-| `ram-core.exe` (release, stripped, LTO) | 1,566,208 bytes |
+| `ram-core.exe` (release, stripped, LTO) | 1,600,000 bytes |
 | `--info` | reports DPAPI available, resolves the data folder and page folder |
 | DPAPI round trip in a test | `CryptProtectData` → `CryptUnprotectData` returns the original cookie |
 
@@ -167,10 +167,14 @@ wire contract rejects the wrong token / wrong `Host` / wrong `Origin` / oversize
 or truncated bodies and never serves a path outside the page folder, and the page
 files the crate serves are the ones in `ram_app/webui`.
 
-What they do not prove: launching a client (not implemented), any real Roblox
-session, that the layout looks right (still no screenshot anywhere), or that this
-binary is a drop-in replacement — it is not published, not signed and not wired
-into `release.yml`.
+What they do not prove: **a real launch**. The ticket flow, the protocol URL, the
+`--app -t <ticket> -j <join>` argument list, the CSRF retry and the "confirm
+before expiring" rule are all exercised against fakes — a fake Roblox, a fake
+starter, a fake executable. No test here has ever talked to `auth.roblox.com` or
+started a real client, and the 773 cookie lock and `ROBLOX_singletonMutex` hold are
+only checked for "created without crashing", not for two clients running side by
+side. The layout is still never rendered anywhere in CI, and this binary is not a
+published, signed replacement for the EXE.
 
 ## Manual checks worth doing before relying on it
 

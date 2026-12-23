@@ -19,20 +19,24 @@ open instead of being rewritten in private.
 | Sessions | `tasklist` / `taskkill`, matched to an account through `last_pid`. |
 | Preferences | `theme`, `language`, `animations`, validated on the way in. |
 | The bridge | `GET /api/state`, `POST /api/action`, token in a header, same-origin POSTs, loopback-only `Host`, path-safe static files, `no-store`, no framing. |
+| Launching | Authentication ticket (client assertion, then the ticket POST with exactly one CSRF retry), then `roblox-player:` or `RobloxPlayerBeta.exe --app -t <ticket> -j <join>`, with protocol falling back to direct. |
+| Multi-instance | `ROBLOX_singletonMutex` is held, and the 773 fix keeps `RobloxCookies.dat` open with share mode 0. Both are optional; a failure is noted, not fatal. |
 | The window | `ram_app/webui` is served unchanged — there is no second UI to keep in sync. |
 
 ## What is **not** there yet
 
-- **Launching a client.** The ticket exchange, the launch queue and the
-  multi-instance rules are still Python-only. `launch` answers
-  `"Launching is not ported to the Rust core yet"` instead of doing something
-  half-right.
-- **Web login and re-login.** Same answer, same reason.
-- **Storing a rotated cookie.** If Roblox rotates a cookie during a check, this
-  crate logs it and keeps the working credential. That is the conservative
-  behaviour, not parity with Python.
-- **Packaging.** No installer, no icon, no signed binary. There is nothing to
-  download.
+- **Web login and re-login.** Still Python-only; the page hides those buttons
+  because the snapshot advertises `caps.launch`/`caps.relogin`.
+- **Storing a rotated cookie.** If Roblox rotates a cookie during a check or a
+  ticket exchange, this crate logs it and keeps the working credential. That is
+  the conservative behaviour, not parity with Python.
+- **A retry ladder for a rejected ticket.** Python re-validates and retries; here
+  one attempt is made and the failure is reported.
+- **The launch queue.** One launch per account at a time, no batching.
+- **Downloading a place by URL short-code** (`roblox.com/share?...`, `?privateServerLinkCode`).
+- **The registry lookup for `RobloxPlayerBeta.exe`.** The setting and the newest
+  `version-*` folder are used instead.
+- **Packaging.** No installer, no icon, no signature.
 
 ## Try it without installing anything
 
@@ -87,7 +91,7 @@ Then:
 
 | Command | What it does |
 | --- | --- |
-| `cargo test` | the 80 tests, including the DPAPI round trip |
+| `cargo test` | the 92 tests, including the DPAPI round trip |
 | `cargo run --release -- --info` | prints the data folder, the page folder, DPAPI status |
 | `cargo run --release` | starts the bridge and prints the page URL with its token |
 | `cargo run --release -- --dev-insecure` | non-Windows only |
@@ -152,17 +156,17 @@ implements but cannot complete answer `{"ok": false, "error": "…"}`.
 ## What CI has actually measured
 
 The `Rust core` job on `windows-latest` (run
-[51363847994](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51363847994))
+[51372291844](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51372291844))
 reported:
 
 | Measurement | Value |
 | --- | --- |
-| `cargo test` | **80 passed, 0 failed** (59 unit + 4 CLI + 8 bridge + 5 file format + 4 page parity) |
-| `cargo build --release` | `ram-core.exe` = **1,566,208 bytes** (1.49 MB) |
+| `cargo test` | **92 passed, 0 failed** (71 unit + 4 CLI + 8 bridge + 5 file format + 4 page parity) |
+| `cargo build --release` | `ram-core.exe` = **1,600,000 bytes** (1.53 MB) |
 | `ram-core --info` on Windows | reports DPAPI as available |
 | DPAPI round trip | `CryptProtectData` → `CryptUnprotectData` passes on a normal Windows user account |
 
-That 1.49 MB is the core only: no window, no WebView2 runtime, no launch code.
+That 1.53 MB is the core only: no window, no WebView2 runtime, no launch code.
 It is not comparable to the 22,480,235-byte Python EXE as a product, and it is
 not offered as a download. It does show that the Rust side of this app does not
 need to be large.
@@ -189,13 +193,14 @@ compiled and tested by the `Rust core` job in `.github/workflows/ci.yml` on
 
 ## Why not ship it yet
 
-Two reasons, both about the user's experience rather than taste:
+1. **Launching has never run against Roblox.** The ticket flow is written from the
+   Python implementation and covered by tests with a fake Roblox, a fake starter
+   and a fake executable. The first real ticket exchange happens on a real machine,
+   with a real account, by a real person — and until that is done, calling this a
+   working launcher would be a guess.
+2. **Nothing here has been through packaging or signing.** `release.yml` exercises
+   that path for the Python build only; this binary is unsigned and unpublished.
 
-1. Without launching, the plugin can manage accounts but not start a game
-   session. Shipping that as "the Rust build" would be a downgrade dressed up as
-   a rewrite.
-2. Nothing here has been through the packaging, signing and first-launch path
-   that `release.yml` exercises for the Python build.
-
-When launching lands, the release can offer both binaries and a migration note,
-and this document gets a size and a checksum for the real thing.
+The plan is: someone runs a launch from the zip with an alt account, the failure
+modes get fixed from that log, and then the release can offer both binaries with a
+migration note and a checksum for the real thing.
