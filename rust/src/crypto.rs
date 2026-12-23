@@ -114,6 +114,9 @@ impl Crypto for DevCrypto {
     }
 
     fn unprotect(&self, stored: &str) -> Result<String, SecurityError> {
+        if stored.is_empty() {
+            return Ok(String::new());
+        }
         let body = stored
             .strip_prefix("dev-only:")
             .ok_or_else(|| SecurityError("Not a development cookie.".into()))?;
