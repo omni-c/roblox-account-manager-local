@@ -1,6 +1,6 @@
-# Verification — Roblox Account Manager v1.2.0
+# Verification — Roblox Account Manager v1.2.1
 
-This document describes what has been checked for the **1.2.0** release, what the
+This document describes what has been checked for the **1.2.1** release, what the
 tests actually exercise, and what remains unproven. It is not a certification of
 any binary and it does not claim that a specific "session expired" report was
 caused by, or fixed by, this code.
@@ -54,16 +54,16 @@ throwing on every card repaint.
 
 | Item | Value |
 | --- | --- |
-| Version | `1.2.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
-| Source commit | `23a08d3` (tag `v1.2.0`) |
-| CI run (push) | [51321486074](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51321486074) — success (compile, Ruff, version gate, Web UI unit tests, complete suite, secret scan) |
-| CI run (tag) | [51321832629](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51321832629) — success |
-| Release run | [51321832629](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51321832629) — success, tag `v1.2.0`, published as Latest |
-| `RobloxAccountManager.exe` | 22,479,011 B |
-| `RAM-1.2.0-windows-x64.zip` | 22,246,398 B |
-| `RAM-1.2.0-windows-x64.exe.sha256` | 92 B |
-| `RAM-1.2.0-source.zip` | 358,424 B |
-| Local suite, 1.2.0 (Linux, no Tk display) | 299 passed, 101 skipped, 78 subtests |
+| Version | `1.2.1` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
+| Source commit | `PENDING_121` (tag `v1.2.1`) |
+| CI run (push) | `PENDING_PUSH121` |
+| CI run (tag) | `PENDING_TAG121` |
+| Release run | `PENDING_RELEASE121` — tag `v1.2.1`, published as Latest |
+| `RobloxAccountManager.exe` | `PENDING_EXE121` B |
+| `RAM-1.2.1-windows-x64.zip` | `PENDING_ZIP121` B |
+| `RAM-1.2.1-windows-x64.exe.sha256` | `PENDING_SHA121` B |
+| `RAM-1.2.1-source.zip` | `PENDING_SRC121` B |
+| Local suite, 1.2.1 (Linux, no Tk display) | 304 passed, 101 skipped, 78 subtests |
 | JavaScript unit tests (`node --test`, Node 22) | 13 passed |
 | jsdom click-through (`tools/smoke_webui.mjs`) | 45/45 checks, no runtime errors |
 | CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
@@ -114,6 +114,11 @@ verify a downloaded EXE against the `.sha256` from the same release with
 - No screenshot comparison for the window: layout is verified by construction and
   by tests that the widgets exist and paint, not by an image diff.
 - The binary is not code-signed.
+- **The 1.2.0 layout failure is the cautionary tale for this section:**
+  three CSS mistakes (a duplicate `.row`, pages hidden with `visibility`, `hidden`
+  losing to `display`) shipped in a build whose tests were all green, because no
+  test could see a pixel. The suite now pins those three contracts and the release
+  notes name them, but a static CSS check is still not a screenshot.
 - **The web window is not rendered anywhere in CI.** `tests/test_webui.py` runs the
   real loopback server and the real bridge against fake Roblox/DPAPI/process
   boundaries; `tests/test_webui_assets.py` checks the CSP, that every id and class

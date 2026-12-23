@@ -32,6 +32,29 @@ def _css_classes() -> set[str]:
     return names
 
 
+def _css_rules() -> list[tuple[str, str]]:
+    """Top-level rules as (selector, body). Nested at-rules are skipped whole, so
+    a keyframe or media block never looks like a duplicate selector."""
+    rules: list[tuple[str, str]] = []
+    index, length = 0, len(CSS)
+    while index < length:
+        brace = CSS.find("{", index)
+        if brace == -1:
+            break
+        selector = CSS[index:brace].strip()
+        # Drop a leading comment-only chunk so the selector is real.
+        selector = re.sub(r"/\*.*?\*/", "", selector, flags=re.DOTALL).strip()
+        depth, cursor = 1, brace + 1
+        while cursor < length and depth:
+            depth += {"{": 1, "}": -1}.get(CSS[cursor], 0)
+            cursor += 1
+        body = CSS[brace + 1:cursor - 1]
+        if selector and not selector.startswith("@"):
+            rules.append((selector, body))
+        index = cursor
+    return rules
+
+
 def _class_tokens(text: str) -> set[str]:
     """Class names in ``class="…"`` / ``class: `…` `` literals, including the
     ones inside a template placeholder (``row${busy ? " is-busy" : ""}``)."""
@@ -169,6 +192,58 @@ class HtmlTests(unittest.TestCase):
 
 
 class CssTests(unittest.TestCase):
+    def test_hidden_attribute_always_wins(self):
+        """`hidden` must beat component `display` rules.
+
+        Without this, `.banner { display: flex }` and `.empty { display: grid }`
+        keep painting after JavaScript sets `hidden`, so an empty banner and a
+        "No accounts yet" card sat on top of a full list.
+        """
+        self.assertRegex(CSS, r"\[hidden\]\s*\{[^}]*display:\s*none\s*!important")
+
+    def test_inactive_pages_are_out_of_flow(self):
+        """Only the active page may hold layout space.
+
+        `visibility: hidden` kept all three pages as flex children, so the visible
+        page was one third of the window and the rest looked like blank gradient.
+        """
+        page = next(body for selector, body in _css_rules()
+                    if selector.replace("\n", " ").strip() == ".page")
+        self.assertIn("display: none", page)
+        self.assertNotIn("visibility: hidden", page)
+        self.assertNotIn("position: absolute", page)
+
+    def test_no_class_is_styled_twice(self):
+        """A duplicate selector silently overrides an earlier layout.
+
+        `.row` was defined for account rows, then again for the two fields inside
+        the launch dialog; the second one won and every account row became a
+        two-column, full-height card.
+        """
+        seen: dict[str, int] = {}
+        for selector, _body in _css_rules():
+            for part in selector.split(","):
+                part = " ".join(part.split())
+                # A plain class selector must appear once; descendant selectors
+                # (".field textarea") may legitimately be split across rules.
+                if re.fullmatch(r"\.[\w-]+", part):
+                    seen[part] = seen.get(part, 0) + 1
+        duplicates = {name: count for name, count in seen.items() if count > 1}
+        self.assertEqual(duplicates, {})
+
+    def test_dialog_rows_use_their_own_class(self):
+        self.assertIn('class="field-row"', HTML)
+        self.assertNotIn('class="row"', HTML)
+        defined = {selector.strip() for selector, _body in _css_rules()}
+        self.assertIn(".field-row", defined)
+
+    def test_icons_carry_a_stroke_definition(self):
+        # Path-only icons vanish when an svg is filled instead of stroked.
+        rail_rule = next(body for selector, body in _css_rules()
+                         if " ".join(selector.split()) == ".rail-btn svg")
+        self.assertIn("stroke:", rail_rule)
+        self.assertIn("fill: none", rail_rule)
+
     def test_static_classes_used_by_the_ui_exist(self):
         defined = _css_classes()
         used = _class_tokens(HTML + "".join(JS.values()))

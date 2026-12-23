@@ -118,7 +118,7 @@ python main.py --ui tk     # cửa sổ cổ điển
 python main.py             # auto: thử bản animation, lỗi thì mở Tk
 ```
 
-Đây là cửa sổ `v1.2.0` mở mặc định. Web login/Re-login, launch hàng loạt, bảo trì
+Đây là cửa sổ `v1.2.1` mở mặc định. Web login/Re-login, launch hàng loạt, bảo trì
 session và việc lưu cookie bị xoay vẫn chỉ có ở cửa sổ Tk — chạy `--ui tk` khi cần
 những thứ đó. Bridge **không gửi cookie xuống trang**; xem
 [docs/WEBUI.md](docs/WEBUI.md) để biết mô hình bảo mật và giới hạn cụ thể.
@@ -187,7 +187,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.1`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

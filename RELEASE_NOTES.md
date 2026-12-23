@@ -1,3 +1,43 @@
+# Roblox Account Manager v1.2.1 — the layout fixed
+
+`1.2.0` opened with a single oversized account card, two thirds of the window
+empty, a blank banner bar and a stray scrollbar. That was not a rendering quirk: it
+was three CSS mistakes, and this build fixes all three.
+
+## What was wrong
+
+- **Every account row became a giant card.** The two-column rule written for the
+  fields in the launch dialog also matched the account row, and — being later in
+  the file — won. The dialog now has its own class.
+- **Two thirds of the window was blank.** Inactive pages were hidden with
+  `visibility: hidden`, which still reserves space, so the page you were looking at
+  only got a third of the height. Inactive pages are now out of flow, and the
+  active one animates in.
+- **The banner bar had no text and an empty card floated under the list.**
+  `hidden` was being overridden by the components' own `display` rules.
+
+## What else changed
+
+Six rows now fit in the default 1040×660 window instead of three: a 78 px rail
+with icons that stay visible at any size, smaller statistic cards, 38 px avatars,
+one scroll container per page with a thin scrollbar, and a layout pass for the
+780×500 minimum width.
+
+## Why the version number moved
+
+The tag `v1.2.0` and its assets are removed: a version number must keep pointing at
+one build. `v1.2.1` is the same code with the fix, and it is what the release page
+now carries.
+
+## Still true
+
+Web login/Re-login, batch launch, session maintenance and rotated-cookie
+persistence remain Tk-only — `RobloxAccountManager.exe --ui tk`. No cookie is ever
+sent to the page. CI cannot render a window, so the layout is checked by hand on
+Windows plus static CSS contracts in the test suite.
+
+---
+
 # Roblox Account Manager v1.2.0 — the animated window
 
 The big one: RAM now has a second window, drawn as HTML/CSS/JS inside WebView2.

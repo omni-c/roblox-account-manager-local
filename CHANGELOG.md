@@ -6,6 +6,31 @@ release; earlier internal iterations were never published and are not supported.
 Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`.
 This file describes the source, not a certification of any built binary.
 
+## v1.2.1 — the layout the window actually needed (2026-12-22)
+
+`v1.2.0` shipped an animated window that looked broken the moment it opened: a
+single giant account card, two thirds of the window empty, a blank banner bar and a
+stray scrollbar. Three CSS mistakes, each now covered by a test:
+
+- **`.row` was defined twice.** The account row (`38px | text | buttons`) was
+  overridden by a second `.row` block written for the two fields inside the launch
+  dialog, so every account row became a two-column, full-height card. The dialog
+  now uses `.field-row`, and a test fails if a plain class selector is ever defined
+  twice.
+- **All three pages stayed in the layout.** Inactive pages were hidden with
+  `visibility: hidden`, which keeps a flex child in flow — so the visible page got a
+  third of the window and the rest was blank gradient. Inactive pages are now
+  `display: none` and the active one animates in; a test asserts the page rule
+  never goes back to `visibility`.
+- **`hidden` lost to `display`.** `.banner` and `.empty` set `display`, which
+  overrides the `hidden` attribute, so an empty banner and "No accounts yet" kept
+  painting. `[hidden] { display: none !important }` now wins, and a test pins it.
+
+Also tightened for the real window: a 78 px rail with stroked icons that stay
+visible, smaller statistics cards, 38 px avatars, 54 px rows (six fit at
+1040×660), one scroll container per page with a thin scrollbar, a two-line network
+banner, and a `max-width: 860px` pass for the 780×500 minimum.
+
 ## v1.2.0 — the animated window (2026-12-22)
 
 **A second window, drawn as HTML/CSS/JS inside WebView2.** Same accounts, same

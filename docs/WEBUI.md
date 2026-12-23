@@ -5,7 +5,7 @@ RAM has two windows sharing one Python core:
 | Window | Entry point | Status |
 | --- | --- | --- |
 | Classic **Tk** window | `ram_app/ui.py` | The complete UI: web login, batch launch, maintenance. `--ui tk`. |
-| **Web window** (WebView2 + HTML/CSS/JS) | `ram_app/webapp.py` + `ram_app/webui/` | The animated UI. What `v1.2.0` opens by default. |
+| **Web window** (WebView2 + HTML/CSS/JS) | `ram_app/webapp.py` + `ram_app/webui/` | The animated UI. What `v1.2.1` opens by default. |
 
 `python main.py --ui tk` forces the classic window, `--ui web` demands the web
 window, and the default `--ui auto` tries the web window first and quietly opens
@@ -179,6 +179,6 @@ layout, animation feel or WebView2 quirks.
    Python bridge with Rust commands; the page already talks to a small JSON API, so
    that port is about the backend, not the design.
 
-`v1.2.0` is the first release that opens this window by default; the Tk window is
+`v1.2.1` is the release that opens this window by default; the Tk window is
 still shipped in the same exe (`--ui tk`) and still owns the features listed in
 "what is deliberately not here yet".

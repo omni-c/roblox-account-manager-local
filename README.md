@@ -118,7 +118,7 @@ python main.py --ui tk     # classic window (web login, batch launch)
 python main.py             # auto: animated, falling back to Tk
 ```
 
-That window is what `v1.2.0` opens by default. Web login/Re-login, batch launch,
+That window is what `v1.2.1` opens by default. Web login/Re-login, batch launch,
 session maintenance and rotated-cookie persistence are still Tk-only — start with
 `--ui tk` for those. The bridge exposes no cookie to the page at all; see
 [docs/WEBUI.md](docs/WEBUI.md) for the security model and the exact limits.
@@ -217,7 +217,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.2.0
+1.2.1
 ```
 
 On Linux with a virtual display, the local source checks are:
