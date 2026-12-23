@@ -1,6 +1,6 @@
-# Verification — Roblox Account Manager v1.1.0
+# Verification — Roblox Account Manager v1.2.0
 
-This document describes what has been checked for the **1.1.0** release, what the
+This document describes what has been checked for the **1.2.0** release, what the
 tests actually exercise, and what remains unproven. It is not a certification of
 any binary and it does not claim that a specific "session expired" report was
 caused by, or fixed by, this code.
@@ -54,7 +54,25 @@ throwing on every card repaint.
 
 | Item | Value |
 | --- | --- |
-| Version | `1.1.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
+| Version | `1.2.0` (`ram_app.core.VERSION`, CI gate, `build_exe.bat`) |
+| Source commit | `PENDING_12` (tag `v1.2.0`) |
+| CI run (push) | `PENDING_PUSH` |
+| CI run (tag) | `PENDING_TAG` |
+| Release run | `PENDING_RELEASE` — tag `v1.2.0` |
+| `RobloxAccountManager.exe` | `PENDING_EXE_BYTES` B |
+| `RAM-1.2.0-windows-x64.zip` | `PENDING_ZIP_BYTES` B |
+| `RAM-1.2.0-windows-x64.exe.sha256` | `PENDING_SHA_BYTES` B |
+| `RAM-1.2.0-source.zip` | `PENDING_SRC_BYTES` B |
+| Local suite (Linux, no Tk display) | 252 passed, 101 skipped (Tk tests skip without a display) |
+| Local suite, 1.2.0 (Linux, no Tk display) | 299 passed, 101 skipped, 78 subtests |
+| JavaScript unit tests (`node --test`, Node 22) | 13 passed |
+| jsdom click-through (`tools/smoke_webui.mjs`) | 45/45 checks, no runtime errors |
+| CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
+
+### Previous release: v1.1.0
+
+| Item | Value |
+| --- | --- |
 | Source commit | `aed1b96` (tag `v1.1.0`) |
 | CI run (push) | [51248291694](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51248291694) — success (compile, Ruff, version gate, complete suite, secret scan) |
 | CI run (tag) | [51248590322](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51248590322) — success |
@@ -63,10 +81,6 @@ throwing on every card repaint.
 | `RAM-1.1.0-windows-x64.zip` | 22,199,331 B |
 | `RAM-1.1.0-windows-x64.exe.sha256` | 92 B |
 | `RAM-1.1.0-source.zip` | 301,639 B |
-| Local suite (Linux, no Tk display) | 252 passed, 101 skipped (Tk tests skip without a display) |
-| Local suite after the web-window work (unreleased, Linux) | 299 passed, 101 skipped, 78 subtests |
-| JavaScript unit tests (unreleased, `node --test`, Node 22) | 13 passed |
-| CI suite (Windows, real Tk) | the complete suite, every Tk test included; the count is printed in the CI log |
 
 ### Previous release: v1.0.0
 

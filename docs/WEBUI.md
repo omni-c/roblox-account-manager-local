@@ -4,8 +4,8 @@ RAM has two windows sharing one Python core:
 
 | Window | Entry point | Status |
 | --- | --- | --- |
-| Classic **Tk** window | `ram_app/ui.py` | The tested, shipped UI. `v1.1.0` is this window. |
-| **Web window** (WebView2 + HTML/CSS/JS) | `ram_app/webapp.py` + `ram_app/webui/` | Preview. Same core, animation, not yet released. |
+| Classic **Tk** window | `ram_app/ui.py` | The complete UI: web login, batch launch, maintenance. `--ui tk`. |
+| **Web window** (WebView2 + HTML/CSS/JS) | `ram_app/webapp.py` + `ram_app/webui/` | The animated UI. What `v1.2.0` opens by default. |
 
 `python main.py --ui tk` forces the classic window, `--ui web` demands the web
 window, and the default `--ui auto` tries the web window first and quietly opens
@@ -169,9 +169,16 @@ node tools/smoke_webui.mjs
 It is not part of CI (it needs those two npm packages) and it cannot judge
 layout, animation feel or WebView2 quirks.
 
-## Next step
+## Next steps
 
-Moving this UI onto **Tauri + Rust** keeps the HTML/CSS/JS and replaces the Python
-bridge with Rust commands; the page already talks to a small JSON API, so the port
-is about the backend, not the design. Until that backend has the same tests as
-`ram_app/webbridge.py`, `v1.1.0` (Tk) stays the release.
+1. **Close the feature gap in this window**: port Web login / Re-login (the helper
+   process and its result channel already exist for Tk), then batch launch, the
+   launch queue and rotated-cookie persistence. Once those have the same tests as
+   the Tk path, `--ui tk` becomes a fallback instead of the complete window.
+2. **Move onto Tauri + Rust**, which keeps this exact HTML/CSS/JS and replaces the
+   Python bridge with Rust commands; the page already talks to a small JSON API, so
+   that port is about the backend, not the design.
+
+`v1.2.0` is the first release that opens this window by default; the Tk window is
+still shipped in the same exe (`--ui tk`) and still owns the features listed in
+"what is deliberately not here yet".

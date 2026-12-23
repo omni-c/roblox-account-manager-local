@@ -1,23 +1,50 @@
-# Roblox Account Manager v1.1.0 — smaller window, three fixes
+# Roblox Account Manager v1.2.0 — the animated window
 
-Same app as 1.0.0, now one size smaller and with the rough edges sanded off.
+The big one: RAM now has a second window, drawn as HTML/CSS/JS inside WebView2.
+Same accounts, same DPAPI storage, same Roblox calls — sliding pages, dialogs that
+fade and lift, a bubble burst on click, a slow aurora backdrop. The classic Tk
+window is untouched and still the complete one.
 
 ## What changed
 
-**The window is compact.** It opens at 980×620 (screen width minus margins on a
-smaller display) and refuses to go below 780×500 — instead of 1120×680. Sidebar,
-details panel, header, paddings, list rows, status bar and dialogs shrank with it,
-so RAM can sit beside the game instead of on top of it.
+**A new window.** `--ui auto` (the default) opens it when WebView2 is available;
+`--ui tk` opens the classic window; `--ui web` refuses to fall back silently.
+Six themes (Midnight, Aurora, Catppuccin, Forest, Sunset, Light), all contrast
+checked, in a 1040×660 window that cannot be dragged below 780×500.
 
-**Three fixes**
+**Smooth without cheating.** Every animation touches only `transform` and
+`opacity` — nothing that forces layout — and one checkbox (or
+`prefers-reduced-motion`) turns all of it off.
 
-- Switching theme no longer leaves *Running sessions* blank: the rebuild now
-  re-renders the rows it already had, instead of waiting up to four seconds.
-- The window no longer starts on an intermediate palette before applying the
-  saved one — the startup default and the validated default are the same value.
-- Add/Import/Settings dialogs are 460×400 (minimum 360×280) instead of 520×480.
+**Nothing new to trust.** The page is served by the app itself over loopback with
+a fresh token per window, `Host` and `Origin` checks, a 64 KB body cap, and a
+`default-src 'none'` CSP. Accounts are addressed by id: **no cookie is ever sent to
+the page**, and DPAPI/Roblox stay in Python. An account whose save fails is refused
+and rolled back, not shown as added.
 
-Nothing else changed: same storage, same session rules, same commands.
+**No blank windows.** If the page does not reach the bridge within 20 seconds, a
+watchdog closes it and the app opens the classic window instead.
+
+## What is still classic-window only
+
+Stated plainly, because it matters when you need it:
+
+- **Web login and Re-login** (the account is already stored; this is the flow that
+  signs it back in without re-adding it).
+- **Batch launch and the launch queue**, session maintenance automation, and
+  storing a rotated cookie that Roblox hands back during a check.
+
+Run the classic window with `RobloxAccountManager.exe --ui tk` for those. The
+animated window answers "Re-login from this window is not built yet" when asked,
+and the Activity log says so when a rotated cookie was not stored.
+
+## Verification boundary
+
+CI builds and tests this source on Windows: the full suite (bridge, server,
+watchdog, assets, JavaScript units) plus the Tk tests. CI does **not** open a
+window — layout, animation feel and WebView2 quirks were checked by hand, and the
+binary is unsigned (SmartScreen will warn). A build is code-level evidence, not a
+promise about your account or Roblox's servers. See `VERIFICATION.md`.
 
 ---
 

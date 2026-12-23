@@ -2,9 +2,9 @@
 
 **Roblox Account Manager (RAM) is a free, open-source Windows app to manage multiple Roblox accounts on one PC:** keep every cookie encrypted with Windows DPAPI, check which sessions still work, sign in again without losing the account, and launch the game for any account — including when Roblox only works through a VPN and a changed IP keeps ending your session.
 
-It is plain Python + Tk with no bundled assets: download `RobloxAccountManager.exe` from the release page, or run the source. Session checks are honest (`valid` / `expired` / `inconclusive`), Re-login keeps your alias, and the *Running sessions* page shows which Roblox clients are actually open. A build is code-level evidence, not Windows/Roblox certification of your account.
+The Python core is shared by two windows: an animated HTML/CSS/JS window inside WebView2 (the default in 1.2.0) and the classic Tk window (`--ui tk`) that still owns Web login, batch launch and session maintenance. Download `RobloxAccountManager.exe` from the release page, or run the source. Session checks are honest (`valid` / `expired` / `inconclusive`), Re-login keeps your alias, and the *Running sessions* page shows which Roblox clients are actually open. A build is code-level evidence, not Windows/Roblox certification of your account.
 
-RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
+RAM is a local manager (Python core, WebView2 or Tk front end) for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
 > **Important:** RAM is an independent third-party tool and is not affiliated with Roblox Corporation or VNGGames. A cookie is equivalent to a password. Never publish it, send it to another person, or attach it to an issue/log. Follow Roblox's Terms of Use and applicable local rules.
 >
@@ -14,7 +14,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 
 ## What RAM does
 
-- **A plain window, on purpose.** The Accounts page is the launch target card, one toolbar (*Select visible*, *Check all*, *Re-login expired*, *Session Doctor*), then the account list with a details panel beside it; counts and the `net` code live in the status bar. Nothing is painted over anything else, and everything is stock Tk — no Pillow, no bundled imagery, no new dependency.
+- **Two windows, one core.** The default window is HTML/CSS/JS inside WebView2: a rail, an Accounts page with statistics and account rows, a Sessions page and an Activity log, with sliding pages and spring-y dialogs. The classic Tk window (`--ui tk`) keeps the launch target card, the toolbar (*Select visible*, *Check all*, *Re-login expired*, *Session Doctor*), the details panel and the status bar, and it is the only window with Web login, batch launch and session maintenance. Both read the same encrypted store; neither bundles imagery.
 - **Running sessions** (sidebar entry): lists the Roblox clients actually running on this machine — PID, image (`RobloxPlayerBeta.exe`), uptime and working set — matches them to the stored account through its recorded last PID, and offers *Check session* for the matched account or *End client* (with a confirmation) to close one client or all of them. A client being open is **not** proof that its cookie still works; the page says so and *Check session* is how you ask Roblox.
 - **Six built-in themes (Aurora, Midnight, Catppuccin, Light, Forest, Sunset).** *Aurora* is the default; the header theme button cycles through all of them plus your JSON themes.
 - **Smart Re-login:** the queue records each window's result and reports it ("signed in 2 of 3"), skips accounts that became valid or are busy, and — when the queue started from a Launch click — launches the accounts that signed in successfully once the queue drains.
@@ -105,7 +105,7 @@ for the game beside it. Rounded cards and pills are drawn with Tk canvases
 (`ram_app/ui_kit.py`), the themes are data-only palettes, and nothing depends on a
 screenshot or an image asset.
 
-## The animated window (preview)
+## The animated window
 
 Next to the classic Tk window there is now a second one: the same account list,
 checks and launches drawn as HTML/CSS/JS inside WebView2, with sliding pages,
@@ -113,15 +113,15 @@ spring-y dialogs, a bubble burst on click and a drifting aurora backdrop. It is
 served by the app itself over loopback, so nothing leaves the PC.
 
 ```powershell
-python main.py --ui web    # animated window
-python main.py --ui tk     # classic window
+python main.py --ui web    # animated window (what 1.2.0 opens)
+python main.py --ui tk     # classic window (web login, batch launch)
 python main.py             # auto: animated, falling back to Tk
 ```
 
-It is a **preview**, not what `v1.1.0` ships: Web login/Re-login, batch launch,
-session maintenance and rotated-cookie persistence are still Tk-only, and the
-window is not yet rendered in CI. The bridge exposes no cookie to the page at all —
-see [docs/WEBUI.md](docs/WEBUI.md) for the security model and the exact limits.
+That window is what `v1.2.0` opens by default. Web login/Re-login, batch launch,
+session maintenance and rotated-cookie persistence are still Tk-only — start with
+`--ui tk` for those. The bridge exposes no cookie to the page at all; see
+[docs/WEBUI.md](docs/WEBUI.md) for the security model and the exact limits.
 
 ## Running sessions — what is open right now
 
@@ -217,7 +217,7 @@ To build the Windows onefile executable locally, run `build_exe.bat` (releases u
 Expected version:
 
 ```text
-1.1.0
+1.2.0
 ```
 
 On Linux with a virtual display, the local source checks are:
@@ -242,7 +242,7 @@ ram_app/i18n.py             Five-language catalogs and widget localization
 ram_app/theme.py            Built-in/custom theme manager + gradient stops
 ram_app/ui_kit.py           Gradient canvas, rounded cards, pill buttons
 ram_app/sessions.py         Roblox process enumeration, matching, kill
-ram_app/webapp.py           WebView2 window + fallback watchdog (preview)
+ram_app/webapp.py           WebView2 window + fallback watchdog
 ram_app/webui_server.py     Loopback HTTP bridge for that window
 ram_app/webbridge.py        State snapshots and actions over the core
 ram_app/webui/              The HTML/CSS/JS page and its node tests

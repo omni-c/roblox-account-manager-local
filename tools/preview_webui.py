@@ -85,7 +85,7 @@ class DemoState:
     def state(self) -> dict:
         with self._lock:
             return {
-                "version": "1.1.0-preview",
+                "version": "1.2.0-preview",
                 "net": "9f2c41ab7d10",
                 "network_changed": self.network_changed,
                 "accounts": [dict(a) for a in self.accounts],

@@ -6,31 +6,39 @@ release; earlier internal iterations were never published and are not supported.
 Tagged releases are built by `.github/workflows/release.yml` on `windows-latest`.
 This file describes the source, not a certification of any built binary.
 
-## Unreleased — the animated window (preview)
+## v1.2.0 — the animated window (2026-12-22)
 
-Not part of any tagged release yet. `v1.1.0` (the Tk window) is still what the
-release page ships.
+**A second window, drawn as HTML/CSS/JS inside WebView2.** Same accounts, same
+DPAPI storage, same Roblox calls — but sliding page transitions, dialogs that fade
+and lift, a bubble burst on every button, and a slow aurora backdrop. The classic
+Tk window is still there and still complete: `python main.py --ui tk` (or
+`RobloxAccountManager.exe --ui tk`).
 
-A second window, built as HTML/CSS/JS inside WebView2 (`pywebview`), shares the
-same Python core:
+- **Motion that respects the machine.** Every animation runs on `transform` and
+  `opacity` only — no layout, no repaint of the list — and the Settings checkbox or
+  `prefers-reduced-motion` switches all of it off.
+- **Six themes** (Midnight, Aurora, Catppuccin, Forest, Sunset, Light) with text
+  contrast asserted in the test suite, in a 1040×660 window that cannot be dragged
+  below 780×500.
+- **The page cannot see a cookie.** It talks to a loopback-only HTTP bridge with a
+  fresh random token per window, a `Host` check (DNS rebinding), an `Origin` check,
+  a 64 KB body cap, traversal-proof static serving from one directory, and a
+  `default-src 'none'` CSP. Accounts are addressed by id; DPAPI and Roblox stay in
+  Python. A failed write is rolled back instead of pretending the account was added.
+- **A blank window is not an option.** If the page never calls the bridge within
+  20 seconds (JavaScript error, missing asset, broken WebView2), a watchdog closes
+  it and the app opens the Tk window instead.
+- **Fallback everywhere.** `--ui auto` (the default) tries the animated window and
+  falls back to Tk when `pywebview`, the WebView2 runtime, or the page itself is
+  unavailable; `--ui web` makes that failure an error instead of a silent switch.
 
-- Sliding page transitions, dialogs that fade and lift, a bubble burst on every
-  button, and a slow aurora backdrop — all on `transform`/`opacity` only, all
-  switched off by the Settings checkbox or `prefers-reduced-motion`.
-- Six themes with contrast-checked text colours, a compact 1040×660 window
-  (minimum 780×500).
-- The page talks to a loopback-only HTTP bridge with a per-window token, `Host`
-  and `Origin` checks, a 64 KB body cap, path-traversal-proof static serving, and
-  `default-src 'none'` CSP. **No cookie is ever sent to the page.**
-- If the page does not call the bridge within 20 seconds, the watchdog closes the
-  blank window and the app opens the Tk window instead.
-
-`python main.py --ui web` opens it, `--ui tk` keeps the classic window, and the
-default `--ui auto` tries the web window first.
-
-Limits, stated plainly: Web login / Re-login, batch launch, launch queue, session
-maintenance and rotated-cookie persistence remain Tk-only for now, and CI cannot
-render the window — see [docs/WEBUI.md](docs/WEBUI.md).
+Limits, stated plainly: **Web login / Re-login, batch launch, the launch queue,
+session maintenance and rotated-cookie persistence are still Tk-only.** Re-login
+from the animated window answers with that sentence instead of failing quietly, and
+a rotated cookie discovered during a check is logged, not stored — use the classic
+window (`--ui tk`) for those. CI cannot render a window, so layout, animation feel
+and WebView2 behaviour are hand-checked on Windows only; see
+[docs/WEBUI.md](docs/WEBUI.md) and `VERIFICATION.md`.
 
 ## v1.1.0 — a window that fits (2026-12-22)
 

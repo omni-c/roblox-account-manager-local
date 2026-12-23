@@ -105,7 +105,7 @@ nên vừa trên màn hình có taskbar và còn chỗ cho cửa sổ game bên 
 và pill được vẽ bằng canvas Tk (`ram_app/ui_kit.py`), theme chỉ là bảng màu dữ
 liệu, không phụ thuộc ảnh chụp hay file asset.
 
-## Cửa sổ có animation (bản xem trước)
+## Cửa sổ có animation
 
 Bên cạnh cửa sổ Tk cổ điển giờ có thêm một cửa sổ thứ hai: vẫn là danh sách tài
 khoản, check cookie và launch đó, nhưng vẽ bằng HTML/CSS/JS trong WebView2 — trang
@@ -118,9 +118,9 @@ python main.py --ui tk     # cửa sổ cổ điển
 python main.py             # auto: thử bản animation, lỗi thì mở Tk
 ```
 
-Đây là **bản xem trước**, chưa phải thứ `v1.1.0` phát hành: Web login/Re-login,
-launch hàng loạt, bảo trì session và việc lưu cookie bị xoay vẫn chỉ có ở cửa sổ Tk,
-và CI chưa render được cửa sổ này. Bridge **không gửi cookie xuống trang** — xem
+Đây là cửa sổ `v1.2.0` mở mặc định. Web login/Re-login, launch hàng loạt, bảo trì
+session và việc lưu cookie bị xoay vẫn chỉ có ở cửa sổ Tk — chạy `--ui tk` khi cần
+những thứ đó. Bridge **không gửi cookie xuống trang**; xem
 [docs/WEBUI.md](docs/WEBUI.md) để biết mô hình bảo mật và giới hạn cụ thể.
 
 ## Mục Phiên chạy — xem cái gì đang mở
@@ -187,7 +187,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.1.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.2.0`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 
