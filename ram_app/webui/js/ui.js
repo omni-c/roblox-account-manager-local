@@ -2,7 +2,7 @@
 // in through textContent (never innerHTML), so an account label can contain
 // anything without becoming markup.
 import {
-  clockTime, counts, filterAccounts, formatMemory, formatUptime, initials,
+  capabilities, clockTime, counts, filterAccounts, formatMemory, formatUptime, initials,
   logLevelClass, relativeTime, slideDirection, sortAccounts, statusLabel,
 } from "./state.js";
 
@@ -88,7 +88,9 @@ export function renderStats(state) {
   $("stat-running").textContent = String(totals.running);
   $("net").textContent = state.net ? `net ${state.net}` : "net ?";
   const relogin = $("relogin-expired");
-  if (relogin) relogin.hidden = totals.expired === 0;
+  // Hidden when there is nothing to fix, and when this backend cannot re-login at
+  // all: a button that answers "not built yet" is worse than no button.
+  if (relogin) relogin.hidden = totals.expired === 0 || !capabilities(state).relogin;
 }
 
 /* ------------------------------------------------------------------ rows */
@@ -98,7 +100,7 @@ function statusBadge(account) {
   return el("span", { class: `badge ${status}`, text: statusLabel(account.status) });
 }
 
-function accountRow(account, index, actions) {
+function accountRow(account, index, actions, caps) {
   const busy = Boolean(account.busy);
   const name = account.label || account.username || "Account";
   const details = [
@@ -129,7 +131,9 @@ function accountRow(account, index, actions) {
       }),
       el("button", {
         class: "pill solid", type: "button", text: "Launch",
-        disabled: busy, onclick: () => actions.launch(account),
+        disabled: busy || !caps.launch,
+        title: caps.launch ? "" : "Launch is not available in this build (Rust core).",
+        onclick: () => actions.launch(account),
       }),
       el("button", {
         class: "pill danger", type: "button", text: "Remove",
@@ -142,15 +146,16 @@ function accountRow(account, index, actions) {
 
 export function renderAccounts(state, actions) {
   const query = $("search").value;
+  const caps = capabilities(state);
   const accounts = sortAccounts(filterAccounts(state.accounts || [], query));
-  const key = JSON.stringify([query, accounts.map((a) => [
+  const key = JSON.stringify([query, caps, accounts.map((a) => [
     a.id, a.label, a.username, a.description, a.status, a.busy,
     a.last_check, a.last_launch, a.last_pid,
   ])]);
   if (key !== lastKey.accounts) {
     lastKey.accounts = key;
     $("account-list").replaceChildren(
-      ...accounts.map((account, index) => accountRow(account, index, actions)),
+      ...accounts.map((account, index) => accountRow(account, index, actions, caps)),
     );
   }
   // An empty list means one of two different things, and saying the wrong one

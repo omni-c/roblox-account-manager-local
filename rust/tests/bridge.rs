@@ -174,6 +174,13 @@ fn state_needs_the_header_and_carries_everything_the_page_reads() {
     ] {
         assert!(state.get(key).is_some(), "state is missing {key}");
     }
+    for key in ["version", "net", "network_changed", "accounts", "sessions", "log", "busy", "prefs", "caps"]
+    {
+        assert!(state.get(key).is_some(), "state is missing {key}");
+    }
+    // Honest advertisement: the page must not offer launch or re-login here.
+    assert_eq!(state["caps"]["launch"], false);
+    assert_eq!(state["caps"]["relogin"], false);
     assert!(state["accounts"].is_array());
     assert!(state["prefs"]["theme"].is_string());
     assert!(state["busy"]["check"].is_boolean());

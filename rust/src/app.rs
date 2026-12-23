@@ -273,6 +273,13 @@ impl App {
         let mut busy_map = Map::new();
         busy_map.insert("check".into(), Value::from(checking));
         view.insert("busy".into(), Value::Object(busy_map));
+        // The page hides what this build cannot do instead of offering a button
+        // that answers "not built yet".
+        let mut caps = Map::new();
+        caps.insert("launch".into(), Value::from(false));
+        caps.insert("relogin".into(), Value::from(false));
+        caps.insert("end_session".into(), Value::from(true));
+        view.insert("caps".into(), Value::Object(caps));
         let mut prefs = Map::new();
         prefs.insert(
             "theme".into(),

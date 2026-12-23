@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  clockTime, counts, filterAccounts, formatMemory, formatUptime, initials,
+  capabilities, clockTime, counts, filterAccounts, formatMemory, formatUptime, initials,
   logLevelClass, nextTheme, relativeTime, slideDirection, sortAccounts,
   statusLabel,
 } from "../js/state.js";
@@ -121,4 +121,18 @@ test("logLevelClass never emits an unknown class name", () => {
 test("clockTime prints HH:MM and a placeholder for junk", () => {
   assert.equal(clockTime("nonsense"), "--:--");
   assert.match(clockTime("2026-12-22T12:07:00Z"), /^\d{2}:\d{2}$/);
+});
+
+test("capabilities assume the full build unless a backend says otherwise", () => {
+  // The Python bridge sends no `caps`, and must keep every button.
+  assert.deepEqual(capabilities({}), { launch: true, relogin: true, endSession: true });
+  assert.deepEqual(capabilities({ caps: {} }), { launch: true, relogin: true, endSession: true });
+  // The Rust core says what it cannot do, and only that.
+  const rust = capabilities({ caps: { launch: false, relogin: false, end_session: true } });
+  assert.equal(rust.launch, false);
+  assert.equal(rust.relogin, false);
+  assert.equal(rust.endSession, true);
+  // A missing or null state is a page that has not loaded yet: never crash.
+  assert.equal(capabilities(null).launch, true);
+  assert.equal(capabilities({ caps: null }).launch, true);
 });

@@ -22,6 +22,9 @@
   --radius: 16px;
   --radius-sm: 11px;
   --ease: cubic-bezier(.22, .9, .24, 1);
+  /* On a wide monitor the rows stop stretching into empty space: the column is
+     capped and centred, the same idea the reference layouts use. */
+  --content: 1180px;
   --slow: .34s;
   --fast: .16s;
 }
@@ -266,6 +269,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: color-mix(in srgb, var(--ink) 18%, transparent);
 }
 .page::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- content column ---------- */
+/* Scoped to direct children of a page: the same classes inside a dialog keep
+   the full width of the dialog. */
+.page > .stats,
+.page > .banner,
+.page > .list,
+.page > .empty {
+  max-width: var(--content);
+  margin-inline: auto;
+}
 
 /* ---------- stats ---------- */
 .stats {

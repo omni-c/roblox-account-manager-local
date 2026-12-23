@@ -21,6 +21,22 @@ export function statusLabel(status) {
   }
 }
 
+/**
+ * What this backend can actually do.
+ *
+ * The Rust core serves the same page but cannot launch a client or re-login yet,
+ * and it says so in the snapshot. A missing block means "the full Python build",
+ * so an older page and an older backend keep working unchanged.
+ */
+export function capabilities(state) {
+  const caps = (state && state.caps) || {};
+  return {
+    launch: caps.launch !== false,
+    relogin: caps.relogin !== false,
+    endSession: caps.end_session !== false,
+  };
+}
+
 export function counts(accounts, sessions = []) {
   const total = accounts.length;
   const valid = accounts.filter((a) => a.status === "valid").length;

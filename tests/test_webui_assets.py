@@ -244,6 +244,25 @@ class CssTests(unittest.TestCase):
         self.assertIn("stroke:", rail_rule)
         self.assertIn("fill: none", rail_rule)
 
+    def test_the_content_column_is_capped(self):
+        """Rows must not stretch across a 4K monitor.
+
+        The account list, the statistics and the banner share one column, capped
+        by `--content` and centred, so a wide window keeps a readable measure
+        instead of a name on the left and its buttons a screen away.
+        """
+        self.assertRegex(CSS, r"--content:\s*\d{3,4}px")
+        capped = [body for selector, body in _css_rules()
+                  if "max-width: var(--content)" in body]
+        self.assertTrue(capped, "nothing uses the capped content column")
+        selectors = " ".join(
+            selector for selector, body in _css_rules() if "max-width: var(--content)" in body
+        )
+        for part in (".list", ".stats", ".banner"):
+            self.assertIn(part, selectors)
+        for body in capped:
+            self.assertIn("margin-inline: auto", body)
+
     def test_static_classes_used_by_the_ui_exist(self):
         defined = _css_classes()
         used = _class_tokens(HTML + "".join(JS.values()))
