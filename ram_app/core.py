@@ -46,7 +46,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.0.0"
+VERSION = "1.2.2"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -94,6 +94,40 @@ DEFAULT_SETTINGS = {
     "theme_overrides": {},
     "logo_png": "",
     "header_png": "",
+    # Window management / anti-AFK / performance (Roblox-MultiHub-inspired).
+    # Everything here defaults OFF except the safe parts: normal CPU priority,
+    # used-monitor detection, borderless-restore bookkeeping off, anti-AFK off,
+    # graphics preset untouched (default), no relaunch watcher.
+    "window_layout_mode": "auto",
+    "window_cols": 0,
+    "window_rows": 0,
+    "window_fixed_w": 800,
+    "window_fixed_h": 600,
+    "window_gap": 0,
+    "window_margin": 0,
+    "window_scale": 100,
+    "window_stretch_last": True,
+    "window_borderless": False,
+    "window_always_on_top": False,
+    "window_use_work_area": True,
+    "window_label_titles": False,
+    "window_monitor": "",
+    "window_sort_mode": "manual",
+    "window_min_w": 0,
+    "window_min_h": 0,
+    "anti_afk_enabled": False,
+    "anti_afk_interval": 12,
+    "anti_afk_action": "nudge",
+    "auto_relaunch": False,
+    "relaunch_max": 3,
+    "relaunch_cooldown_min": 10,
+    "cpu_priority": "normal",
+    "fps_cap": 0,
+    "fps_cap_written": False,
+    "volume_percent": -1,
+    "volume_written": False,
+    "gfx_preset": "default",
+    "gfx_managed_keys": [],
 }
 
 
@@ -526,6 +560,59 @@ class AccountStore:
         for key in ("logo_png", "header_png"):
             value = str(settings.get(key, "")).strip()
             settings[key] = value if value and Path(value).name == value and value.lower().endswith(".png") else ""
+        # Window management / anti-AFK / performance. Imported locally because
+        # window_manager depends on this module's atomic writer.
+        from .window_manager import (
+            GFX_ALLOWLIST,
+            clean_anti_afk_action,
+            clean_anti_afk_interval_minutes,
+            clean_choice,
+            clean_fps_cap,
+            clean_gfx_preset,
+            clean_int,
+            clean_volume_percent,
+        )
+
+        settings["window_layout_mode"] = clean_choice(
+            settings.get("window_layout_mode"), ("auto", "grid", "fixed"), "auto")
+        settings["window_cols"] = clean_int(settings.get("window_cols"), 0, 0, 16)
+        settings["window_rows"] = clean_int(settings.get("window_rows"), 0, 0, 16)
+        settings["window_fixed_w"] = clean_int(settings.get("window_fixed_w"), 800, 200, 10000)
+        settings["window_fixed_h"] = clean_int(settings.get("window_fixed_h"), 600, 150, 10000)
+        settings["window_gap"] = clean_int(settings.get("window_gap"), 0, 0, 500)
+        settings["window_margin"] = clean_int(settings.get("window_margin"), 0, 0, 500)
+        settings["window_scale"] = clean_int(settings.get("window_scale"), 100, 20, 100)
+        settings["window_stretch_last"] = _as_bool(settings.get("window_stretch_last", True), True)
+        settings["window_borderless"] = _as_bool(settings.get("window_borderless", False), False)
+        settings["window_always_on_top"] = _as_bool(settings.get("window_always_on_top", False), False)
+        settings["window_use_work_area"] = _as_bool(settings.get("window_use_work_area", True), True)
+        settings["window_label_titles"] = _as_bool(settings.get("window_label_titles", False), False)
+        settings["window_monitor"] = str(settings.get("window_monitor") or "")[:128]
+        settings["window_sort_mode"] = clean_choice(
+            settings.get("window_sort_mode"), ("manual", "name", "pid"), "manual")
+        settings["window_min_w"] = clean_int(settings.get("window_min_w"), 0, 0, 10000)
+        settings["window_min_h"] = clean_int(settings.get("window_min_h"), 0, 0, 10000)
+        settings["anti_afk_enabled"] = _as_bool(settings.get("anti_afk_enabled", False), False)
+        settings["anti_afk_interval"] = clean_anti_afk_interval_minutes(
+            settings.get("anti_afk_interval", 12))
+        settings["anti_afk_action"] = clean_anti_afk_action(settings.get("anti_afk_action", "nudge"))
+        settings["auto_relaunch"] = _as_bool(settings.get("auto_relaunch", False), False)
+        settings["relaunch_max"] = clean_int(settings.get("relaunch_max"), 3, 1, 10)
+        settings["relaunch_cooldown_min"] = clean_int(
+            settings.get("relaunch_cooldown_min"), 10, 1, 60)
+        settings["cpu_priority"] = clean_choice(
+            settings.get("cpu_priority"),
+            ("normal", "below_normal", "above_normal", "high"), "normal")
+        settings["fps_cap"] = clean_fps_cap(settings.get("fps_cap", 0))
+        settings["fps_cap_written"] = _as_bool(settings.get("fps_cap_written", False), False)
+        settings["volume_percent"] = clean_volume_percent(settings.get("volume_percent", -1))
+        settings["volume_written"] = _as_bool(settings.get("volume_written", False), False)
+        settings["gfx_preset"] = clean_gfx_preset(settings.get("gfx_preset", "default"))
+        managed = settings.get("gfx_managed_keys")
+        settings["gfx_managed_keys"] = [
+            key for key in (managed if isinstance(managed, list) else [])
+            if isinstance(key, str) and key in GFX_ALLOWLIST
+        ][:64]
         return settings
 
     def save_settings(self, settings: dict) -> None:
@@ -2049,6 +2136,10 @@ def build_direct_args(exe: str, ticket: str, target: LaunchTarget) -> list:
     join_url = build_place_launcher_url(target)
     if join_url:
         args.extend(["-j", join_url])
+    if target.browser_tracker_id:
+        # Explicit tracker on the command line lets RAM match the spawned
+        # process back to its account even for app-mode launches.
+        args.extend(["-b", validate_tracker_id(target.browser_tracker_id)])
     return args
 
 

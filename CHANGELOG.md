@@ -2,8 +2,20 @@
 
 ## Publication boundary
 
-- **v1.0.0 is the current source-candidate version.** Earlier local working labels and internal 3.x candidates are not public releases. This file does not assert that a public release or publication has occurred.
+- **v1.2.2 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.2 — 2026-12-24
+
+### Added
+
+- **Windows page** (Windows only; inert elsewhere): a third workspace page for the clients RAM launched in the current session.
+  - Window layout: auto/grid/fixed-size placement with measured Roblox minimum window sizes (second-pass probe), gap/margin/scale, last-row stretching, multi-monitor and work-area targeting, manual/name/PID ordering, optional borderless windows (original styles restored on RAM close), always-on-top, and account-named titles. Windows overlap gracefully when Roblox will not shrink below its minimum.
+  - Anti-AFK: per-window scheduled pulses (5–19 minutes, default 12, jittered) with nudge (cursor-safe mouse move), space, or zoom actions. The foreground window is skipped, focus and cursor position are restored, and only RAM-tracked clients are pulsed.
+  - Performance: CPU priority for tracked clients, working-set memory trimming, graphics presets (default/light/lowcpu/lowest) merged into `ClientAppSettings.json` without clobbering unknown user keys, and FPS-cap / in-game-volume writers for `GlobalBasicSettings_*.xml` with readback verification and `.ram-backup` copies. Preset, cap, and volume re-apply automatically before launches.
+  - Opt-in auto-relaunch watcher: crashed clients relaunch to their last target with a per-account breaker (max tries, cooldown) and a 60-second pause after mass exits (Roblox updates). Direct launches now also carry `-b <browser-tracker-id>` so spawned processes can be matched back to accounts.
+  - All new settings default OFF (anti-AFK, auto-relaunch) or neutral (priority, preset, volume/FPS untouched); Windows-page strings ship in English, Vietnamese, Japanese, Korean, and Simplified Chinese.
+- `ram_app/window_manager.py`: platform-guarded Win32 backend (all `ctypes`, no new dependencies) behind a fakeable protocol; layout math, scheduling, adoption, breaker, and file writers are unit-tested with fakes (`tests/test_window_manager.py`).
 
 ## v1.0.0 — current source candidate (2026-12-21)
 

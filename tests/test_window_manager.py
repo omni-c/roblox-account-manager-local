@@ -1,0 +1,632 @@
+# Fake-backend tests for window layout, anti-AFK, registry, breaker, and the
+# Roblox client-settings writers. The Win32 layer is exercised through a
+# fake so the suite runs on any OS; Tk smoke stays display-gated like test_ui.
+# ruff: noqa: BLE001
+from __future__ import annotations
+
+import base64
+import gc
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from unittest import mock
+
+from ram_app.core import AccountStore, LaunchTarget, SecurityError, build_direct_args
+from ram_app.window_manager import (
+    GWL_STYLE,
+    SW_MINIMIZE,
+    SW_RESTORE,
+    AntiAfkController,
+    InstanceRegistry,
+    LayoutSettings,
+    MonitorDesc,
+    RawWindow,
+    Rect,
+    RelaunchBreaker,
+    RobloxWindowManager,
+    WindowInfo,
+    apply_fps_cap,
+    apply_performance_file_settings,
+    apply_volume,
+    build_gfx_flags,
+    capacity,
+    clean_anti_afk_interval_minutes,
+    compute_rects,
+    find_basic_settings_file,
+    grid_size,
+    merge_managed_flags,
+    plan_layout,
+    write_client_settings,
+)
+
+
+class FakeCrypto:
+    use_dpapi = True
+    init_error = ""
+
+    def encrypt(self, plaintext):
+        return "dpapi:fake-" + base64.b64encode(plaintext.encode()).decode()
+
+    def decrypt(self, stored):
+        if stored.startswith("dpapi:fake-"):
+            return base64.b64decode(stored[len("dpapi:fake-"):]).decode()
+        if stored.startswith("dpapi:"):
+            raise SecurityError("unknown dpapi")
+        return stored
+
+    def needs_migration(self, stored):
+        return False
+
+
+class FakeBackend:
+    """Minimal Win32 stand-in: Roblox clamp, styles, focus, cursor, memory."""
+
+    def __init__(self, min_w=816, min_h=638):
+        self.available = True
+        self.min_w = min_w
+        self.min_h = min_h
+        self.windows: list[RawWindow] = []
+        self.pids: list[int] = []
+        self.command_lines: dict[int, str] = {}
+        self.monitors_list = [MonitorDesc(
+            device=r"\\.\DISPLAY1", label="",
+            bounds=Rect(0, 0, 1920, 1080), work=Rect(0, 0, 1920, 1040), primary=True)]
+        self.rects: dict[int, Rect] = {}
+        self.minimized: set[int] = set()
+        self.styles: dict[int, int] = {}
+        self.titles: dict[int, str] = {}
+        self.foreground = 999
+        self.cursor = (10, 20)
+        self.cursor_log: list[tuple[int, int]] = []
+        self.keys: list[int] = []
+        self.moves: list[tuple[int, int]] = []
+        self.shown: list[tuple[int, int]] = []
+        self.priority: dict[int, str] = {}
+        self.working_set: dict[int, int] = {}
+        self.trimmed: list[int] = []
+        self.closed: list[int] = []
+        self.placed: list[tuple[int, Rect]] = []
+        self.fail_foreground: set[int] = set()
+        self.on_key = None
+
+    def dpi_scope(self):
+        return nullcontext()
+
+    def enum_top_windows(self):
+        return list(self.windows)
+
+    def roblox_pids(self):
+        return list(self.pids)
+
+    def process_command_line(self, pid):
+        return self.command_lines.get(pid, "")
+
+    def list_monitors(self):
+        return list(self.monitors_list)
+
+    def is_window(self, hwnd):
+        return hwnd in self.rects
+
+    def is_iconic(self, hwnd):
+        return hwnd in self.minimized
+
+    def show_window(self, hwnd, command):
+        self.shown.append((hwnd, command))
+        if command == SW_MINIMIZE:
+            self.minimized.add(hwnd)
+        elif command == SW_RESTORE:
+            self.minimized.discard(hwnd)
+        return True
+
+    def get_window_style(self, hwnd, index):
+        return self.styles.get((hwnd, index), 0)
+
+    def set_window_style(self, hwnd, index, value):
+        self.styles[(hwnd, index)] = value
+        return True
+
+    def frame_changed(self, hwnd):
+        return True
+
+    def place_window(self, hwnd, target, insert_after="none", to_front=True):
+        width = max(target.width, self.min_w)
+        height = max(target.height, self.min_h)
+        actual = Rect(target.left, target.top, target.left + width, target.top + height)
+        self.rects[hwnd] = actual
+        self.placed.append((hwnd, target))
+        return actual
+
+    def window_rect(self, hwnd):
+        return self.rects.get(hwnd)
+
+    def foreground_window(self):
+        return self.foreground
+
+    def force_foreground(self, hwnd):
+        if hwnd in self.fail_foreground:
+            return False
+        self.foreground = hwnd
+        return True
+
+    def set_window_text(self, hwnd, text):
+        self.titles[hwnd] = text
+        return True
+
+    def post_close(self, hwnd):
+        self.closed.append(hwnd)
+        return True
+
+    def cursor_pos(self):
+        return self.cursor
+
+    def set_cursor_pos(self, x, y):
+        self.cursor = (x, y)
+        self.cursor_log.append((x, y))
+        return True
+
+    def mouse_move_relative(self, dx, dy):
+        self.moves.append((dx, dy))
+        return True
+
+    def key_press(self, vk):
+        self.keys.append(vk)
+        if self.on_key is not None:
+            self.on_key(vk)
+        return True
+
+    def set_process_priority(self, pid, level):
+        self.priority[pid] = level
+        return True
+
+    def process_working_set(self, pid):
+        return self.working_set.get(pid)
+
+    def empty_working_set(self, pid):
+        self.trimmed.append(pid)
+        if pid in self.working_set:
+            self.working_set[pid] = 10 * 1024 * 1024
+        return True
+
+
+def make_manager(backend=None):
+    backend = backend or FakeBackend()
+    return RobloxWindowManager(backend, sleep=lambda _seconds: None), backend
+
+
+class LayoutMathTests(unittest.TestCase):
+    def test_auto_grid_tiles_area_without_overlap(self):
+        settings = LayoutSettings()
+        rects, overlap, cols, rows = compute_rects(2, Rect(0, 0, 1920, 1040), settings)
+        self.assertFalse(overlap)
+        self.assertEqual((cols, rows), (2, 1))
+        self.assertEqual(rects[0], Rect(0, 0, 960, 1040))
+        self.assertEqual(rects[1], Rect(960, 0, 1920, 1040))
+
+    def test_overlap_when_cells_below_roblox_minimum(self):
+        settings = LayoutSettings()
+        rects, overlap, _cols, _rows = compute_rects(4, Rect(0, 0, 1920, 1040), settings)
+        self.assertTrue(overlap)
+        for rect in rects:
+            self.assertGreaterEqual(rect.width, 816)
+            self.assertGreaterEqual(rect.height, 638)
+
+    def test_custom_grid_honored_with_overflow_rows(self):
+        settings = LayoutSettings(mode="grid", cols=2, rows=2)
+        _rects, _overlap, cols, rows = compute_rects(6, Rect(0, 0, 2000, 2000), settings)
+        self.assertEqual((cols, rows), (2, 3))
+
+    def test_grid_size_prefers_feasible_cells(self):
+        settings = LayoutSettings()
+        cols, rows = grid_size(4, Rect(0, 0, 1920, 1040), settings, 816, 638)
+        self.assertLessEqual(cols * rows, 8)
+        self.assertGreaterEqual(cols, 1)
+
+    def test_capacity_counts_minimum_windows(self):
+        settings = LayoutSettings()
+        self.assertEqual(capacity(Rect(0, 0, 1920, 1040), settings, 816, 638), 2)
+        self.assertEqual(capacity(Rect(0, 0, 1632, 1276), settings, 816, 638), 4)
+        self.assertEqual(capacity(Rect(0, 0, 1920, 1040), settings, 0, 0), 0)
+
+    def test_fixed_mode_uses_fixed_size_and_cascades(self):
+        settings = LayoutSettings(mode="fixed", fixed_w=800, fixed_h=600)
+        rects, _overlap, _cols, _rows = compute_rects(3, Rect(0, 0, 1700, 700), settings)
+        self.assertEqual(rects[0].width, 816)  # Roblox framed minimum wins over 800x600
+        self.assertEqual(rects[1].left, rects[0].right)
+
+    def test_gap_and_margin_are_respected(self):
+        settings = LayoutSettings(mode="grid", cols=2, rows=1, gap=10, margin=20)
+        rects, overlap, _c, _r = compute_rects(2, Rect(0, 0, 1000, 800), settings, 100, 100)
+        self.assertFalse(overlap)
+        self.assertEqual(rects[0].left, 20)
+        self.assertEqual(rects[1].left - rects[0].right, 10)
+        self.assertEqual(rects[1].right, 980)
+
+    def test_scale_shrinks_inside_cell_but_not_below_minimum(self):
+        settings = LayoutSettings(mode="grid", cols=1, rows=1, scale=50)
+        rects, _o, _c, _r = compute_rects(1, Rect(0, 0, 2000, 1500), settings)
+        self.assertEqual((rects[0].width, rects[0].height), (1000, 750))
+
+    def test_layout_settings_from_settings_clamps(self):
+        parsed = LayoutSettings.from_settings({
+            "window_layout_mode": "bogus", "window_scale": 5, "window_gap": -3,
+            "anti_afk_interval": 999, "window_fixed_w": 10,
+        })
+        self.assertEqual(parsed.mode, "auto")
+        self.assertEqual(parsed.scale, 20)
+        self.assertEqual(parsed.gap, 0)
+        self.assertEqual(parsed.fixed_w, 200)
+        self.assertEqual(clean_anti_afk_interval_minutes(999), 19)
+        self.assertEqual(clean_anti_afk_interval_minutes("junk"), 12)
+
+    def test_plan_layout_reports_overlap_and_capacity(self):
+        plan = plan_layout(4, Rect(0, 0, 1920, 1040), LayoutSettings())
+        self.assertTrue(plan.overlap)
+        self.assertEqual(plan.capacity, 2)
+        self.assertEqual(len(plan.rects), 4)
+
+
+class WindowManagerTests(unittest.TestCase):
+    def test_find_windows_picks_biggest_visible_unowned(self):
+        manager, backend = make_manager()
+        backend.pids = [11, 22, 33]
+        backend.windows = [
+            RawWindow(1, 11, "small", Rect(0, 0, 200, 200)),
+            RawWindow(2, 11, "Roblox", Rect(0, 0, 1000, 700)),
+            RawWindow(3, 22, "popup", Rect(0, 0, 500, 400), owner=True),
+            RawWindow(4, 22, "Roblox", Rect(50, 50, 1050, 750)),
+        ]
+        found = {w.pid: w for w in manager.find_windows()}
+        self.assertEqual(found[11].hwnd, 2)
+        self.assertEqual(found[22].hwnd, 4)
+        self.assertEqual(found[33].hwnd, 0)  # ghost entry for windowless PID
+
+    def test_apply_layout_probe_measures_larger_minimum(self):
+        backend = FakeBackend(min_w=900, min_h=700)
+        manager, _ = make_manager(backend)
+        for hwnd, pid in ((1, 101), (2, 102)):
+            backend.rects[hwnd] = Rect(0, 0, 800, 600)
+        settings = LayoutSettings(mode="fixed", fixed_w=800, fixed_h=600)
+        windows = [WindowInfo(1, 101), WindowInfo(2, 102)]
+        monitor = MonitorDesc(bounds=Rect(0, 0, 3000, 1200), work=Rect(0, 0, 3000, 1200))
+        outcome = manager.apply_layout(windows, settings, monitor)
+        self.assertTrue(outcome.measured_min_changed)
+        self.assertEqual((outcome.min_w, outcome.min_h), (900, 700))
+        self.assertEqual((settings.min_w, settings.min_h), (900, 700))
+        self.assertEqual(outcome.placed[0].target.width, 900)
+
+    def test_borderless_style_applied_and_restored(self):
+        manager, backend = make_manager()
+        styled = 0x16CF0000
+        backend.rects[5] = Rect(0, 0, 800, 600)
+        backend.styles[(5, GWL_STYLE)] = styled
+        settings = LayoutSettings(mode="grid", cols=1, rows=1, borderless=True)
+        monitor = MonitorDesc(bounds=Rect(0, 0, 1920, 1080), work=Rect(0, 0, 1920, 1080))
+        manager.apply_layout([WindowInfo(5, 55)], settings, monitor)
+        self.assertNotEqual(backend.styles[(5, GWL_STYLE)], styled)
+        self.assertEqual(manager.restore_borders(), 1)
+        self.assertEqual(backend.styles[(5, GWL_STYLE)], styled)
+
+    def test_label_titles_use_account_names(self):
+        manager, backend = make_manager()
+        backend.rects[7] = Rect(0, 0, 900, 700)
+        settings = LayoutSettings(mode="grid", cols=1, rows=1, label_titles=True)
+        monitor = MonitorDesc(bounds=Rect(0, 0, 1920, 1080), work=Rect(0, 0, 1920, 1080))
+        manager.apply_layout([WindowInfo(7, 77)], settings, monitor, names={77: "alice"})
+        self.assertEqual(backend.titles[7], "alice")
+
+    def test_trim_memory_reports_freed_bytes(self):
+        manager, backend = make_manager()
+        backend.working_set = {31: 300 * 1024 * 1024, 32: 100 * 1024 * 1024}
+        result = manager.trim_memory([31, 32])
+        self.assertEqual(result.failed, ())
+        self.assertEqual(result.total_freed, (290 + 90) * 1024 * 1024)
+
+    def test_set_priority_delegates_level(self):
+        manager, backend = make_manager()
+        self.assertEqual(manager.set_priority([41, 42], "high"), 2)
+        self.assertEqual(backend.priority, {41: "high", 42: "high"})
+        self.assertEqual(manager.set_priority([41], "bogus"), 1)  # sanitized to normal
+        self.assertEqual(backend.priority[41], "normal")
+
+
+class AntiAfkTests(unittest.TestCase):
+    def make_controller(self, backend):
+        clock = [1000.0]
+        controller = AntiAfkController(
+            backend, sleep=lambda _s: None, clock=lambda: clock[0],
+            rng=__import__("random").Random(7))
+        return controller, clock
+
+    def test_due_windows_respect_schedule(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        controller, clock = self.make_controller(backend)
+        window = WindowInfo(1, 11, "Roblox", Rect(0, 0, 900, 700))
+        self.assertEqual(controller.due_windows([window], 12, now=clock[0]), [])
+        due_at = controller._next_due[1]
+        self.assertEqual(controller.due_windows([window], 12, now=due_at - 1), [])
+        self.assertEqual(controller.due_windows([window], 12, now=due_at), [window])
+
+    def test_pulse_skips_foreground_window(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        backend.rects[2] = Rect(1000, 0, 1900, 700)
+        backend.foreground = 1
+        controller, _clock = self.make_controller(backend)
+        windows = [WindowInfo(1, 11), WindowInfo(2, 22)]
+        result = controller.pulse(windows, "space", 12)
+        self.assertEqual(result.pulsed, 1)
+        self.assertEqual(result.skipped_foreground, 1)
+        self.assertEqual(backend.keys, [0x20])
+        self.assertEqual(backend.foreground, 1)  # restored after the pulse
+
+    def test_pulse_zoom_presses_i_then_o(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        controller, _clock = self.make_controller(backend)
+        result = controller.pulse([WindowInfo(1, 11)], "zoom", 12, force=True)
+        self.assertEqual(result.pulsed, 1)
+        self.assertEqual(backend.keys, [0x49, 0x4F])  # VK_I, VK_O
+
+    def test_nudge_restores_cursor_position(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(100, 100, 1000, 800)
+        backend.cursor = (5, 6)
+        controller, _clock = self.make_controller(backend)
+        result = controller.pulse([WindowInfo(1, 11)], "nudge", 12, force=True)
+        self.assertEqual(result.pulsed, 1)
+        self.assertEqual(backend.moves, [(4, 2), (-4, -2)])
+        self.assertEqual(backend.cursor, (5, 6))
+        self.assertIn((550, 450), backend.cursor_log)  # window centre visited
+
+    def test_pulse_is_not_reentrant(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        controller, _clock = self.make_controller(backend)
+        nested: list = []
+        backend.on_key = lambda _vk: nested.append(
+            controller.pulse([WindowInfo(1, 11)], "space", 12, force=True))
+        controller.pulse([WindowInfo(1, 11)], "space", 12, force=True)
+        self.assertEqual(len(nested), 1)
+        self.assertTrue(nested[0].busy)
+
+    def test_unfocusable_window_is_reported_failed(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        backend.fail_foreground.add(1)
+        controller, _clock = self.make_controller(backend)
+        result = controller.pulse([WindowInfo(1, 11)], "nudge", 12, force=True)
+        self.assertEqual(result.pulsed, 0)
+        self.assertEqual(result.failed_hwnds, (1,))
+
+
+class RegistryTests(unittest.TestCase):
+    def test_tracker_match_wins_over_order(self):
+        registry = InstanceRegistry()
+        registry.add_pending("a", "trk-a", 100.0, frozenset())
+        registry.add_pending("b", "trk-b", 101.0, frozenset())
+        windows = [WindowInfo(9, 900, "Roblox", Rect(0, 0, 800, 600))]
+        adopted = registry.adopt(
+            windows, lambda pid: "RobloxPlayerBeta.exe -b trk-b", {900: 102.0}, 102.0)
+        self.assertEqual([i.account_id for i in adopted], ["b"])
+        self.assertEqual(registry.account_for_pid(900), "b")
+
+    def test_fallback_adopts_oldest_pending_for_new_pid(self):
+        registry = InstanceRegistry()
+        registry.add_pending("a", "", 100.0, frozenset({50}))
+        registry.add_pending("b", "", 105.0, frozenset({50}))
+        windows = [WindowInfo(9, 900, "Roblox", Rect(0, 0, 800, 600))]
+        adopted = registry.adopt(windows, lambda pid: "", {900: 110.0}, 110.0)
+        self.assertEqual([i.account_id for i in adopted], ["a"])
+
+    def test_preexisting_pid_is_never_adopted(self):
+        registry = InstanceRegistry()
+        registry.add_pending("a", "trk", 100.0, frozenset({900}))
+        windows = [WindowInfo(9, 900, "Roblox", Rect(0, 0, 800, 600))]
+        adopted = registry.adopt(windows, lambda pid: "trk", {900: 90.0}, 110.0)
+        self.assertEqual(adopted, [])
+
+    def test_forget_account_and_prune(self):
+        registry = InstanceRegistry()
+        registry.track("a", 900, "", 0.0)
+        registry.add_pending("a", "t", 10.0, frozenset())
+        self.assertEqual(registry.forget_account("a"), [900])
+        self.assertIsNone(registry.instance_for_pid(900))
+        registry.add_pending("b", "t", 0.0, frozenset())
+        expired = registry.prune_pending(1000.0)
+        self.assertEqual([p.account_id for p in expired], ["b"])
+
+
+class BreakerTests(unittest.TestCase):
+    def test_breaker_gives_up_and_cools_down(self):
+        breaker = RelaunchBreaker(max_times=2, window_seconds=600, cooldown_seconds=60)
+        self.assertTrue(breaker.allows("a", 0.0))
+        self.assertFalse(breaker.record("a", 0.0))
+        self.assertTrue(breaker.record("a", 10.0))  # tipped over
+        self.assertFalse(breaker.allows("a", 20.0))
+        self.assertEqual(breaker.gave_up_keys(20.0), ["a"])
+        self.assertTrue(breaker.allows("a", 80.0))  # cooldown elapsed
+
+    def test_breaker_window_expiry_resets_count(self):
+        breaker = RelaunchBreaker(max_times=2, window_seconds=100, cooldown_seconds=60)
+        breaker.record("a", 0.0)
+        breaker.record("a", 50.0)  # gave up at 50
+        breaker.clear("a")
+        breaker.record("a", 60.0)
+        self.assertTrue(breaker.allows("a", 200.0))  # window expired, count reset
+        self.assertFalse(breaker.record("a", 200.0))
+
+
+class ClientSettingsTests(unittest.TestCase):
+    def test_preset_flags_are_allowlisted(self):
+        for preset in ("light", "lowcpu", "lowest"):
+            self.assertTrue(build_gfx_flags(preset))
+        self.assertEqual(build_gfx_flags("bogus"), {})
+
+    def test_merge_preserves_unknown_user_keys(self):
+        merged, managed = merge_managed_flags(
+            {"MyOwnFlag": "True", "DFIntTextureQualityOverride": "3"},
+            {"DFIntTextureQualityOverride": "2"},
+            ["DFIntTextureQualityOverride", "StaleKey"],
+        )
+        self.assertEqual(merged["MyOwnFlag"], "True")
+        self.assertEqual(merged["DFIntTextureQualityOverride"], "2")
+        self.assertEqual(managed, ["DFIntTextureQualityOverride"])
+
+    def test_write_settings_merges_and_removes_only_managed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ClientAppSettings.json"
+            path.write_text(json.dumps({"MyOwnFlag": "True"}), encoding="utf-8")
+            result = write_client_settings(path, "light", [])
+            self.assertTrue(result.ok)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["MyOwnFlag"], "True")
+            self.assertIn("DFIntTextureQualityOverride", data)
+            result2 = write_client_settings(path, "default", list(result.managed_flags))
+            self.assertTrue(result2.ok)
+            data2 = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data2, {"MyOwnFlag": "True"})
+
+    def test_write_settings_refuses_invalid_existing_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ClientAppSettings.json"
+            path.write_text("{ not json", encoding="utf-8")
+            result = write_client_settings(path, "light", [])
+            self.assertFalse(result.ok)
+            self.assertEqual(path.read_text(encoding="utf-8"), "{ not json")
+
+    def test_fps_cap_and_volume_write_with_backup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp) / "Roblox"
+            directory.mkdir()
+            target = directory / "GlobalBasicSettings_13.xml"
+            target.write_text(
+                '<Settings><int name="FramerateCap">-1</int>'
+                '<float name="MasterVolume">0.8</float></Settings>',
+                encoding="utf-8")
+            (directory / "GlobalBasicSettings_9.xml").write_text("<x/>", encoding="utf-8")
+            self.assertEqual(find_basic_settings_file(Path(temp)), target)
+
+            settings: dict = {"fps_cap": 60, "volume_percent": 50}
+            messages = apply_performance_file_settings(
+                settings, exe_path="", local_appdata=Path(temp))
+            xml = target.read_text(encoding="utf-8")
+            self.assertIn('<int name="FramerateCap">60</int>', xml)
+            self.assertIn('<float name="MasterVolume">0.5</float>', xml)
+            self.assertTrue((directory / "GlobalBasicSettings_13.xml.ram-backup").exists())
+            self.assertTrue(settings["fps_cap_written"])
+            self.assertTrue(settings["volume_written"])
+            self.assertTrue(any("FPS cap 60" in m for m in messages))
+
+            settings["fps_cap"] = 0
+            settings["volume_percent"] = -1
+            apply_fps_cap(settings, Path(temp))
+            apply_volume(settings, Path(temp))
+            xml = target.read_text(encoding="utf-8")
+            self.assertIn('<int name="FramerateCap">-1</int>', xml)
+            self.assertIn('<float name="MasterVolume">0</float>', xml)
+            self.assertFalse(settings["fps_cap_written"])
+
+    def test_fps_cap_reports_missing_entry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp) / "Roblox"
+            directory.mkdir()
+            (directory / "GlobalBasicSettings_1.xml").write_text(
+                "<Settings></Settings>", encoding="utf-8")
+            message = apply_fps_cap({"fps_cap": 30}, Path(temp))
+            self.assertIsNotNone(message)
+            self.assertIn("FramerateCap", message)
+
+
+class SettingsIntegrationTests(unittest.TestCase):
+    def test_load_settings_sanitizes_window_keys(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = AccountStore(Path(temp), FakeCrypto())
+            store.save_settings({
+                "window_layout_mode": "evil",
+                "window_scale": 5000,
+                "window_cols": -2,
+                "anti_afk_enabled": "yes",
+                "anti_afk_interval": 999,
+                "anti_afk_action": "dance",
+                "auto_relaunch": 1,
+                "relaunch_max": 0,
+                "cpu_priority": "ludicrous",
+                "fps_cap": -5,
+                "volume_percent": 500,
+                "gfx_preset": "ultra",
+                "gfx_managed_keys": ["DFIntTextureQualityOverride", "EvilKey", 7],
+            })
+            loaded = store.load_settings()
+        self.assertEqual(loaded["window_layout_mode"], "auto")
+        self.assertEqual(loaded["window_scale"], 100)
+        self.assertEqual(loaded["window_cols"], 0)
+        self.assertTrue(loaded["anti_afk_enabled"])
+        self.assertEqual(loaded["anti_afk_interval"], 19)
+        self.assertEqual(loaded["anti_afk_action"], "nudge")
+        self.assertTrue(loaded["auto_relaunch"])
+        self.assertEqual(loaded["relaunch_max"], 1)
+        self.assertEqual(loaded["cpu_priority"], "normal")
+        self.assertEqual(loaded["fps_cap"], 0)
+        self.assertEqual(loaded["volume_percent"], 100)
+        self.assertEqual(loaded["gfx_preset"], "default")
+        self.assertEqual(loaded["gfx_managed_keys"], ["DFIntTextureQualityOverride"])
+
+    def test_direct_args_carry_tracker_flag(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exe = Path(temp) / "RobloxPlayerBeta.exe"
+            exe.write_bytes(b"MZ")
+            args = build_direct_args(str(exe), "ticket", LaunchTarget(None, "", "", "tracker"))
+        self.assertEqual(args[-2:], ["-b", "tracker"])
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") or sys.platform.startswith("win"),
+                     "Tk smoke tests need a display/Xvfb")
+class WindowsPageSmokeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.config_patch = mock.patch(
+            "ram_app.ui.get_config_dir", return_value=Path(self.temp.name))
+        self.config_patch.start()
+        from ram_app.ui import App
+        self.app = App(allow_insecure_dev=True)
+        self.app.update()
+
+    def tearDown(self):
+        self.app._closing = True
+        gc.collect()
+        try:
+            self.app.destroy()
+        except Exception:  # noqa: S110
+            pass
+        self.config_patch.stop()
+        self.temp.cleanup()
+
+    def test_windows_page_builds_and_settings_round_trip(self):
+        app = self.app
+        app.show_page("windows")
+        app.update()
+        self.assertTrue(app.nav_windows.winfo_exists())
+        self.assertTrue(app.windows_list_text.winfo_exists())
+        app.afk_interval_var.set("7")
+        app.update()
+        self.assertEqual(app.settings["anti_afk_interval"], 7)
+        app.layout_mode_var.set("fixed")
+        app.update()
+        self.assertEqual(app.settings["window_layout_mode"], "fixed")
+        # Inert backend off Windows: actions log instead of raising.
+        app._arrange_windows_now()
+        app._pulse_anti_afk_now()
+        app._trim_client_memory_now()
+        app._window_tick_inner()
+        app._refresh_windows_list()
+        app.show_page("accounts")
+        app.update()
+
+
+if __name__ == "__main__":
+    unittest.main()

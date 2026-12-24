@@ -8,6 +8,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import replace
@@ -72,6 +73,27 @@ from .session_maintenance import (
 )
 from .theme import THEMES, ThemeManager
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
+from .window_manager import (
+    AntiAfkController,
+    InstanceRegistry,
+    LayoutSettings,
+    MonitorDesc,
+    RelaunchBreaker,
+    RobloxWindowManager,
+    WindowInfo,
+    apply_fps_cap,
+    apply_performance_file_settings,
+    apply_volume,
+    clean_anti_afk_action,
+    clean_anti_afk_interval_minutes,
+    clean_choice,
+    clean_fps_cap,
+    clean_gfx_preset,
+    clean_int,
+    clean_volume_percent,
+    client_settings_path,
+    write_client_settings,
+)
 
 
 class App(tk.Tk):
@@ -152,6 +174,28 @@ class App(tk.Tk):
         self.maintenance_thread: threading.Thread | None = None
         self.maintenance_generation = 0
 
+        # Window management (Windows only; inert elsewhere). The registry
+        # maps live Roblox PIDs back to RAM accounts, the breaker bounds
+        # watcher relaunches, and the tick below drives adoption/anti-AFK.
+        self.window_manager = RobloxWindowManager()
+        self.instance_registry = InstanceRegistry()
+        self.anti_afk_controller = AntiAfkController(self.window_manager.backend)
+        self.relaunch_breaker = RelaunchBreaker(
+            clean_int(self.settings.get("relaunch_max"), 3, 1, 10),
+            window_seconds=600.0,
+            cooldown_seconds=clean_int(self.settings.get("relaunch_cooldown_min"), 10, 1, 60) * 60.0,
+        )
+        self._last_launch_targets: dict[str, LaunchTarget] = {}
+        self._tracked_windows: dict[int, WindowInfo] = {}
+        self._window_first_seen: dict[int, float] = {}
+        self._priority_applied: dict[int, str] = {}
+        self._relaunch_due: dict[str, float] = {}
+        self._relaunch_paused_until = 0.0
+        self._watcher_launch_ids: set[str] = set()
+        self._breaker_announced: set[str] = set()
+        self._window_vars_built = False
+        self._building_window_vars = False
+
         self._build_ui()
         self.rebuild_account_rows()
         self.update_stats()
@@ -175,6 +219,10 @@ class App(tk.Tk):
         if self.settings.get("check_on_startup") and self.accounts:
             self.after(700, lambda: self.check_accounts(silent=True))
         self.after(15 * 60 * 1000, self._maintenance_timer)
+        self.after(2500, self._window_tick)
+        if self.settings.get("anti_afk_enabled", False) and not self.window_manager.available:
+            self.log(self.tr("Anti-AFK is on but window control is available on Windows only."),
+                     "warning")
         if self.settings.get("session_maintenance", False) and self.accounts:
             self.log(
                 "Automatic session maintenance is ON: /v1/session/refresh may sign out "
@@ -367,6 +415,7 @@ class App(tk.Tk):
         self.content.pack(fill="both", expand=True)
         self._build_accounts_page()
         self._build_activity_page()
+        self._build_windows_page()
         self.show_page(self.current_page)
         self.localize_tree(self)
 
@@ -395,6 +444,9 @@ class App(tk.Tk):
         self.nav_activity = ModernButton(self.sidebar, "  Activity", lambda: self.show_page("activity"),
                                          c, "ghost", True, anchor="w")
         self.nav_activity.pack(fill="x", padx=8, pady=1)
+        self.nav_windows = ModernButton(self.sidebar, "  Windows", lambda: self.show_page("windows"),
+                                        c, "ghost", True, anchor="w")
+        self.nav_windows.pack(fill="x", padx=8, pady=1)
 
         stats = tk.Frame(self.sidebar, bg=c["sidebar"])
         stats.pack(fill="x", padx=14, pady=9)
@@ -558,23 +610,625 @@ class App(tk.Tk):
         scrollbar.pack(side="right", fill="y")
         self.refresh_log_text()
 
+    # ------------------------------------------------------------------
+    # Windows page: layout, anti-AFK, performance, auto-relaunch
+    # ------------------------------------------------------------------
+    def _build_windows_page(self) -> None:
+        c = self.theme.colors
+        s = self.settings
+        self.windows_page = tk.Frame(self.content, bg=c["bg"])
+        scroll = ScrollFrame(self.windows_page, c)
+        scroll.pack(fill="both", expand=True, padx=12, pady=(6, 12))
+        form = scroll.interior
+
+        def section(title: str) -> None:
+            tk.Frame(form, bg=c["border"], height=1).pack(fill="x", pady=(12, 6))
+            tk.Label(form, text=title, bg=c["bg"], fg=c["text"],
+                     font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 4))
+
+        def hint(text: str) -> None:
+            tk.Label(form, text=text, bg=c["bg"], fg=c["muted"],
+                     font=("Segoe UI", 8), wraplength=760, justify="left").pack(anchor="w", pady=(2, 4))
+
+        def field(label_text: str, var, lo=None, hi=None, values=None, width=10):
+            row = tk.Frame(form, bg=c["bg"])
+            row.pack(fill="x", pady=(4, 0))
+            tk.Label(row, text=label_text, bg=c["bg"], fg=c["muted"],
+                     font=("Segoe UI", 8)).pack(side="left", padx=(0, 8))
+            if values is not None:
+                widget = ttk.Combobox(row, textvariable=var, state="readonly",
+                                      values=tuple(values), width=max(width, 18))
+            elif lo is not None:
+                widget = ttk.Spinbox(row, from_=lo, to=hi, textvariable=var, width=width)
+            else:
+                widget = ttk.Entry(row, textvariable=var, width=width)
+            widget.pack(side="left")
+            return row
+
+        def check(text: str, var) -> None:
+            ttk.Checkbutton(form, text=text, variable=var).pack(anchor="w", pady=(3, 0))
+
+        self._building_window_vars = True
+        self.afk_enabled_var = tk.BooleanVar(value=bool(s.get("anti_afk_enabled", False)))
+        self.afk_interval_var = tk.StringVar(value=str(clean_anti_afk_interval_minutes(s.get("anti_afk_interval", 12))))
+        self.afk_action_var = tk.StringVar(value=clean_anti_afk_action(s.get("anti_afk_action", "nudge")))
+        self.layout_mode_var = tk.StringVar(value=clean_choice(s.get("window_layout_mode"), ("auto", "grid", "fixed"), "auto"))
+        self.layout_cols_var = tk.StringVar(value=str(clean_int(s.get("window_cols"), 0, 0, 16)))
+        self.layout_rows_var = tk.StringVar(value=str(clean_int(s.get("window_rows"), 0, 0, 16)))
+        self.layout_fixed_w_var = tk.StringVar(value=str(clean_int(s.get("window_fixed_w"), 800, 200, 10000)))
+        self.layout_fixed_h_var = tk.StringVar(value=str(clean_int(s.get("window_fixed_h"), 600, 150, 10000)))
+        self.layout_gap_var = tk.StringVar(value=str(clean_int(s.get("window_gap"), 0, 0, 500)))
+        self.layout_margin_var = tk.StringVar(value=str(clean_int(s.get("window_margin"), 0, 0, 500)))
+        self.layout_scale_var = tk.StringVar(value=str(clean_int(s.get("window_scale"), 100, 20, 100)))
+        self.stretch_last_var = tk.BooleanVar(value=bool(s.get("window_stretch_last", True)))
+        self.borderless_var = tk.BooleanVar(value=bool(s.get("window_borderless", False)))
+        self.topmost_var = tk.BooleanVar(value=bool(s.get("window_always_on_top", False)))
+        self.work_area_var = tk.BooleanVar(value=bool(s.get("window_use_work_area", True)))
+        self.label_titles_var = tk.BooleanVar(value=bool(s.get("window_label_titles", False)))
+        self.sort_mode_var = tk.StringVar(value=clean_choice(s.get("window_sort_mode"), ("manual", "name", "pid"), "manual"))
+        self.priority_var = tk.StringVar(value=clean_choice(
+            s.get("cpu_priority"), ("normal", "below_normal", "above_normal", "high"), "normal"))
+        self.gfx_preset_var = tk.StringVar(value=clean_gfx_preset(s.get("gfx_preset", "default")))
+        self.fps_cap_var = tk.StringVar(value=str(clean_fps_cap(s.get("fps_cap", 0))))
+        self.volume_var = tk.StringVar(value=str(clean_volume_percent(s.get("volume_percent", -1))))
+        self.relaunch_enabled_var = tk.BooleanVar(value=bool(s.get("auto_relaunch", False)))
+        self.relaunch_max_var = tk.StringVar(value=str(clean_int(s.get("relaunch_max"), 3, 1, 10)))
+        self.relaunch_cooldown_var = tk.StringVar(value=str(clean_int(s.get("relaunch_cooldown_min"), 10, 1, 60)))
+
+        monitors = self.window_manager.monitors()
+        self._monitor_devices: dict[str, str] = {m.label: m.device for m in monitors}
+        current_device = str(s.get("window_monitor") or "")
+        monitor_label = ""
+        for monitor in monitors:
+            if monitor.device == current_device:
+                monitor_label = monitor.label
+                break
+        if not monitor_label and monitors:
+            monitor_label = monitors[0].label
+        self.monitor_var = tk.StringVar(value=monitor_label)
+        self._building_window_vars = False
+        self._window_vars_built = True
+
+        note_text = "" if self.window_manager.available else self.tr(
+            "Window management (layout, anti-AFK, memory trim) is available on Windows only.")
+        self.windows_note_label = tk.Label(form, text=note_text, bg=c["bg"], fg=c["red"],
+                                           font=("Segoe UI", 8), anchor="w")
+        self.windows_note_label.pack(fill="x", pady=(2, 0))
+
+        section("Anti-AFK")
+        check("Keep clients awake (anti-AFK)", self.afk_enabled_var)
+        field("Pulse every (minutes; Roblox kicks idle clients at about 20)",
+              self.afk_interval_var, 5, 19, width=8)
+        field("Pulse action", self.afk_action_var,
+              values=("nudge", "space", "zoom"), width=14)
+        hint("nudge = tiny mouse move at the window centre (cursor restored afterwards; no gameplay effect). "
+             "space = jump. zoom = press I then O (camera zoom). The window you are currently using is skipped.")
+        afk_row = tk.Frame(form, bg=c["bg"])
+        afk_row.pack(fill="x", pady=(4, 0))
+        ModernButton(afk_row, "Pulse all clients now", lambda: self._pulse_anti_afk_now(),
+                     c, "panel", True).pack(side="left")
+        self.anti_afk_status_label = tk.Label(afk_row, text="Off", bg=c["bg"], fg=c["muted"],
+                                              font=("Segoe UI", 8), anchor="w")
+        self.anti_afk_status_label._ram_i18n_skip = True
+        self.anti_afk_status_label.pack(side="left", padx=(10, 0))
+
+        section("Window layout")
+        field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
+        field("Columns (0 = auto)", self.layout_cols_var, 0, 16, width=8)
+        field("Rows (0 = auto)", self.layout_rows_var, 0, 16, width=8)
+        field("Fixed window width (px)", self.layout_fixed_w_var, 200, 10000, width=10)
+        field("Fixed window height (px)", self.layout_fixed_h_var, 150, 10000, width=10)
+        field("Gap between windows (px)", self.layout_gap_var, 0, 500, width=8)
+        field("Margin around the screen (px)", self.layout_margin_var, 0, 500, width=8)
+        field("Window size (% of its cell)", self.layout_scale_var, 20, 100, width=8)
+        check("Stretch the last row to fill the width", self.stretch_last_var)
+        check("Borderless windows (original borders are restored when RAM closes)", self.borderless_var)
+        check("Always on top", self.topmost_var)
+        check("Use work area (leave the taskbar alone)", self.work_area_var)
+        check("Name windows after their accounts", self.label_titles_var)
+        field("Monitor", self.monitor_var, values=tuple(m.label for m in monitors), width=34)
+        field("Order windows by", self.sort_mode_var, values=("manual", "name", "pid"), width=14)
+        hint("Auto picks a grid whose cells stay close to a 3:2 shape and at least as large as the "
+             "smallest window Roblox accepts. When too many clients fit, they overlap so every "
+             "corner stays reachable.")
+        layout_row = tk.Frame(form, bg=c["bg"])
+        layout_row.pack(fill="x", pady=(4, 0))
+        ModernButton(layout_row, "Arrange windows", self._arrange_windows_now,
+                     c, "primary", True).pack(side="left")
+        ModernButton(layout_row, "Minimize all", self._minimize_all_windows,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+        ModernButton(layout_row, "Restore all", self._restore_all_windows,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+        ModernButton(layout_row, "Close all clients", self._close_all_windows,
+                     c, "danger", True).pack(side="left", padx=(6, 0))
+
+        section("Performance")
+        field("Client CPU priority", self.priority_var,
+              values=("normal", "below_normal", "above_normal", "high"), width=16)
+        field("Graphics preset", self.gfx_preset_var,
+              values=("default", "light", "lowcpu", "lowest"), width=14)
+        gfx_row = tk.Frame(form, bg=c["bg"])
+        gfx_row.pack(fill="x", pady=(4, 0))
+        ModernButton(gfx_row, "Apply graphics preset now", self._apply_gfx_now,
+                     c, "panel", True).pack(side="left")
+        ModernButton(gfx_row, "Apply priority now", self._apply_priority_now,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+        field("FPS cap (0 = Roblox default)", self.fps_cap_var, 0, 1000, width=10)
+        fps_row = tk.Frame(form, bg=c["bg"])
+        fps_row.pack(fill="x", pady=(4, 0))
+        ModernButton(fps_row, "Apply FPS cap now", self._apply_fps_now,
+                     c, "panel", True).pack(side="left")
+        field("In-game volume % (-1 = restore)", self.volume_var, -1, 100, width=8)
+        vol_row = tk.Frame(form, bg=c["bg"])
+        vol_row.pack(fill="x", pady=(4, 0))
+        ModernButton(vol_row, "Apply volume now", self._apply_volume_now,
+                     c, "panel", True).pack(side="left")
+        ModernButton(vol_row, "Trim client memory", self._trim_client_memory_now,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+        hint("Graphics presets merge into ClientAppSettings.json beside RobloxPlayerBeta.exe; your other "
+             "keys stay untouched. FPS cap and volume edit Roblox's GlobalBasicSettings file (a "
+             ".ram-backup copy is kept). RAM re-applies preset, cap and volume before each launch.")
+
+        section("Auto-relaunch")
+        check("Automatically relaunch crashed clients", self.relaunch_enabled_var)
+        field("Max relaunches per account", self.relaunch_max_var, 1, 10, width=8)
+        field("Cooldown after giving up (minutes)", self.relaunch_cooldown_var, 1, 60, width=8)
+        hint("Relaunching stops after repeated quick exits and cools down. If several clients exit at "
+             "once, relaunching pauses for 60 seconds because a Roblox update closes every client.")
+
+        section("Tracked clients")
+        self.windows_list_text = tk.Text(
+            form, height=8, wrap="word", state="disabled", bg=c["input"], fg=c["text"],
+            insertbackground=c["text"], font=("Consolas", 9), highlightthickness=1,
+            highlightbackground=c["border"],
+        )
+        self.windows_list_text.pack(fill="x", pady=(0, 6))
+        tracked_row = tk.Frame(form, bg=c["bg"])
+        tracked_row.pack(fill="x", pady=(0, 6))
+        ModernButton(tracked_row, "Refresh list", self._refresh_windows_list,
+                     c, "panel", True).pack(side="left")
+        ModernButton(tracked_row, "Restore window borders", self._restore_window_borders_now,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+        ModernButton(tracked_row, "Clear always-on-top", self._clear_topmost_now,
+                     c, "panel", True).pack(side="left", padx=(6, 0))
+
+        for variable in (
+            self.afk_enabled_var, self.afk_interval_var, self.afk_action_var,
+            self.layout_mode_var, self.layout_cols_var, self.layout_rows_var,
+            self.layout_fixed_w_var, self.layout_fixed_h_var, self.layout_gap_var,
+            self.layout_margin_var, self.layout_scale_var, self.stretch_last_var,
+            self.borderless_var, self.topmost_var, self.work_area_var,
+            self.label_titles_var, self.sort_mode_var, self.monitor_var,
+            self.priority_var, self.gfx_preset_var, self.fps_cap_var, self.volume_var,
+            self.relaunch_enabled_var, self.relaunch_max_var, self.relaunch_cooldown_var,
+        ):
+            variable.trace_add("write", lambda *_args: self._window_settings_changed())
+        self._refresh_windows_list()
+
+    def _window_settings_changed(self) -> None:
+        if self._building_window_vars or not self._window_vars_built:
+            return
+        self._collect_window_settings()
+
+    def _collect_window_settings(self) -> None:
+        settings = dict(self.settings)
+        settings["anti_afk_enabled"] = bool(self.afk_enabled_var.get())
+        settings["anti_afk_interval"] = clean_anti_afk_interval_minutes(self.afk_interval_var.get())
+        settings["anti_afk_action"] = clean_anti_afk_action(self.afk_action_var.get())
+        settings["window_layout_mode"] = clean_choice(
+            self.layout_mode_var.get(), ("auto", "grid", "fixed"), "auto")
+        settings["window_cols"] = clean_int(self.layout_cols_var.get(), 0, 0, 16)
+        settings["window_rows"] = clean_int(self.layout_rows_var.get(), 0, 0, 16)
+        settings["window_fixed_w"] = clean_int(self.layout_fixed_w_var.get(), 800, 200, 10000)
+        settings["window_fixed_h"] = clean_int(self.layout_fixed_h_var.get(), 600, 150, 10000)
+        settings["window_gap"] = clean_int(self.layout_gap_var.get(), 0, 0, 500)
+        settings["window_margin"] = clean_int(self.layout_margin_var.get(), 0, 0, 500)
+        settings["window_scale"] = clean_int(self.layout_scale_var.get(), 100, 20, 100)
+        settings["window_stretch_last"] = bool(self.stretch_last_var.get())
+        settings["window_borderless"] = bool(self.borderless_var.get())
+        settings["window_always_on_top"] = bool(self.topmost_var.get())
+        settings["window_use_work_area"] = bool(self.work_area_var.get())
+        settings["window_label_titles"] = bool(self.label_titles_var.get())
+        device = self._monitor_devices.get(self.monitor_var.get())
+        settings["window_monitor"] = device if device is not None else settings.get("window_monitor", "")
+        settings["window_sort_mode"] = clean_choice(
+            self.sort_mode_var.get(), ("manual", "name", "pid"), "manual")
+        settings["cpu_priority"] = clean_choice(
+            self.priority_var.get(), ("normal", "below_normal", "above_normal", "high"), "normal")
+        settings["gfx_preset"] = clean_gfx_preset(self.gfx_preset_var.get())
+        settings["fps_cap"] = clean_fps_cap(self.fps_cap_var.get())
+        settings["volume_percent"] = clean_volume_percent(self.volume_var.get())
+        settings["auto_relaunch"] = bool(self.relaunch_enabled_var.get())
+        settings["relaunch_max"] = clean_int(self.relaunch_max_var.get(), 3, 1, 10)
+        settings["relaunch_cooldown_min"] = clean_int(self.relaunch_cooldown_var.get(), 10, 1, 60)
+        self.relaunch_breaker.max_times = settings["relaunch_max"]
+        self.relaunch_breaker.cooldown_seconds = settings["relaunch_cooldown_min"] * 60.0
+        self.save_settings(settings)
+        if settings["anti_afk_enabled"] and not self.window_manager.available:
+            self.log(self.tr("Anti-AFK is on but window control is available on Windows only."),
+                     "warning")
+
+    def _tracked_instances_sorted(self):
+        instances = []
+        for pid in self.instance_registry.tracked_pids():
+            instance = self.instance_registry.instance_for_pid(pid)
+            if instance is not None:
+                instances.append(instance)
+        return sorted(instances, key=lambda inst: (inst.launched_at, inst.pid))
+
+    def _tracked_window_infos(self) -> list[WindowInfo]:
+        return [
+            self._tracked_windows.get(inst.pid, WindowInfo(0, inst.pid))
+            for inst in self._tracked_instances_sorted()
+        ]
+
+    def _account_name_for_pid(self, pid: int) -> str:
+        account_id = self.instance_registry.account_for_pid(pid)
+        account = self._find_account(account_id) if account_id else None
+        return account_display_name(account) if account else f"PID {pid}"
+
+    def _require_window_backend(self) -> bool:
+        if self.window_manager.available:
+            return True
+        message = self.tr("Window management is available on Windows only.")
+        self.log(message, "warning")
+        self.toast(message, "warning")
+        return False
+
+    def _arrange_windows_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        infos = [w for w in self._tracked_window_infos() if w.has_window]
+        if not infos:
+            self.log(self.tr("No tracked client windows to arrange."), "warning")
+            self.toast(self.tr("No tracked client windows to arrange."), "warning")
+            return
+        layout = LayoutSettings.from_settings(self.settings)
+        monitor = self.window_manager.pick_monitor(
+            self.window_manager.monitors(), str(self.settings.get("window_monitor") or ""),
+        ) or MonitorDesc()
+        names = {inst.pid: self._account_name_for_pid(inst.pid)
+                 for inst in self._tracked_instances_sorted()}
+        outcome = self.window_manager.apply_layout(infos, layout, monitor, names)
+        if outcome.measured_min_changed:
+            self.settings["window_min_w"] = outcome.min_w
+            self.settings["window_min_h"] = outcome.min_h
+            self.save_settings(self.settings)
+            self.log(f"Measured Roblox minimum window size: {outcome.min_w}x{outcome.min_h}.")
+        summary = f"Arranged {len(outcome.placed)} window(s) in a {outcome.cols}x{outcome.rows} grid."
+        if outcome.overlap:
+            summary += " Windows overlap because Roblox will not shrink below its minimum size."
+            self.log(summary, "warning")
+        else:
+            self.log(summary)
+        self.toast(self.tr("Windows arranged"), "success")
+        self._refresh_windows_list()
+
+    def _minimize_all_windows(self) -> None:
+        if not self._require_window_backend():
+            return
+        count = self.window_manager.minimize_all(self._tracked_window_infos())
+        self.log(f"Minimized {count} client window(s).")
+
+    def _restore_all_windows(self) -> None:
+        if not self._require_window_backend():
+            return
+        count = self.window_manager.restore_all(self._tracked_window_infos())
+        self.log(f"Restored {count} client window(s).")
+
+    def _close_all_windows(self) -> None:
+        if not self._require_window_backend():
+            return
+        infos = [w for w in self._tracked_window_infos() if w.has_window]
+        count = 0
+        for window in infos:
+            if self.window_manager.close_window(window):
+                count += 1
+        self.log(f"Asked {count} client(s) to close.")
+
+    def _pulse_anti_afk_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        infos = [w for w in self._tracked_window_infos() if w.has_window]
+        if not infos:
+            self.log(self.tr("No tracked client windows for anti-AFK."), "warning")
+            return
+        self._run_anti_afk_pulse(infos, force=True)
+
+    def _run_anti_afk_pulse(self, windows: list[WindowInfo], force: bool) -> None:
+        action = clean_anti_afk_action(self.settings.get("anti_afk_action", "nudge"))
+        interval = clean_anti_afk_interval_minutes(self.settings.get("anti_afk_interval", 12))
+        result = self.anti_afk_controller.pulse(windows, action, interval, force=force)
+        if result.busy:
+            self.toast(self.tr("An anti-AFK pulse is already running"), "warning")
+            return
+        message = f"Anti-AFK pulse ({action}): {result.pulsed} client(s) kept awake"
+        if result.failed_hwnds:
+            message += f", {len(result.failed_hwnds)} unreachable"
+        if result.skipped_foreground:
+            message += f", {result.skipped_foreground} skipped (that window is in use)"
+        self.log(message + ".")
+        self.toast(self.tr("Anti-AFK pulse sent to {count} client(s)", count=result.pulsed), "success")
+
+    def _apply_gfx_now(self) -> None:
+        path = client_settings_path(str(self.settings.get("roblox_exe") or ""))
+        previously = self.settings.get("gfx_managed_keys") or []
+        result = write_client_settings(
+            path, clean_gfx_preset(self.settings.get("gfx_preset", "default")),
+            [str(k) for k in previously] if isinstance(previously, list) else [],
+        )
+        if result.ok:
+            self.settings["gfx_managed_keys"] = list(result.managed_flags)
+            self.save_settings(self.settings)
+            self.log(f"Graphics preset applied ({path})." if result.changed
+                     else "Graphics preset already applied.")
+            self.toast(self.tr("Graphics preset applied"), "success")
+        else:
+            self.log(f"Graphics preset: {result.error}", "error")
+            self.toast(self.tr("Graphics preset could not be applied"), "error")
+
+    def _apply_fps_now(self) -> None:
+        message = apply_fps_cap(self.settings)
+        if message:
+            self.log(message, "warning" if "not found" in message or "could not" in message else "info")
+        self.save_settings(self.settings)
+
+    def _apply_volume_now(self) -> None:
+        message = apply_volume(self.settings)
+        if message:
+            self.log(message, "warning" if "not found" in message or "could not" in message else "info")
+        self.save_settings(self.settings)
+
+    def _apply_performance_files(self) -> None:
+        try:
+            messages = apply_performance_file_settings(
+                self.settings, str(self.settings.get("roblox_exe") or ""))
+        except Exception as exc:
+            self.log(f"Performance settings: {safe_exception(exc)}", "warning")
+            return
+        for message in messages:
+            level = "warning" if ("could not" in message or "not found" in message) else "info"
+            self.log(message, level)
+        if messages:
+            self.save_settings(self.settings)
+
+    def _apply_priority_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        level = clean_choice(self.settings.get("cpu_priority"),
+                             ("normal", "below_normal", "above_normal", "high"), "normal")
+        applied = 0
+        for pid in sorted(self.instance_registry.tracked_pids()):
+            if self.window_manager.set_priority([pid], level):
+                self._priority_applied[pid] = level
+                applied += 1
+        self.log(f"CPU priority '{level}' applied to {applied} client(s).")
+
+    def _trim_client_memory_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        pids = sorted(self.instance_registry.tracked_pids())
+        if not pids:
+            self.log(self.tr("No tracked clients to trim."), "warning")
+            return
+        result = self.window_manager.trim_memory(pids)
+        for pid, before, _after, freed in result.per_pid:
+            name = self._account_name_for_pid(pid)
+            if freed is not None:
+                self.log(f"{name} (PID {pid}): freed {freed / (1024 * 1024):.1f} MB.")
+            elif before is not None:
+                self.log(f"{name} (PID {pid}): could not trim (working set {before / (1024 * 1024):.1f} MB).",
+                         "warning")
+            else:
+                self.log(f"{name} (PID {pid}): could not read or trim memory.", "warning")
+        self.log(f"Trimmed client memory: {result.total_freed / (1024 * 1024):.1f} MB freed.")
+        self.toast(self.tr("Client memory trimmed"), "success")
+
+    def _restore_window_borders_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        count = self.window_manager.restore_borders()
+        self.log(f"Restored window borders on {count} window(s).")
+
+    def _clear_topmost_now(self) -> None:
+        if not self._require_window_backend():
+            return
+        count = self.window_manager.clear_always_on_top()
+        self.log(f"Cleared always-on-top on {count} window(s).")
+
+    def _refresh_windows_list(self) -> None:
+        widget = getattr(self, "windows_list_text", None)
+        if widget is None:
+            return
+        try:
+            if not widget.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        lines: list[str] = []
+        for instance in self._tracked_instances_sorted():
+            account = self._find_account(instance.account_id)
+            name = account_display_name(account) if account else instance.account_id
+            window = self._tracked_windows.get(instance.pid)
+            if window is None or not window.has_window:
+                state = "starting (no window yet)"
+            elif window.rect is not None:
+                state = f"{window.rect.width}x{window.rect.height}"
+                if window.minimized:
+                    state += " minimized"
+                elif window.zoomed:
+                    state += " maximized"
+            else:
+                state = "window open"
+            lines.append(f"{name} — PID {instance.pid} — {state}")
+        untracked = [pid for pid in self._tracked_windows
+                     if pid not in self.instance_registry.tracked_pids()]
+        if untracked:
+            lines.append(f"({len(untracked)} other Roblox process(es) not launched by RAM are left alone.)")
+        if not lines:
+            lines = ["No RAM-launched clients are being tracked yet. Launch an account and its client appears here automatically."]
+        widget.configure(state="normal")
+        widget.delete("1.0", "end")
+        widget.insert("end", "\n".join(lines))
+        widget.configure(state="disabled")
+        status = getattr(self, "anti_afk_status_label", None)
+        if status is not None and status.winfo_exists():
+            if not self.settings.get("anti_afk_enabled", False):
+                status.configure(text="Anti-AFK: Off")
+            elif not self.window_manager.available:
+                status.configure(text="Anti-AFK: unavailable on this OS")
+            else:
+                infos = [w for w in self._tracked_window_infos() if w.has_window]
+                interval = clean_anti_afk_interval_minutes(self.settings.get("anti_afk_interval", 12))
+                remaining = self.anti_afk_controller.next_due_in(infos, interval)
+                status.configure(
+                    text=f"Anti-AFK: next pulse in ~{max(0.0, remaining / 60.0):.1f} min"
+                    if remaining is not None else "Anti-AFK: waiting for tracked windows")
+
+    # ------------------------------------------------------------------
+    # Window watcher tick: adoption, deaths, relaunch, anti-AFK pulses
+    # ------------------------------------------------------------------
+    def _window_tick(self) -> None:
+        if self._closing:
+            return
+        try:
+            self._window_tick_inner()
+        except Exception as exc:
+            self.log(f"Window watcher: {safe_exception(exc)}", "warning")
+        finally:
+            if not self._closing:
+                self.after(2500, self._window_tick)
+
+    def _window_tick_inner(self) -> None:
+        manager = self.window_manager
+        if not manager.available:
+            return
+        now = time.monotonic()
+        windows = manager.find_windows()
+        live_pids = {w.pid for w in windows}
+        self._tracked_windows = {w.pid: w for w in windows}
+        for pid in live_pids:
+            self._window_first_seen.setdefault(pid, now)
+        for pid in [p for p in self._window_first_seen if p not in live_pids]:
+            del self._window_first_seen[pid]
+        adopted = self.instance_registry.adopt(
+            windows, manager.backend.process_command_line, self._window_first_seen, now)
+        for instance in adopted:
+            self.log(f"{self._account_name_for_pid(instance.pid)}: client window registered "
+                     f"(PID {instance.pid}).")
+        self.instance_registry.prune_pending(now)
+        dead_pids = self.instance_registry.tracked_pids() - live_pids
+        if dead_pids:
+            dead_instances = []
+            for pid in sorted(dead_pids):
+                instance = self.instance_registry.untrack(pid)
+                self._priority_applied.pop(pid, None)
+                if instance is not None:
+                    dead_instances.append(instance)
+            self._handle_dead_instances(dead_instances, now)
+        self._maybe_relaunch_due(now)
+        self._apply_tracked_priority()
+        if self.settings.get("anti_afk_enabled", False):
+            infos = [w for w in self._tracked_window_infos() if w.has_window]
+            if infos:
+                interval = clean_anti_afk_interval_minutes(self.settings.get("anti_afk_interval", 12))
+                due = self.anti_afk_controller.due_windows(infos, interval)
+                if due:
+                    self._run_anti_afk_pulse(due, force=False)
+        if self.current_page == "windows":
+            self._refresh_windows_list()
+
+    def _handle_dead_instances(self, dead_instances, now: float) -> None:
+        relaunch = bool(self.settings.get("auto_relaunch", False))
+        for instance in dead_instances:
+            account = self._find_account(instance.account_id)
+            name = account_display_name(account) if account else instance.account_id
+            if relaunch:
+                self._relaunch_due[instance.account_id] = now
+                self.log(f"{name}: client exited; auto-relaunch will be considered.")
+            else:
+                self.log(f"{name}: client closed.")
+        if relaunch and len(dead_instances) >= 3:
+            self._relaunch_paused_until = now + 60.0
+            self.log("Several clients exited at once; pausing auto-relaunch for 60 seconds "
+                     "(a Roblox update closes every client).", "warning")
+
+    def _maybe_relaunch_due(self, now: float) -> None:
+        for key in self.relaunch_breaker.gave_up_keys(now):
+            if key not in self._breaker_announced:
+                account = self._find_account(key)
+                name = account_display_name(account) if account else key
+                cooldown = clean_int(self.settings.get("relaunch_cooldown_min"), 10, 1, 60)
+                self.log(f"{name}: auto-relaunch paused after repeated exits "
+                         f"(cooldown {cooldown} minutes).", "warning")
+                self._breaker_announced.add(key)
+        if now < self._relaunch_paused_until:
+            return
+        for account_id in list(self._relaunch_due):
+            account = self._find_account(account_id)
+            if account is None:
+                self._relaunch_due.pop(account_id, None)
+                continue
+            if account_id in self.launch_ids or account_id in self.busy_stages:
+                continue
+            if not self.relaunch_breaker.allows(account_id, now):
+                continue
+            self.relaunch_breaker.record(account_id, now)
+            self._relaunch_due.pop(account_id, None)
+            target = self._last_launch_targets.get(account_id)
+            if target is None:
+                continue
+            self._watcher_launch_ids.add(account_id)
+            self.log(f"{account_display_name(account)}: relaunching crashed client.")
+            self._launch_account_with_target(account, target)
+            break
+
+    def _launch_account_with_target(self, account: dict, target: LaunchTarget) -> None:
+        previous = (self.place_var.get(), self.job_var.get(), self.data_var.get())
+        try:
+            self.place_var.set(str(target.place_id) if target.place_id else "")
+            self.job_var.set(target.job_id or "")
+            self.data_var.set(target.launch_data or "")
+            self.launch_accounts([account])
+        finally:
+            self.place_var.set(previous[0])
+            self.job_var.set(previous[1])
+            self.data_var.set(previous[2])
+
+    def _apply_tracked_priority(self) -> None:
+        level = clean_choice(self.settings.get("cpu_priority"),
+                             ("normal", "below_normal", "above_normal", "high"), "normal")
+        for pid in sorted(self.instance_registry.tracked_pids()):
+            if self._priority_applied.get(pid) == level:
+                continue
+            if self.window_manager.set_priority([pid], level):
+                self._priority_applied[pid] = level
+
     def show_page(self, page: str) -> None:
         self.current_page = page
+        self.accounts_page.pack_forget()
+        self.activity_page.pack_forget()
+        self.windows_page.pack_forget()
         if page == "activity":
-            self.accounts_page.pack_forget()
             self.activity_page.pack(fill="both", expand=True)
             self.page_title.configure(text="Activity")
             self.page_subtitle.configure(text="Redacted local events")
             self.search_entry.configure(state="disabled")
             self.refresh_log_text()
+        elif page == "windows":
+            self.windows_page.pack(fill="both", expand=True)
+            self.page_title.configure(text="Windows")
+            self.page_subtitle.configure(text="Layout, anti-AFK and performance for running clients")
+            self.search_entry.configure(state="disabled")
+            self._refresh_windows_list()
         else:
-            self.activity_page.pack_forget()
             self.accounts_page.pack(fill="both", expand=True)
             self.page_title.configure(text="Accounts")
             self.page_subtitle.configure(text="Sessions and launches")
             self.search_entry.configure(state="normal")
         c = self.theme.colors
-        for button, name in ((self.nav_accounts, "accounts"), (self.nav_activity, "activity")):
+        for button, name in ((self.nav_accounts, "accounts"), (self.nav_activity, "activity"),
+                             (self.nav_windows, "windows")):
             active = page == name
             button.kind = "primary" if active else "nav"
             button.set_colors(c)
@@ -1176,6 +1830,11 @@ class App(tk.Tk):
         self.rebuild_account_rows()
         self.update_stats()
         self.update_details()
+        self.instance_registry.forget_account(account["id"])
+        self.relaunch_breaker.clear(account["id"])
+        self._breaker_announced.discard(account["id"])
+        self._relaunch_due.pop(account["id"], None)
+        self._last_launch_targets.pop(account["id"], None)
         self.log(f"Removed account: {name}")
 
     def validate_async(self, cookie: str, callback: Callable) -> None:
@@ -1722,6 +2381,11 @@ class App(tk.Tk):
                 messagebox.showerror("Multi-instance blocked", self.multi.last_error, parent=self)
                 return
         queued = 0
+        try:
+            pids_before = (set(self.window_manager.backend.roblox_pids())
+                           if self.window_manager.available else set())
+        except Exception:
+            pids_before = set()
         for account in accounts:
             account_id = account["id"]
             if account_id in self.busy_stages:
@@ -1754,6 +2418,11 @@ class App(tk.Tk):
             self.busy_stages[account_id] = "queued"
             self.launch_ids.add(account_id)
             queued += 1
+            self._last_launch_targets[account_id] = target
+            self.instance_registry.add_pending(
+                account_id, target.browser_tracker_id, time.monotonic(), pids_before)
+        if queued:
+            self._apply_performance_files()
         if not queued:
             self.update_account_rows()
             return
@@ -1962,6 +2631,7 @@ class App(tk.Tk):
         if result.ok:
             account["last_launch"] = utc_now_iso()
             account["last_pid"] = result.pid
+            self._register_launched_instance(account_id, account, result)
             pid_text = f" PID {result.pid}" if result.pid else ""
             launch_message = (
                 f"{name}: launch requested via {result.method}{pid_text}. "
@@ -2023,6 +2693,20 @@ class App(tk.Tk):
         else:
             self.update_account_rows()
         self._update_cancel_button()
+
+    def _register_launched_instance(self, account_id: str, account: dict, result) -> None:
+        if account_id in self._watcher_launch_ids:
+            self._watcher_launch_ids.discard(account_id)
+        else:
+            # A manual launch proves the client path works again.
+            self.relaunch_breaker.clear(account_id)
+            self._breaker_announced.discard(account_id)
+        target = self._last_launch_targets.get(account_id)
+        tracker = target.browser_tracker_id if target else (account.get("browser_tracker_id") or "")
+        if result.pid:
+            self.instance_registry.track(
+                account_id, int(result.pid), tracker, time.monotonic())
+            self.instance_registry.discard_pending(account_id)
 
     def _on_cancel_queued(self, account_id: str, generation: int | None = None) -> None:
         if generation is not None and generation != self.launch_generation:
@@ -2307,6 +2991,12 @@ class App(tk.Tk):
         self.browser.cancel()
         self.multi.disable()
         self.cookie_lock.disable()
+        try:
+            restored = self.window_manager.restore_borders()
+            if restored:
+                self.log(f"Restored window borders on {restored} window(s).")
+        except Exception as exc:
+            self.log(f"Window borders: {safe_exception(exc)}", "warning")
         if not self.store.read_only:
             try:
                 self.store.save_accounts(self.accounts)
