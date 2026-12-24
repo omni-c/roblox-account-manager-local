@@ -131,7 +131,7 @@ store, DPAPI protection, cookie checks, sessions, preferences and the same
 place (ticket, then `roblox-player:` or `--app -t <ticket>`). It is **not** what
 you download: its ticket flow has never met real Roblox, and Web login / re-login
 are still Python-only, so the published EXE is unchanged. On `windows-latest` it
-builds, passes 92 tests and produces a 1,600,000-byte binary; see
+builds, passes 102 tests and produces a 1,604,608-byte binary; see
 [docs/RUST_CORE.md](docs/RUST_CORE.md) for the contract and the honest limits of
 that number.
 

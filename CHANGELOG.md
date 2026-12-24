@@ -17,15 +17,27 @@ unchanged, so there is still one UI.
 It is **not** a release. It can add and check accounts, list and end clients, and
 launch a place — but the ticket flow has never met real Roblox, so the published
 EXE is still the Python build. See [docs/RUST_CORE.md](docs/RUST_CORE.md) for the
-contract, the option list and the exact CI numbers (92 tests, `ram-core.exe` at
-1,600,000 bytes on `windows-latest`).
+contract, the option list and the exact CI numbers (102 tests, `ram-core.exe` at
+1,604,608 bytes on `windows-latest`; the zip is 910,540 bytes).
 
-Launching in this build: the client assertion is best effort, the ticket POST
-retries a CSRF challenge exactly once and never blindly, a 401 from the ticket
-endpoint is confirmed against the identity endpoint before any account is marked
-expired, and `--app -t <ticket> -j <join>` is used when the `roblox-player:`
-protocol is unavailable. A rotated cookie is not stored, there is no retry
-ladder, and there is no launch queue: those remain Python-only for now.
+Launching in this build, in the order it happens: `ROBLOX_singletonEvent` and an
+*acquired* `ROBLOX_singletonMutex` (retried for ~3 s), the 773 cookie lock, a
+ticket from `auth.roblox.com` (empty-body POST first, one CSRF retry, one fallback
+to the client-assertion shape on a 401), then the client started directly with
+`--app -t <ticket> -j <join> -b <tracker> --launchtime=… --rloc --gloc`. A 403 is
+reported as a locked account, a 429 stops without retrying, and a 401 never marks
+an account expired until the identity endpoint agrees. The `roblox-player:`
+protocol is used when it is selected or when no `RobloxPlayerBeta.exe` is found,
+because an old bootstrapper handler closes the other clients.
+
+Three of those details — the empty-body ticket POST with a game-page `Referer` and
+no `Origin`, the need for an *acquired* mutex next to the event, and the extra
+direct-launch arguments — were cross-checked against Roblox MultiHub (GPL-3.0),
+credited in `THIRD_PARTY_NOTICES.txt`. Its WinForms UI, its binaries and its
+artwork were not copied; this is a Rust implementation of the same published
+protocol behaviour. Nothing here has been run against real Roblox yet, a rotated
+cookie is not stored, there is no retry ladder and no launch queue: those remain
+Python-only for now.
 
 ## v1.2.1 — the layout the window actually needed (2026-12-22)
 

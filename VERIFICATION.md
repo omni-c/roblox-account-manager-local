@@ -150,13 +150,13 @@ target\release\ram-core.exe --info
 ```
 
 Measured on run
-[51372291844](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51372291844):
+[51511594112](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51511594112):
 
 | Check | Result |
 | --- | --- |
-| `cargo test` | 92 passed, 0 failed |
+| `cargo test` | 102 passed, 0 failed |
 | `cargo clippy --all-targets` | no warnings |
-| `ram-core.exe` (release, stripped, LTO) | 1,600,000 bytes |
+| `ram-core.exe` (release, stripped, LTO) | 1,604,608 bytes |
 | `--info` | reports DPAPI available, resolves the data folder and page folder |
 | DPAPI round trip in a test | `CryptProtectData` → `CryptUnprotectData` returns the original cookie |
 
@@ -168,9 +168,13 @@ or truncated bodies and never serves a path outside the page folder, and the pag
 files the crate serves are the ones in `ram_app/webui`.
 
 What they do not prove: **a real launch**. The ticket flow, the protocol URL, the
-`--app -t <ticket> -j <join>` argument list, the CSRF retry and the "confirm
-before expiring" rule are all exercised against fakes — a fake Roblox, a fake
-starter, a fake executable. No test here has ever talked to `auth.roblox.com` or
+`--app -t <ticket> -j <join> -b <tracker> --launchtime=…` argument list, the CSRF
+retry and the "confirm before expiring" rule are all exercised against fakes — a
+scripted transport, a fake starter, a fake executable. The shapes themselves were
+cross-checked against two independent working builds (this project's Python one
+and Roblox MultiHub, GPL-3.0), which is why both are tried and why a 403 is
+reported as "locked" rather than "expired"; that cross-check is a reading of their
+source, not a run of ours. No test here has ever talked to `auth.roblox.com` or
 started a real client, and the 773 cookie lock and `ROBLOX_singletonMutex` hold are
 only checked for "created without crashing", not for two clients running side by
 side. The layout is still never rendered anywhere in CI, and this binary is not a

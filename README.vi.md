@@ -131,7 +131,7 @@ tra cookie, danh sách phiên, tuỳ chọn, và đúng cầu nối `/api/state`
 tải về**: nó thêm/kiểm tra tài khoản, kết thúc client và mở được game, nhưng phần
 lấy ticket chưa từng chạy với Roblox thật, còn Web login/re-login vẫn chỉ có
 trong bản Python — nên EXE phát hành không đổi. Trên `windows-latest` nó build
-được, qua 92 test và tạo ra file 1.600.000 byte; xem [docs/RUST_CORE.md](docs/RUST_CORE.md) để biết hợp
+được, qua 102 test và tạo ra file 1.604.608 byte; xem [docs/RUST_CORE.md](docs/RUST_CORE.md) để biết hợp
 đồng dữ liệu và giới hạn thật của con số đó.
 
 ## Mục Phiên chạy — xem cái gì đang mở

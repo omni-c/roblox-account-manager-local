@@ -19,8 +19,8 @@ open instead of being rewritten in private.
 | Sessions | `tasklist` / `taskkill`, matched to an account through `last_pid`. |
 | Preferences | `theme`, `language`, `animations`, validated on the way in. |
 | The bridge | `GET /api/state`, `POST /api/action`, token in a header, same-origin POSTs, loopback-only `Host`, path-safe static files, `no-store`, no framing. |
-| Launching | Authentication ticket (client assertion, then the ticket POST with exactly one CSRF retry), then `roblox-player:` or `RobloxPlayerBeta.exe --app -t <ticket> -j <join>`, with protocol falling back to direct. |
-| Multi-instance | `ROBLOX_singletonMutex` is held, and the 773 fix keeps `RobloxCookies.dat` open with share mode 0. Both are optional; a failure is noted, not fatal. |
+| Launching | Ticket from `auth.roblox.com`, then `RobloxPlayerBeta.exe --app -t <ticket> -j <join> -b <tracker> --launchtime=…` or a `roblox-player:` URL. Direct is the default; the protocol is used when it is asked for, or when no executable is found. |
+| Multi-instance | `ROBLOX_singletonEvent` is created and `ROBLOX_singletonMutex` is *acquired* (retried for ~3 s), and the 773 fix keeps `RobloxCookies.dat` open with share mode 0. Both are optional; a failure is noted, not fatal. |
 | The window | `ram_app/webui` is served unchanged — there is no second UI to keep in sync. |
 
 ## What is **not** there yet
@@ -34,8 +34,9 @@ open instead of being rewritten in private.
   one attempt is made and the failure is reported.
 - **The launch queue.** One launch per account at a time, no batching.
 - **Downloading a place by URL short-code** (`roblox.com/share?...`, `?privateServerLinkCode`).
-- **The registry lookup for `RobloxPlayerBeta.exe`.** The setting and the newest
-  `version-*` folder are used instead.
+- **Desktop, Start-menu or `%PATH%` discovery of `RobloxPlayerBeta.exe`.** The
+  setting, the `roblox-player` protocol handler and the newest `version-*` folder
+  under LocalAppData/Program Files are checked; nothing else is.
 - **Packaging.** No installer, no icon, no signature.
 
 ## Try it without installing anything
@@ -59,9 +60,11 @@ that is the real 1.2.1 page, served by the Rust core. It reads the same
 warn about an unsigned binary; the zip is built by CI from this branch, nothing
 else.
 
-**This is not a replacement app.** It cannot launch Roblox and it has no window of
-its own — no launcher, no Web login, no re-login. `READ-ME-FIRST.txt` inside the
-zip says the same thing.
+**This is not a replacement app, and not yet a tested launcher.** It has no window
+of its own, no Web login and no re-login, and its launch path has never met real
+Roblox: the ticket exchange and the client start are covered by tests against a
+scripted transport, a fake starter and a fake executable. `READ-ME-FIRST.txt`
+inside the zip says the same thing.
 
 ## Build and run from source (Windows)
 
@@ -91,7 +94,7 @@ Then:
 
 | Command | What it does |
 | --- | --- |
-| `cargo test` | the 92 tests, including the DPAPI round trip |
+| `cargo test` | the 102 tests, including the DPAPI round trip |
 | `cargo run --release -- --info` | prints the data folder, the page folder, DPAPI status |
 | `cargo run --release` | starts the bridge and prints the page URL with its token |
 | `cargo run --release -- --dev-insecure` | non-Windows only |
@@ -156,17 +159,17 @@ implements but cannot complete answer `{"ok": false, "error": "…"}`.
 ## What CI has actually measured
 
 The `Rust core` job on `windows-latest` (run
-[51372291844](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51372291844))
+[51511594112](https://github.com/omni-c/roblox-account-manager-local/actions/runs/51511594112))
 reported:
 
 | Measurement | Value |
 | --- | --- |
-| `cargo test` | **92 passed, 0 failed** (71 unit + 4 CLI + 8 bridge + 5 file format + 4 page parity) |
-| `cargo build --release` | `ram-core.exe` = **1,600,000 bytes** (1.53 MB) |
+| `cargo test` | **102 passed, 0 failed** (81 unit + 4 CLI + 8 bridge + 5 file format + 4 page parity) |
+| `cargo build --release` | `ram-core.exe` = **1,604,608 bytes** (1.53 MB); the uploaded zip is 910,540 bytes |
 | `ram-core --info` on Windows | reports DPAPI as available |
 | DPAPI round trip | `CryptProtectData` → `CryptUnprotectData` passes on a normal Windows user account |
 
-That 1.53 MB is the core only: no window, no WebView2 runtime, no launch code.
+That 1.53 MB is the core only: no window and no WebView2 runtime.
 It is not comparable to the 22,480,235-byte Python EXE as a product, and it is
 not offered as a download. It does show that the Rust side of this app does not
 need to be large.
@@ -193,11 +196,13 @@ compiled and tested by the `Rust core` job in `.github/workflows/ci.yml` on
 
 ## Why not ship it yet
 
-1. **Launching has never run against Roblox.** The ticket flow is written from the
-   Python implementation and covered by tests with a fake Roblox, a fake starter
-   and a fake executable. The first real ticket exchange happens on a real machine,
-   with a real account, by a real person — and until that is done, calling this a
-   working launcher would be a guess.
+1. **Launching has never run against Roblox.** The ticket flow was cross-checked
+   against two independent working builds — this project's Python one and Roblox
+   MultiHub (GPL-3.0, credited in `THIRD_PARTY_NOTICES.txt`) — and is covered by
+   tests with a scripted transport, a fake starter and a fake executable. The first
+   real ticket exchange happens on a real machine, with a real account, by a real
+   person — and until that is done, calling this a working launcher would be a
+   guess. The tests prove the *rules*, not the network.
 2. **Nothing here has been through packaging or signing.** `release.yml` exercises
    that path for the Python build only; this binary is unsigned and unpublished.
 
