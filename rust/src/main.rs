@@ -191,7 +191,7 @@ fn run() -> Result<(), String> {
     let launcher = Arc::new(Launcher::new(
         Arc::new(HttpTickets::default()),
         Arc::new(WindowsStarter),
-        Arc::new(WindowsExeFinder),
+        Arc::new(WindowsExeFinder::default()),
     ));
     let app = App::new(
         store,
