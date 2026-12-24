@@ -15,6 +15,11 @@ from pathlib import Path
 from .core import SimpleCrypto, normalize_cookie, redact_text, safe_exception
 from .network_route import ROUTE_ENV_VAR, clean_proxy_url
 
+# Biến môi trường đưa đường dẫn file trạng thái tải trang WebView2 cho helper
+# (helper ghi "loading"/"loaded"/"stalled"; manager chỉ đọc token đầu tiên).
+PAGE_STATE_ENV_VAR = "RAM_WEBVIEW_PAGE_STATE"
+_PAGE_STATES = frozenset({"loading", "loaded", "stalled"})
+
 
 class BrowserLoginManager:
     """Mở helper riêng; cookie trả về được DPAPI hoá, không xuất hiện trên argv/log."""
@@ -26,6 +31,7 @@ class BrowserLoginManager:
         self.process: subprocess.Popen | None = None
         self.result_path: Path | None = None
         self.profile_path: Path | None = None
+        self.page_state_path: Path | None = None
         self.started_at = 0.0
         # Singapore upstream proxy URL (cleaned) or "" for a direct window.
         # Handed to the helper through the process environment only — never
@@ -60,6 +66,8 @@ class BrowserLoginManager:
         token = secrets.token_urlsafe(9)
         self.result_path = self.config_dir / f"web-login-{token}.json"
         self.profile_path = self.config_dir / f"webview-{token}"
+        self.page_state_path = (
+            self.config_dir / f"web-login-{token}.page-state.txt")
         self.started_at = time.monotonic()
         flags = 0x08000000 if sys.platform.startswith("win") else 0  # CREATE_NO_WINDOW
         env = dict(os.environ)
@@ -67,6 +75,7 @@ class BrowserLoginManager:
             env[ROUTE_ENV_VAR] = self.proxy_url
         else:
             env.pop(ROUTE_ENV_VAR, None)
+        env[PAGE_STATE_ENV_VAR] = str(self.page_state_path)
         try:
             self.process = subprocess.Popen(
                 self._command(self.result_path, self.profile_path),
@@ -133,6 +142,20 @@ class BrowserLoginManager:
                 except Exception:  # noqa: S110
                     pass
 
+    def page_state(self) -> str:
+        """Trạng thái tải trang helper đang báo (loading/loaded/stalled, "" nếu chưa có)."""
+        path = getattr(self, "page_state_path", None)
+        if path is None:
+            return ""
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            return ""
+        parts = text.split()
+        if not parts:
+            return ""
+        return parts[0] if parts[0] in _PAGE_STATES else ""
+
     def poll(self) -> dict | None:
         """Gọi từ Tk main thread; trả result đúng một lần."""
         result = self._read_result()
@@ -169,9 +192,15 @@ class BrowserLoginManager:
                 self.result_path.unlink()
             except OSError:
                 pass
+        if getattr(self, "page_state_path", None):
+            try:
+                self.page_state_path.unlink()
+            except OSError:
+                pass
         self._remove_profile()
         self.result_path = None
         self.profile_path = None
+        self.page_state_path = None
 
     def cancel(self) -> None:
         process, self.process = self.process, None

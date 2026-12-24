@@ -3,8 +3,9 @@
 RAM không sở hữu máy chủ Singapore. Ở chế độ "custom", người dùng nhập một
 proxy HTTP/HTTPS/SOCKS5 tại Singapore của riêng họ. Ở chế độ "auto", RAM tự
 tải danh sách proxy public, lọc các đầu ra thật sự ở Singapore (đối chiếu
-geolocation), đo độ trễ tới roblox.com và chọn đường nhanh nhất còn sống;
-kết quả được cache, kiểm tra lại định kỳ và tự đổi khi chết ("luôn cập
+geolocation), đo tải thật tới roblox.com (CONNECT + TLS + GET) và chọn đường
+nhanh nhất còn sống; kết quả được cache kèm pool dự phòng đã xác minh, đua
+validate khi khởi động, kiểm tra lại định kỳ và tự đổi khi chết ("luôn cập
 nhật"). Cả hai chế độ dùng chung một bridge proxy HTTP thuần cục bộ
 (127.0.0.1, cổng ngẫu nhiên): WebView2 login (xem web_login_helper.py) và
 RobloxAPI đều đi qua bridge, nên cookies/đăng nhập dùng đúng đường ra
@@ -193,6 +194,10 @@ def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int):
                                     timeout=_HANDSHAKE_TIMEOUT)
     sock.settimeout(_HANDSHAKE_TIMEOUT)
     try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    try:
         if parsed.scheme == "https":
             context = ssl.create_default_context()
             sock = context.wrap_socket(sock, server_hostname=parsed.host)
@@ -225,6 +230,10 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int)
     sock = socket.create_connection((parsed.host, parsed.port),
                                     timeout=_HANDSHAKE_TIMEOUT)
     sock.settimeout(_HANDSHAKE_TIMEOUT)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
     try:
         methods = [0x00] + ([0x02] if parsed.username else [])
         sock.sendall(bytes([0x05, len(methods), *methods]))
@@ -379,6 +388,10 @@ class LocalBridgeProxy:
         upstream = None
         try:
             client.settimeout(_HANDSHAKE_TIMEOUT)
+            try:
+                client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
             reader = _BufferedSocket(client)
             head = reader.read_until()
             leftover = reader.take_buffered()
@@ -616,9 +629,23 @@ PROXY_LIST_URLS = (
     "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt",
     "https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt",
     "https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks5.txt",
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
+    "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
 )
 _SG_CACHE_MAX_AGE_SECONDS = 30 * 60
 _SG_REFRESH_AGE_SECONDS = 45 * 60
+# Discovery v2: quét theo đợt, dừng ở đợt đầu tiên có người thắng; mỗi đợt đo
+# tải thật cho tối đa _SG_MEASURE_MAX ứng viên SG rồi xác minh song song
+# _SG_VERIFY_MAX ứng viên nhanh nhất. Giới hạn GET của người thắng được áp
+# dụng trên kết quả test_proxy_route (latency_ms) để loại proxy "sống nửa vời".
+_SG_CANDIDATE_CAP = 1200
+_SG_DISCOVERY_CHUNK = 240
+_SG_MEASURE_MAX = 20
+_SG_VERIFY_MAX = 4
+_SG_GET_ACCEPT_MS = 6000
+_SG_FETCH_TIMEOUT = 8.0
+_SG_MEASURE_TIMEOUT = 6.0
+_SG_VERIFY_TIMEOUT = 8.0
 
 
 @dataclass(frozen=True)
@@ -628,6 +655,8 @@ class DiscoveredProxy:
     exit_ip: str = ""
     country_code: str = "SG"
     checked_at: float = 0.0
+    # Các proxy dự phòng cũng đã xác minh trong cùng lượt dò (nhanh thứ nhì...).
+    pool: tuple[DiscoveredProxy, ...] = ()
 
 
 def _fetch_proxy_list(url: str, timeout: float = 12.0) -> str:
@@ -727,112 +756,353 @@ def _measure_tunnel(parsed: ParsedProxy, target_host: str = "www.roblox.com",
         sock.close()
 
 
-def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
-    """Kiểm tra nhanh một proxy còn nối được tới roblox.com:443 không (ms)."""
+def _read_http_head(rfile) -> tuple[int, dict[str, str]]:
+    """Đọc status line + headers của một HTTP response; trả (status, headers)."""
+    total = 0
+    status = 0
+    headers: dict[str, str] = {}
+    while total <= _MAX_HEADER_BYTES:
+        line = rfile.readline(8192)
+        total += len(line)
+        if not line:
+            break
+        text = line.decode("iso-8859-1", "ignore").rstrip("\r\n")
+        if not text:
+            if status:
+                break
+            continue
+        if not status:
+            parts = text.split()
+            if len(parts) >= 2 and parts[0].startswith("HTTP/"):
+                try:
+                    status = int(parts[1])
+                except ValueError:
+                    status = 0
+            continue
+        name, separator, value = text.partition(":")
+        if separator:
+            headers[name.strip().lower()] = value.strip()
+    return status, headers
+
+
+def _consume_http_body(rfile, status: int, headers: dict[str, str],
+                       cap: int = 65536) -> None:
+    """Đọc và bỏ toàn bộ body theo framing (chunked/Content-Length) để tái
+    dùng được kết nối cho request kế tiếp trong cùng tunnel."""
+    if status in (204, 304) or 100 <= status < 200:
+        return
+
+    def _discard(count: int) -> None:
+        remaining = count
+        while remaining > 0:
+            chunk = rfile.read(min(remaining, 65536))
+            if not chunk:
+                raise _UpstreamError("Upstream closed the tunnel mid-response.")
+            remaining -= len(chunk)
+
+    if "chunked" in headers.get("transfer-encoding", "").lower():
+        seen = 0
+        while True:
+            line = rfile.readline(1024)
+            if not line:
+                raise _UpstreamError("Upstream closed the tunnel mid-response.")
+            try:
+                size = int(line.split(b";", 1)[0].strip(), 16)
+            except ValueError as exc:
+                raise _UpstreamError(
+                    "Upstream sent a malformed chunked response.") from exc
+            if size == 0:
+                while True:
+                    trailer = rfile.readline(8192)
+                    if trailer in (b"", b"\r\n", b"\n"):
+                        break
+                return
+            _discard(size)
+            seen += size
+            if rfile.read(2) != b"\r\n":
+                raise _UpstreamError("Malformed chunk terminator from upstream.")
+            if seen > cap * 16:  # bảo vệ: body quá lớn cho một lần đo tải thật
+                raise _UpstreamError("Upstream response too large for a probe.")
+    length = headers.get("content-length", "")
+    if length.isdigit():
+        _discard(int(length))
+        return
+    raise _UpstreamError("Upstream response has no framing to reuse the tunnel.")
+
+
+def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 6.0) -> float | None:
+    """Đo giây để tải thật qua ứng viên: CONNECT + TLS + GET /robots.txt (đọc
+    hết body) + GET / tới khi nhận headers.
+
+    Proxy "sống nửa vời" — CONNECT nhanh nhưng tải ì ạch hoặc rớt giữa chừng
+    (nguyên nhân điển hình khiến WebView2 mở trang mãi không lên) — bị loại
+    tại đây. Trả None khi bất kỳ bước nào thất bại."""
+    started = time.monotonic()
+    sock = None
+    rfile = None
     try:
-        elapsed = _measure_tunnel(parse_proxy_url(proxy_url), timeout=timeout)
-        return True, int(elapsed * 1000)
+        sock, leftover = _open_tunnel(parsed, "www.roblox.com", 443)
+        if leftover:
+            # Origin gửi dữ liệu trước ClientHello là bất thường; bỏ ứng viên.
+            return None
+        sock.settimeout(timeout)
+        context = ssl.create_default_context()
+        sock = context.wrap_socket(sock, server_hostname="www.roblox.com")
+        sock.settimeout(timeout)
+        rfile = sock.makefile("rb")
+
+        def _request(path: str, consume: bool) -> float:
+            request = (
+                f"GET {path} HTTP/1.1\r\nHost: www.roblox.com\r\n"
+                f"User-Agent: {_USER_AGENT}\r\nAccept: */*\r\n\r\n"
+            )
+            sock.sendall(request.encode("utf-8", "ignore"))
+            status, headers = _read_http_head(rfile)
+            if not status:
+                raise _UpstreamError("Upstream sent no HTTP response.")
+            headers_done = time.monotonic() - started
+            if consume:
+                _consume_http_body(rfile, status, headers)
+            return headers_done
+
+        _request("/robots.txt", consume=True)
+        return _request("/", consume=False)
+    except Exception:  # noqa: BLE001 - ứng viên không đạt thì loại ở vòng đo này
+        return None
+    finally:
+        for closable in (rfile, sock):
+            try:
+                if closable is not None:
+                    closable.close()
+            except Exception:  # noqa: BLE001, S110 - đóng socket đo là best-effort
+                pass
+
+
+def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
+    """Kiểm tra nhanh một proxy còn tải thật được roblox.com không (ms).
+
+    Dùng cùng phép đo GET thật như discovery để proxy "sống nửa vời" bị loại
+    ngay từ vòng validate cache/pool thay vì lọt vào WebView2."""
+    try:
+        elapsed = _measure_roblox_get(parse_proxy_url(proxy_url), timeout=timeout)
     except Exception:  # noqa: BLE001 - kết quả kiểm tra, không phải lỗi chương trình
         return False, 0
+    if elapsed is None:
+        return False, 0
+    return True, int(elapsed * 1000)
 
 
-def discover_singapore_proxy(deadline_seconds: float = 35.0,
-                             progress=None) -> DiscoveredProxy:
-    """Tìm proxy Singapore public còn sống và nhanh nhất tới roblox.com.
-
-    Các bước: tải list -> lọc TCP sống -> đối chiếu geolocation SG -> đo
-    CONNECT -> xác minh đường ra bằng test_proxy_route. Ném ProxyConfigError
-    với message an toàn khi không tìm được ứng viên nào.
-    """
-    deadline = time.monotonic() + max(5.0, deadline_seconds)
+def _load_sg_candidates(progress) -> list[ParsedProxy]:
+    """Tải mọi nguồn proxy song song, gộp theo thứ tự nguồn, khử trùng, rồi
+    xen kẽ socks/http để không thiên vị một loại khi cắt số lượng."""
+    results: list[tuple[int, list[ParsedProxy]]] = []
+    loaded = 0
+    with ThreadPoolExecutor(max_workers=len(PROXY_LIST_URLS),
+                            thread_name_prefix="ram-sg-lists") as pool:
+        futures = {}
+        for order, url in enumerate(PROXY_LIST_URLS):
+            scheme = "socks5" if "socks5" in url else "http"
+            futures[pool.submit(_fetch_proxy_list, url,
+                                timeout=_SG_FETCH_TIMEOUT)] = (order, scheme)
+        for future in as_completed(futures):
+            order, scheme = futures[future]
+            try:
+                text = future.result()
+            except Exception:  # noqa: BLE001, S112 - một nguồn chết không chặn các nguồn còn lại
+                continue
+            parsed = _parse_proxy_candidates(text, scheme)
+            results.append((order, parsed))
+            loaded += len(parsed)
+            if progress is not None:
+                progress("lists", loaded)
+    results.sort(key=lambda item: item[0])
     candidates: list[ParsedProxy] = []
-    for url in PROXY_LIST_URLS:
-        if "socks5" in url:
-            scheme = "socks5"
-        else:
-            scheme = "http"
-        try:
-            text = _fetch_proxy_list(url)
-        except Exception:  # noqa: BLE001, S112 - một nguồn chết không chặn các nguồn còn lại
-            continue
-        candidates.extend(_parse_proxy_candidates(text, scheme))
-        if progress is not None:
-            progress(f"Loaded {len(candidates)} proxy candidates...")
     seen_keys: set[tuple[str, str, int]] = set()
-    unique_candidates: list[ParsedProxy] = []
-    for candidate in candidates:
-        key = (candidate.scheme, candidate.host, candidate.port)
-        if key not in seen_keys:
-            seen_keys.add(key)
-            unique_candidates.append(candidate)
-    candidates = unique_candidates
-    # Xoay vòng để không thiên vị nguồn đầu tiên khi cắt cap.
+    for _order, parsed_list in results:
+        for candidate in parsed_list:
+            key = (candidate.scheme, candidate.host, candidate.port)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                candidates.append(candidate)
     socks = [c for c in candidates if c.is_socks]
     http = [c for c in candidates if not c.is_socks]
     interleaved: list[ParsedProxy] = []
     index = 0
-    while len(interleaved) < 600 and (index < len(socks) or index < len(http)):
+    while len(interleaved) < _SG_CANDIDATE_CAP and (
+            index < len(socks) or index < len(http)):
         if index < len(socks):
             interleaved.append(socks[index])
         if index < len(http):
             interleaved.append(http[index])
         index += 1
-    if not interleaved:
-        raise ProxyConfigError(
-            "Could not load any public proxy list right now. Try again later "
-            "or use your own Singapore proxy.")
-    if progress is not None:
-        progress("Probing candidates...")
-    alive = _filter_alive(interleaved, deadline)
-    if not alive:
-        raise ProxyConfigError(
-            "No reachable proxy candidates right now. Try again later.")
-    if progress is not None:
-        progress(f"{len(alive)} proxies alive. Checking Singapore exits...")
-    countries = _geolocate_country_codes([c.host for c in alive])
-    singapore = [c for c in alive if countries.get(c.host) == "SG"]
-    if not singapore:
-        raise ProxyConfigError(
-            "No Singapore exit was confirmed among reachable proxies. "
-            "Try again later or use your own Singapore proxy.")
-    if progress is not None:
-        progress(f"{len(singapore)} Singapore exits. Measuring speed to roblox.com...")
+    return interleaved
+
+
+def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
+                           ) -> list[tuple[float, int, ParsedProxy]]:
+    """Đo tải thật tới roblox.com cho các ứng viên SG (song song).
+
+    Trả [(giây, thứ tự trong đợt, ứng viên)] đã sắp xếp tăng dần; hòa thời
+    gian thì ứng viên đứng trước trong đợt thắng (xác định, không phụ thuộc
+    thứ tự thread hoàn thành)."""
     measured: list[tuple[float, int, ParsedProxy]] = []
-    with ThreadPoolExecutor(max_workers=16, thread_name_prefix="ram-sg-speed") as pool:
+    if not candidates:
+        return measured
+    with ThreadPoolExecutor(max_workers=12,
+                            thread_name_prefix="ram-sg-speed") as pool:
         futures = {
-            pool.submit(_measure_tunnel, c): (order, c)
-            for order, c in enumerate(singapore[:48])
+            pool.submit(_measure_roblox_get, candidate,
+                        timeout=_SG_MEASURE_TIMEOUT): (order, candidate)
+            for order, candidate in enumerate(candidates)
         }
         for future in as_completed(futures):
             if time.monotonic() > deadline:
                 break
+            order, candidate = futures[future]
             try:
-                order, candidate = futures[future]
-                measured.append((future.result(), order, candidate))
+                elapsed = future.result()
             except Exception:  # noqa: BLE001, S112 - ứng viên chết/rớt vòng đo này
                 continue
-    # Tie-break equal latencies by list order so the winner is deterministic
-    # instead of depending on thread completion order.
+            if elapsed is not None:
+                measured.append((elapsed, order, candidate))
     measured.sort(key=lambda item: (item[0], item[1]))
-    for elapsed, _order, candidate in measured[:4]:
-        result = test_proxy_route(candidate.url, timeout=10.0)
-        if result.ok and result.country_code.upper() == "SG":
-            if progress is not None:
-                progress("Fastest Singapore proxy verified.")
-            return DiscoveredProxy(
+    return measured
+
+
+def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
+                         ) -> list[DiscoveredProxy]:
+    """Xác minh song song các ứng viên nhanh nhất: đường ra thật phải ở
+    Singapore và roblox.com phải trả lời đủ nhanh. Kết quả đã sắp xếp theo
+    độ trễ tăng dần (người thắng đầu tiên, còn lại là pool dự phòng)."""
+    verified: list[DiscoveredProxy] = []
+    if not finalists:
+        return verified
+    with ThreadPoolExecutor(max_workers=len(finalists),
+                            thread_name_prefix="ram-sg-verify") as pool:
+        futures = {
+            pool.submit(test_proxy_route, candidate.url,
+                        timeout=_SG_VERIFY_TIMEOUT): (elapsed, candidate)
+            for elapsed, _order, candidate in finalists
+        }
+        for future in as_completed(futures):
+            elapsed, candidate = futures[future]
+            try:
+                result = future.result()
+            except Exception:  # noqa: BLE001, S112 - ứng viên này rớt vòng xác minh
+                continue
+            if not result.ok or result.country_code.upper() != "SG":
+                continue
+            if result.latency_ms and result.latency_ms > _SG_GET_ACCEPT_MS:
+                continue
+            verified.append(DiscoveredProxy(
                 url=candidate.url,
                 latency_ms=int(elapsed * 1000) or result.latency_ms,
                 exit_ip=result.exit_ip,
                 country_code="SG",
                 checked_at=time.time(),
-            )
-    raise ProxyConfigError(
+            ))
+    verified.sort(key=lambda item: item.latency_ms)
+    return verified
+
+
+def discover_singapore_proxy(deadline_seconds: float = 40.0,
+                             progress=None) -> DiscoveredProxy:
+    """Tìm proxy Singapore public còn sống và nhanh nhất tới roblox.com.
+
+    Pipeline theo đợt (mỗi đợt _SG_DISCOVERY_CHUNK ứng viên, dừng ngay ở đợt
+    đầu tiên có người thắng): tải list song song -> lọc TCP sống -> đối chiếu
+    geolocation SG -> đo tải thật -> xác minh đường ra song song.
+    ``progress(stage, count)`` được gọi ở từng bước để UI hiển thị tiến trình
+    (stage: lists/probing/geo/measuring/verifying). Ném ProxyConfigError với
+    message an toàn khi không tìm được ứng viên nào."""
+    deadline = time.monotonic() + max(5.0, deadline_seconds)
+    candidates = _load_sg_candidates(progress)
+    if not candidates:
+        raise ProxyConfigError(
+            "Could not load any public proxy list right now. Try again later "
+            "or use your own Singapore proxy.")
+    failure = (
         "Singapore proxies were found but none stayed up through roblox.com. "
         "Try again later or use your own Singapore proxy.")
+    chunk_size = max(1, int(_SG_DISCOVERY_CHUNK))
+    for start in range(0, len(candidates), chunk_size):
+        if time.monotonic() > deadline:
+            break
+        chunk = candidates[start:start + chunk_size]
+        if progress is not None:
+            progress("probing", len(chunk))
+        alive = _filter_alive(chunk, deadline, workers=64)
+        if not alive:
+            continue
+        if progress is not None:
+            progress("geo", len(alive))
+        remaining = deadline - time.monotonic()
+        countries = _geolocate_country_codes(
+            [c.host for c in alive], timeout=min(12.0, max(3.0, remaining)))
+        singapore = [c for c in alive if countries.get(c.host) == "SG"]
+        if not singapore:
+            failure = (
+                "No Singapore exit was confirmed among reachable proxies. "
+                "Try again later or use your own Singapore proxy.")
+            continue
+        if progress is not None:
+            progress("measuring", len(singapore))
+        measured = _measure_sg_candidates(singapore[:_SG_MEASURE_MAX], deadline)
+        if not measured:
+            continue
+        finalists = measured[:_SG_VERIFY_MAX]
+        if progress is not None:
+            progress("verifying", len(finalists))
+        verified = _verify_sg_finalists(finalists)
+        if verified:
+            winner = verified[0]
+            return DiscoveredProxy(
+                url=winner.url,
+                latency_ms=winner.latency_ms,
+                exit_ip=winner.exit_ip,
+                country_code=winner.country_code,
+                checked_at=winner.checked_at,
+                pool=tuple(verified[1:]),
+            )
+    raise ProxyConfigError(failure)
+
+
+def first_reachable_proxy(urls, timeout: float = 6.0) -> tuple[str, int] | None:
+    """Đua kiểm tra tải thật nhiều proxy cache song song; trả (url, ms) của
+    proxy tới được roblox.com đầu tiên, hoặc None khi không proxy nào đạt."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for url in urls:
+        value = clean_proxy_url(url)
+        if value and value not in seen:
+            seen.add(value)
+            cleaned.append(value)
+    if not cleaned:
+        return None
+    pool = ThreadPoolExecutor(max_workers=min(8, len(cleaned)),
+                              thread_name_prefix="ram-sg-pool")
+    try:
+        futures = {
+            pool.submit(proxy_reaches_roblox, url, timeout=timeout): url
+            for url in cleaned
+        }
+        for future in as_completed(futures):
+            try:
+                ok, latency_ms = future.result()
+            except Exception:  # noqa: BLE001, S112 - ứng viên này coi như không tới được
+                continue
+            if ok:
+                return futures[future], int(latency_ms)
+        return None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def load_sg_cache(path: Path) -> dict | None:
-    """Đọc cache proxy đã dò (sg-route-cache.json); hỏng/không có -> None."""
+    """Đọc cache proxy đã dò (sg-route-cache.json); hỏng/không có -> None.
+
+    Trả dict gồm winner ở các field đầu và "pool": danh sách dict các proxy
+    dự phòng đã xác minh (có thể rỗng với cache định dạng cũ)."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 - cache là dữ liệu phụ trợ
@@ -842,30 +1112,100 @@ def load_sg_cache(path: Path) -> dict | None:
     url = clean_proxy_url(data.get("url", ""))
     if not url:
         return None
-    try:
-        checked_at = float(data.get("checked_at", 0) or 0)
-        latency_ms = int(data.get("latency_ms", 0) or 0)
-    except (TypeError, ValueError):
+
+    def _entry(raw: dict, fallback_url: str) -> dict | None:
+        try:
+            checked_at = float(raw.get("checked_at", 0) or 0)
+            latency_ms = int(raw.get("latency_ms", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        entry_url = clean_proxy_url(raw.get("url", "")) or fallback_url
+        return {
+            "url": entry_url,
+            "latency_ms": latency_ms,
+            "exit_ip": str(raw.get("exit_ip", "") or "")[:64],
+            "country_code": str(raw.get("country_code", "SG") or "SG").upper()[:8],
+            "checked_at": checked_at,
+        }
+
+    winner = _entry(data, url)
+    if winner is None:
         return None
+    pool = []
+    raw_pool = data.get("pool")
+    if isinstance(raw_pool, list):
+        for item in raw_pool:
+            if isinstance(item, dict):
+                entry = _entry(item, "")
+                if entry is not None and entry["url"]:
+                    pool.append(entry)
+    return {**winner, "pool": pool}
+
+
+def _sg_cache_entry(proxy: DiscoveredProxy) -> dict:
     return {
-        "url": url,
-        "latency_ms": latency_ms,
-        "exit_ip": str(data.get("exit_ip", "") or "")[:64],
-        "country_code": str(data.get("country_code", "SG") or "SG").upper()[:8],
-        "checked_at": checked_at,
+        "url": proxy.url,
+        "latency_ms": int(proxy.latency_ms),
+        "exit_ip": proxy.exit_ip,
+        "country_code": proxy.country_code.upper(),
+        "checked_at": float(proxy.checked_at or time.time()),
     }
 
 
 def save_sg_cache(path: Path, discovered: DiscoveredProxy) -> None:
-    payload = {
-        "url": discovered.url,
-        "latency_ms": int(discovered.latency_ms),
-        "exit_ip": discovered.exit_ip,
-        "country_code": discovered.country_code.upper(),
-        "checked_at": float(discovered.checked_at or time.time()),
-    }
+    payload = _sg_cache_entry(discovered)
+    payload["pool"] = [
+        _sg_cache_entry(proxy) for proxy in discovered.pool[:4]
+        if clean_proxy_url(proxy.url)
+    ]
     Path(path).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def save_sg_pool(path: Path, proxies) -> None:
+    """Lưu winner + pool dự phòng đã xác minh để lần chạy sau đua validate
+    ngay thay vì dò lại từ đầu."""
+    cleaned = [proxy for proxy in proxies if clean_proxy_url(proxy.url)]
+    if not cleaned:
+        return
+    payload = _sg_cache_entry(cleaned[0])
+    payload["pool"] = [_sg_cache_entry(proxy) for proxy in cleaned[1:5]]
+    Path(path).write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def sg_cache_pool(cache: dict | None) -> list[DiscoveredProxy]:
+    """Danh sách proxy đã xác minh từ cache (winner trước), khử trùng theo URL."""
+    pool: list[DiscoveredProxy] = []
+    seen: set[str] = set()
+
+    def _add(raw_url, latency_ms, exit_ip, country_code, checked_at) -> None:
+        cleaned = clean_proxy_url(raw_url)
+        if not cleaned or cleaned in seen:
+            return
+        seen.add(cleaned)
+        try:
+            pool.append(DiscoveredProxy(
+                url=cleaned,
+                latency_ms=int(latency_ms or 0),
+                exit_ip=str(exit_ip or ""),
+                country_code=str(country_code or "SG").upper(),
+                checked_at=float(checked_at or 0),
+            ))
+        except (TypeError, ValueError):
+            return
+
+    if cache:
+        _add(cache.get("url"), cache.get("latency_ms", 0), cache.get("exit_ip", ""),
+             cache.get("country_code", "SG"), cache.get("checked_at", 0))
+        raw_pool = cache.get("pool")
+        if isinstance(raw_pool, list):
+            for item in raw_pool:
+                if isinstance(item, dict):
+                    _add(item.get("url"), item.get("latency_ms", 0),
+                         item.get("exit_ip", ""), item.get("country_code", "SG"),
+                         item.get("checked_at", 0))
+    return pool
 
 
 def sg_cache_is_fresh(cache: dict | None, max_age_seconds: float = _SG_CACHE_MAX_AGE_SECONDS,

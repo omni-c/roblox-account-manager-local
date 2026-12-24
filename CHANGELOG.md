@@ -2,8 +2,24 @@
 
 ## Publication boundary
 
-- **v1.3.1 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.0 — 2026-12-24
+
+### Changed
+
+- **Singapore auto-discovery rebuilt for speed (Settings → Network route → Auto).** Proxy lists now download in parallel (five sources), candidates are scanned in 240-proxy rounds that stop at the first successful round, and finalists are verified concurrently — a healthy route is normally found in a few seconds instead of tens of seconds, starting in the background right at app launch. Discovery progress is shown live under the WebView2 login dialog (loading lists → probing → Singapore exits → measuring roblox.com speed → verifying), localised in all five languages.
+
+### Added
+
+- **Real-download verification.** Candidates are now ranked by an actual roblox.com fetch through the tunnel (TLS + two GETs) instead of a CONNECT-only probe, and finalists whose real GET through `test_proxy_route` exceeds 6 s are rejected. "Half-dead" public proxies that accept CONNECT but crawl or stall mid-download — the classic cause of a WebView2 login page that never finishes loading — no longer win.
+- **Verified proxy pool + instant failover.** Discovery keeps up to three extra verified Singapore exits in `sg-route-cache.json`; startup, refresh ticks and dialog opens race the whole pool in parallel and use the first that answers, swapping in a backup immediately when the winner dies instead of rescanning from scratch. The login dialog also shows the WebView2 page-load state (loading/loaded/stalled) next to the route status.
+- **WebView2 page-load watchdog.** While the login window opens, the helper tracks the page `loaded` event and automatically reloads roblox.com/login up to three times if a slow upstream stalls the first load, reporting `stalled` afterwards instead of leaving a blank window.
+
+### Fixed
+
+- Flaky latency-tie handling in discovery: equal measured latencies are now tie-broken deterministically by candidate order (unit-test race on Windows CI).
 
 ## v1.3.1 — 2026-12-24
 

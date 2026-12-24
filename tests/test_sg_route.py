@@ -556,7 +556,7 @@ class AutoDiscoveryTests(unittest.TestCase):
             mock.patch.object(nr, "_geolocate_country_codes", fake_geo),
         ]
         if measure is not None:
-            patches.append(mock.patch.object(nr, "_measure_tunnel", measure))
+            patches.append(mock.patch.object(nr, "_measure_roblox_get", measure))
         if route_result is not None:
             patches.append(mock.patch.object(
                 nr, "test_proxy_route", return_value=route_result))
@@ -566,8 +566,7 @@ class AutoDiscoveryTests(unittest.TestCase):
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, target_host="www.roblox.com", target_port=443,
-                    timeout=4.0):
+        def measure(parsed, timeout=6.0):
             # Unique fastest so the winner never depends on thread timing.
             return 0.05 if (parsed.is_socks and parsed.port == 18080) else 0.30
 
@@ -581,11 +580,14 @@ class AutoDiscoveryTests(unittest.TestCase):
             measure=measure, route_result=route_result)
         progress = []
         with patches[0], patches[1], patches[2], patches[3], patches[4]:
-            discovered = nr.discover_singapore_proxy(progress=progress.append)
+            discovered = nr.discover_singapore_proxy(
+                progress=lambda stage, count: progress.append((stage, count)))
         self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
         self.assertEqual(discovered.latency_ms, 50)
         self.assertEqual(discovered.country_code, "SG")
-        self.assertTrue(any("Singapore" in message for message in progress))
+        self.assertTrue(any(stage == "measuring" and count == 4
+                            for stage, count in progress))
+        self.assertTrue(any(stage == "verifying" for stage, _count in progress))
 
     def test_discovery_without_singapore_exit_fails_safely(self):
         import ram_app.network_route as nr
@@ -606,6 +608,97 @@ class AutoDiscoveryTests(unittest.TestCase):
                 self.assertRaises(Exception) as caught:
             nr.discover_singapore_proxy()
         self.assertIn("proxy list", str(caught.exception))
+
+    def test_discovery_rejects_slow_get_and_picks_next(self):
+        import contextlib
+
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=6.0):
+            return 0.05 if parsed.port == 18080 else 0.30
+
+        def fake_route(url, timeout=8.0):
+            if url.endswith(":18080"):
+                # CONNECT/measure was fast, but the real roblox.com GET
+                # through this proxy is painfully slow: must be rejected.
+                return RouteTestResult(
+                    ok=True, exit_ip="203.0.113.1", country_code="SG",
+                    country="Singapore", roblox_status=200, latency_ms=9000,
+                    message="slow")
+            return RouteTestResult(
+                ok=True, exit_ip="203.0.113.2", country_code="SG",
+                country="Singapore", roblox_status=200, latency_ms=300,
+                message="fast enough")
+
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
+            measure=measure)
+        patches.append(mock.patch.object(nr, "test_proxy_route",
+                                        side_effect=fake_route))
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            discovered = nr.discover_singapore_proxy()
+        self.assertEqual(discovered.url, "socks5://203.0.113.2:18081")
+
+    def test_discovery_falls_through_to_second_chunk(self):
+        import contextlib
+
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=6.0):
+            return 0.05
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.2", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="Singapore route OK")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
+            countries={"203.0.113.1": "US", "203.0.113.2": "SG"},
+            measure=measure, route_result=route_result)
+        patches.append(mock.patch.object(nr, "_SG_DISCOVERY_CHUNK", 1))
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            discovered = nr.discover_singapore_proxy()
+        self.assertEqual(discovered.url, "socks5://203.0.113.2:18081")
+
+    def test_proxy_reaches_roblox_uses_real_get_measure(self):
+        import ram_app.network_route as nr
+
+        with mock.patch.object(nr, "_measure_roblox_get", return_value=0.25):
+            self.assertEqual(
+                nr.proxy_reaches_roblox("socks5://203.0.113.1:1080"),
+                (True, 250))
+        with mock.patch.object(nr, "_measure_roblox_get", return_value=None):
+            self.assertEqual(
+                nr.proxy_reaches_roblox("socks5://203.0.113.1:1080"),
+                (False, 0))
+
+    def test_first_reachable_proxy_races_the_pool(self):
+        import time
+
+        import ram_app.network_route as nr
+
+        slow_url = "socks5://203.0.113.1:18080"
+        fast_url = "socks5://203.0.113.2:18081"
+
+        def fake_reach(url, timeout=6.0):
+            if url == slow_url:
+                time.sleep(0.4)
+                return True, 400
+            time.sleep(0.02)
+            return True, 20
+
+        with mock.patch.object(nr, "proxy_reaches_roblox", side_effect=fake_reach):
+            started = time.monotonic()
+            hit = nr.first_reachable_proxy([slow_url, fast_url], timeout=6.0)
+            elapsed = time.monotonic() - started
+        self.assertEqual(hit, (fast_url, 20))
+        self.assertLess(elapsed, 0.35)
 
     def test_candidate_parsing_dedupes_and_skips_credentials(self):
         from ram_app.network_route import _parse_proxy_candidates
@@ -645,6 +738,39 @@ class SgCacheTests(unittest.TestCase):
             self.assertTrue(sg_cache_needs_refresh(loaded, now=1000.0 + 46 * 60))
             path.write_text("{ not json", encoding="utf-8")
             self.assertIsNone(load_sg_cache(path))
+
+
+    def test_pool_round_trip_and_legacy_format(self):
+        from ram_app.network_route import (
+            DiscoveredProxy,
+            load_sg_cache,
+            save_sg_pool,
+            sg_cache_pool,
+        )
+
+        winner = DiscoveredProxy(
+            url="socks5://203.0.113.1:1080", latency_ms=42,
+            exit_ip="203.0.113.1", country_code="SG", checked_at=1000.0)
+        extra = DiscoveredProxy(
+            url="http://203.0.113.2:8080", latency_ms=90,
+            exit_ip="203.0.113.2", country_code="SG", checked_at=1000.0)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sg-route-cache.json"
+            save_sg_pool(path, [winner, extra])
+            loaded = load_sg_cache(path)
+            self.assertEqual(loaded["url"], winner.url)
+            self.assertEqual(
+                [entry.url for entry in sg_cache_pool(loaded)],
+                [winner.url, extra.url])
+            # Legacy cache written before pools existed still loads as [winner].
+            path.write_text(json.dumps({
+                "url": winner.url, "latency_ms": 42,
+                "exit_ip": winner.exit_ip, "country_code": "SG",
+                "checked_at": 1000.0,
+            }), encoding="utf-8")
+            legacy = load_sg_cache(path)
+            self.assertEqual(
+                [entry.url for entry in sg_cache_pool(legacy)], [winner.url])
 
 
 class SgModeSettingsTests(unittest.TestCase):

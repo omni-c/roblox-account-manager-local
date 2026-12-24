@@ -87,6 +87,14 @@ EN = {
     "Searching for a Singapore proxy...": "Searching for a Singapore proxy...",
     "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.",
     "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}",
+    "Loading public proxy lists...": "Loading public proxy lists...",
+    "Probing {n} proxy candidates...": "Probing {n} proxy candidates...",
+    "{n} proxies alive. Checking Singapore exits...": "{n} proxies alive. Checking Singapore exits...",
+    "{n} Singapore candidates. Measuring roblox.com speed...": "{n} Singapore candidates. Measuring roblox.com speed...",
+    "Verifying the fastest Singapore exits...": "Verifying the fastest Singapore exits...",
+    "Roblox is loading through the Singapore route...": "Roblox is loading through the Singapore route...",
+    "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.",
+    "The page seems stuck and is reloading automatically...": "The page seems stuck and is reloading automatically...",
     "Singapore route error. Open Settings, then Test route.": "Singapore route error. Open Settings, then Test route.",
 }
 
@@ -231,6 +239,14 @@ VI = {
     "Searching for a Singapore proxy...": "Đang tìm proxy Singapore...",
     "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "Đường Singapore đang TẮT. Chỉ bật nếu bạn ở Việt Nam và bị Roblox chặn IP.",
     "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "Đường mạng: proxy Singapore qua {proxy} — thoát {ip} ({country}), {ms} ms, cập nhật {time}",
+    "Loading public proxy lists...": "Đang tải danh sách proxy public...",
+    "Probing {n} proxy candidates...": "Đang dò {n} ứng viên proxy...",
+    "{n} proxies alive. Checking Singapore exits...": "{n} proxy còn sống. Đang kiểm tra đường thoát Singapore...",
+    "{n} Singapore candidates. Measuring roblox.com speed...": "{n} ứng viên Singapore. Đang đo tốc độ tới roblox.com...",
+    "Verifying the fastest Singapore exits...": "Đang xác minh các đường thoát Singapore nhanh nhất...",
+    "Roblox is loading through the Singapore route...": "Roblox đang tải qua đường Singapore...",
+    "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Trang Roblox đã tải xong. Hãy đăng nhập và hoàn tất 2FA trong cửa sổ WebView2.",
+    "The page seems stuck and is reloading automatically...": "Trang có vẻ bị kẹt và đang tự tải lại...",
     "Singapore route error. Open Settings, then Test route.": "Lỗi đường Singapore. Hãy mở Settings rồi bấm Kiểm tra đường mạng.",
 }
 
@@ -303,6 +319,14 @@ JA = {
     "Searching for a Singapore proxy...": "シンガポール プロキシを検索中...",
     "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "シンガポール経路はオフです。ベトナムにお住まいで Roblox に IP をブロックされている場合にのみオンにしてください。",
     "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "ネットワーク経路: シンガポール プロキシ経由 {proxy} — 送出先 {ip} ({country}), {ms} ms, 更新 {time}",
+    "Loading public proxy lists...": "公開プロキシリストを読み込んでいます...",
+    "Probing {n} proxy candidates...": "{n} 件のプロキシ候補を調査中...",
+    "{n} proxies alive. Checking Singapore exits...": "{n} 件のプロキシが稼働中。シンガポール出口を確認しています...",
+    "{n} Singapore candidates. Measuring roblox.com speed...": "{n} 件のシンガポール候補。roblox.com への速度を計測中...",
+    "Verifying the fastest Singapore exits...": "最速のシンガポール出口を検証しています...",
+    "Roblox is loading through the Singapore route...": "シンガポール経由で Roblox を読み込んでいます...",
+    "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox ページが読み込まれました。WebView2 ウィンドウでサインインし、2FA を完了してください。",
+    "The page seems stuck and is reloading automatically...": "ページが停止しているようで、自動的に再読み込みしています...",
     "Singapore route error. Open Settings, then Test route.": "シンガポール経路エラー。設定を開いて「経路をテスト」を実行してください。",
 }
 
@@ -368,6 +392,14 @@ KO = {
     "Searching for a Singapore proxy...": "싱가포르 프록시 검색 중...",
     "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "싱가포르 경로가 껓져 있습니다. 베트남에 거주하며 Roblox에 IP가 차단된 경우에만 켜세요.",
     "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "네트워크 경로: 싱가포르 프록시 {proxy} 경유 — 출구 {ip} ({country}), {ms} ms, 업데이트 {time}",
+    "Loading public proxy lists...": "공개 프록시 목록을 불러오는 중...",
+    "Probing {n} proxy candidates...": "프록시 후보 {n}개 탐색 중...",
+    "{n} proxies alive. Checking Singapore exits...": "프록시 {n}개 응답 중. 싱가포르 출구 확인 중...",
+    "{n} Singapore candidates. Measuring roblox.com speed...": "싱가포르 후보 {n}개. roblox.com 속도 측정 중...",
+    "Verifying the fastest Singapore exits...": "가장 빠른 싱가포르 출구를 검증 중...",
+    "Roblox is loading through the Singapore route...": "싱가포르 경로로 Roblox를 불러오는 중...",
+    "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox 페이지를 불러왔습니다. WebView2 창에서 로그인하고 2FA를 완료하세요.",
+    "The page seems stuck and is reloading automatically...": "페이지가 멈춘 것 같아 자동으로 다시 불러오는 중...",
     "Singapore route error. Open Settings, then Test route.": "싱가포르 경로 오류. 설정을 열고 경로 테스트를 실행하세요.",
 }
 
@@ -428,6 +460,14 @@ ZH = {
     "Searching for a Singapore proxy...": "正在搜索新加坂代理...",
     "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "新加坂路由已关闭。仅当你身在越南且被 Roblox 屏蔽 IP 时才开启。",
     "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "网络路由：经新加坂代理 {proxy} — 出口 {ip} ({country})，{ms} ms，更新于 {time}",
+    "Loading public proxy lists...": "正在加载公共代理列表...",
+    "Probing {n} proxy candidates...": "正在探测 {n} 个代理候选...",
+    "{n} proxies alive. Checking Singapore exits...": "{n} 个代理存活。正在确认新加坡出口...",
+    "{n} Singapore candidates. Measuring roblox.com speed...": "{n} 个新加坡候选。正在测量到 roblox.com 的速度...",
+    "Verifying the fastest Singapore exits...": "正在验证最快的新加坡出口...",
+    "Roblox is loading through the Singapore route...": "正在通过新加坡线路加载 Roblox...",
+    "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox 页面已加载。请在 WebView2 窗口中登录并完成双重验证。",
+    "The page seems stuck and is reloading automatically...": "页面似乎卡住，正在自动重新加载...",
     "Singapore route error. Open Settings, then Test route.": "新加坂路由错误。请打开设置，然后测试路由。",
 }
 

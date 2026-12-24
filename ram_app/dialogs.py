@@ -309,7 +309,18 @@ class WebLoginDialog(Dialog):
                 "Vietnam and Roblox blocks your IP.")
             color = "muted"
         elif status.get("state") == "searching":
-            text = self.tr("Searching for a Singapore proxy...")
+            stage = str(status.get("detail_stage") or "")
+            count = int(status.get("detail_count", 0) or 0)
+            stage_texts = {
+                "lists": "Loading public proxy lists...",
+                "probing": "Probing {n} proxy candidates...",
+                "geo": "{n} proxies alive. Checking Singapore exits...",
+                "measuring": "{n} Singapore candidates. Measuring roblox.com speed...",
+                "verifying": "Verifying the fastest Singapore exits...",
+            }
+            template = stage_texts.get(stage)
+            text = (self.tr(template, n=count) if template
+                    else self.tr("Searching for a Singapore proxy..."))
             color = "amber"
         elif status.get("state") == "ready" and status.get("proxy_url"):
             updated = float(status.get("updated_at", 0) or 0)
@@ -325,6 +336,24 @@ class WebLoginDialog(Dialog):
                 time=when,
             )
             color = "green"
+            if getattr(self, "owns_browser", False):
+                page_getter = getattr(self.app, "webview_page_state", None)
+                page_state = ""
+                if callable(page_getter):
+                    try:
+                        page_state = str(page_getter() or "")
+                    except Exception:
+                        page_state = ""
+                if page_state == "loading":
+                    text += " " + self.tr(
+                        "Roblox is loading through the Singapore route...")
+                elif page_state == "loaded":
+                    text += " " + self.tr(
+                        "Roblox page loaded. Sign in and finish 2FA in the "
+                        "WebView2 window.")
+                elif page_state == "stalled":
+                    text += " " + self.tr(
+                        "The page seems stuck and is reloading automatically...")
         elif status.get("state") == "error":
             text = self.tr(
                 "Singapore route error. Open Settings, then Test route.")

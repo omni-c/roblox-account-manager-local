@@ -17,6 +17,7 @@ from collections.abc import Iterable
 from http.cookies import SimpleCookie
 from pathlib import Path
 
+from ram_app.browser_login import PAGE_STATE_ENV_VAR
 from ram_app.core import (
     COOKIE_NAME,
     RobloxAPI,
@@ -149,6 +150,42 @@ def _remove_profile(path: Path) -> None:
         except OSError:
             pass
         time.sleep(0.15)
+
+
+def _page_state_path() -> Path | None:
+    """Đường dẫn file trạng thái tải trang từ env; chỉ chấp nhận file nằm
+    trực tiếp trong thư mục cấu hình an toàn với tiền tố web-login-."""
+    raw = os.environ.get(PAGE_STATE_ENV_VAR, "")
+    if not raw:
+        return None
+    path = Path(raw)
+    return path if _inside_config(path, "web-login-", ".txt") else None
+
+
+def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
+                        write_state, url: str = "https://www.roblox.com/login",
+                        first_wait: float = 20.0, max_reloads: int = 3) -> None:
+    """Tự tải lại trang nếu WebView chưa load xong (proxy chậm/kẹt giữa chừng).
+
+    Chỉ chạy tới lần load đầu tiên thành công: handler ``loaded`` của
+    pywebview sẽ ghi trạng thái "loaded" ngay khi trang tải xong. Hết số lần
+    tải lại mà trang vẫn chưa xong thì ghi "stalled" để hộp login hiển thị
+    (trang tải muộn sau đó vẫn ghi đè thành "loaded")."""
+    reloads = 0
+    while not stop.is_set() and not loaded.is_set():
+        if loaded.wait(first_wait):
+            break
+        if stop.is_set() or loaded.is_set():
+            break
+        if reloads >= max_reloads:
+            write_state("stalled")
+            return
+        reloads += 1
+        write_state("loading")
+        try:
+            window.load_url(url)
+        except Exception:  # noqa: S110 - watchdog là best-effort, không được làm hỏng login
+            pass
 
 
 def _install_edgechromium_proxy_args(proxy_arg: str) -> bool:
@@ -303,6 +340,35 @@ def run(result_path: Path, profile_path: Path, proxy_url: str | None = None) -> 
             min_size=(380, 500),
             background_color="#0B1220",
         )
+
+        # Theo dõi tiến độ tải trang để hộp login hiển thị trực tiếp và tự
+        # tải lại khi trang kẹt (thường gặp với proxy public chậm). Mọi lỗi
+        # ở phần này đều bị bỏ qua — tuyệt đối không làm hỏng luồng đăng nhập.
+        state_path = _page_state_path()
+        page_loaded = threading.Event()
+
+        def write_page_state(text: str) -> None:
+            if state_path is None:
+                return
+            try:
+                _atomic_write_bytes(state_path, text.encode("utf-8"))
+            except Exception:  # noqa: S110 - trạng thái trang chỉ để hiển thị
+                pass
+
+        write_page_state("loading")
+        try:
+            def _on_page_loaded(*_args: object) -> None:
+                page_loaded.set()
+                write_page_state("loaded")
+
+            window.events.loaded += _on_page_loaded
+        except Exception:  # noqa: S110 - thiếu loaded event thì bỏ qua theo dõi
+            pass
+        threading.Thread(
+            target=_watch_page_loading,
+            args=(window, page_loaded, stop, write_page_state),
+            name="roblox-page-watchdog", daemon=True,
+        ).start()
 
         def monitor() -> None:
             cookie = capture_validated_cookie(window, stop, api=api, captured=captured)

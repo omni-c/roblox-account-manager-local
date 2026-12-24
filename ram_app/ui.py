@@ -67,12 +67,13 @@ from .i18n import localize_tree as localize_widget_tree
 from .network_route import (
     discover_singapore_proxy,
     ensure_bridge,
+    first_reachable_proxy,
     load_sg_cache,
-    proxy_reaches_roblox,
     redact_proxy_url,
-    save_sg_cache,
+    save_sg_pool,
     sg_cache_is_fresh,
     sg_cache_needs_refresh,
+    sg_cache_pool,
     stop_route_bridge,
 )
 from .session_maintenance import (
@@ -225,7 +226,7 @@ class App(tk.Tk):
         self.after(60, self._process_events)
         self.after(250, self._show_startup_warnings)
         # Keep the auto Singapore proxy fresh in the background ("luôn cập nhật").
-        self.after(15000, self._sg_route_tick)
+        self.after(500, self._sg_route_tick)
         self.log(f"Started {APP_TITLE} v{VERSION}")
         for warning in self.theme_warnings + self.image_warnings:
             self.log(warning, "warning")
@@ -1323,6 +1324,8 @@ class App(tk.Tk):
             "country_code": "",
             "latency_ms": 0,
             "updated_at": 0,
+            "detail_stage": "",
+            "detail_count": 0,
         }
         if not enabled:
             return status
@@ -1332,7 +1335,8 @@ class App(tk.Tk):
         status["latency_ms"] = int(cache.get("latency_ms", 0) or 0)
         status["updated_at"] = float(cache.get("checked_at", 0) or 0)
         live = getattr(self, "_sg_status", {}) or {}
-        for key in ("state", "exit_ip", "country_code", "latency_ms", "updated_at"):
+        for key in ("state", "exit_ip", "country_code", "latency_ms", "updated_at",
+                    "detail_stage", "detail_count"):
             if live.get(key):
                 status[key] = live[key]
         if not status["state"] or status["state"] == "off":
@@ -1348,6 +1352,16 @@ class App(tk.Tk):
             and self.settings.get("sg_route_mode") == "auto"
             and not sg_cache_is_fresh(getattr(self, "_sg_cache", None))
         )
+
+    def webview_page_state(self) -> str:
+        """Trạng thái tải trang WebView2 (loading/loaded/stalled hoặc "")."""
+        getter = getattr(getattr(self, "browser", None), "page_state", None)
+        if not callable(getter):
+            return ""
+        try:
+            return str(getter() or "")
+        except Exception:
+            return ""
 
     def _apply_network_route(self) -> None:
         """Đồng bộ SG route cho API + WebView login; tắt thì dừng bridge."""
@@ -1401,31 +1415,35 @@ class App(tk.Tk):
         ).start()
 
     def _sg_discovery_worker(self, force: bool) -> None:
-        """Chạy ở worker thread: validate cache nhanh, không được thì dò mới."""
+        """Chạy ở worker thread: đua validate pool cache trước (nhanh), không
+        được mới dò mới toàn bộ với tiến trình từng bước."""
         outcome: dict = {
             "ok": False, "url": "", "latency_ms": 0, "exit_ip": "",
-            "country_code": "", "message": "", "discovered": None,
+            "country_code": "", "message": "", "discovered": None, "pool": [],
         }
         try:
-            cache = self._sg_cache
-            if not force and cache and sg_cache_is_fresh(cache):
-                reachable, latency_ms = proxy_reaches_roblox(
-                    str(cache.get("url", "")), timeout=6.0)
-                if reachable:
+            if not force:
+                pool = sg_cache_pool(self._sg_cache)
+                hit = first_reachable_proxy(
+                    [entry.url for entry in pool], timeout=6.0)
+                if hit is not None:
+                    url, latency_ms = hit
+                    entry = next(p for p in pool if p.url == url)
                     outcome.update(
-                        ok=True, url=str(cache.get("url", "")),
-                        latency_ms=latency_ms,
-                        exit_ip=str(cache.get("exit_ip", "") or ""),
-                        country_code=str(cache.get("country_code", "SG") or "SG"),
+                        ok=True, url=url, latency_ms=latency_ms,
+                        exit_ip=entry.exit_ip,
+                        country_code=entry.country_code or "SG",
+                        pool=[entry, *(p for p in pool if p.url != url)],
                         message="Cached Singapore proxy is still reachable.",
                     )
                     self.post_event(self._finish_sg_route, outcome)
                     return
-            discovered = discover_singapore_proxy()
+            discovered = discover_singapore_proxy(progress=self._sg_progress_cb)
             outcome.update(
                 ok=True, url=discovered.url, latency_ms=discovered.latency_ms,
                 exit_ip=discovered.exit_ip, country_code=discovered.country_code,
                 discovered=discovered,
+                pool=[discovered, *discovered.pool],
                 message=(
                     f"Fastest Singapore proxy: {redact_proxy_url(discovered.url)} "
                     f"({discovered.latency_ms} ms to roblox.com)."
@@ -1434,6 +1452,21 @@ class App(tk.Tk):
         except Exception as exc:
             outcome["message"] = safe_exception(exc)
         self.post_event(self._finish_sg_route, outcome)
+
+    def _sg_progress_cb(self, stage: str, count: int) -> None:
+        """Worker thread: chuyển tiến trình dò về Tk thread qua hàng đợi."""
+        self.post_event(self._sg_progress, stage, count)
+
+    def _sg_progress(self, stage: str, count: int) -> None:
+        """Tk thread: cập nhật trạng thái searching chi tiết cho hộp login."""
+        if self._closing:
+            return
+        self._sg_status = {
+            "state": "searching",
+            "detail_stage": str(stage or ""),
+            "detail_count": int(count or 0),
+            "updated_at": time.time(),
+        }
 
     def _finish_sg_route(self, outcome: dict) -> None:
         """Tk thread: áp dụng kết quả dò, cập nhật trạng thái + cache + callback."""
@@ -1447,16 +1480,39 @@ class App(tk.Tk):
         message = str(outcome.get("message") or "")
         if ok and still_auto:
             discovered = outcome.get("discovered")
-            if discovered is not None:
+            pool = [
+                entry for entry in (outcome.get("pool") or [])
+                if getattr(entry, "url", "")
+            ]
+            if discovered is not None and discovered not in pool:
+                pool = [discovered, *pool]
+            if pool:
+                winner = pool[0]
+                # Vừa validate lại từ pool thì mốc tươi là bây giờ; proxy mới
+                # dò dùng mốc checked_at của chính nó.
+                checked_at = (
+                    float(winner.checked_at or time.time())
+                    if discovered is not None else time.time()
+                )
                 self._sg_cache = {
-                    "url": discovered.url,
-                    "latency_ms": int(discovered.latency_ms),
-                    "exit_ip": discovered.exit_ip,
-                    "country_code": discovered.country_code,
-                    "checked_at": float(discovered.checked_at or time.time()),
+                    "url": winner.url,
+                    "latency_ms": int(outcome.get("latency_ms") or winner.latency_ms),
+                    "exit_ip": winner.exit_ip,
+                    "country_code": winner.country_code,
+                    "checked_at": checked_at,
+                    "pool": [
+                        {
+                            "url": entry.url,
+                            "latency_ms": int(entry.latency_ms),
+                            "exit_ip": entry.exit_ip,
+                            "country_code": entry.country_code,
+                            "checked_at": float(entry.checked_at or 0),
+                        }
+                        for entry in pool[1:5]
+                    ],
                 }
                 try:
-                    save_sg_cache(self.sg_cache_path, discovered)
+                    save_sg_pool(self.sg_cache_path, pool)
                 except OSError:
                     pass
             elif self._sg_cache:
@@ -1495,14 +1551,23 @@ class App(tk.Tk):
                 self.log(f"SG route callback: {safe_exception(exc)}", "warning")
 
     def _sg_route_tick(self) -> None:
-        """Định kỳ làm mới proxy auto ("luôn cập nhật") ở nền mỗi phút."""
+        """Định kỳ làm mới proxy auto ("luôn cập nhật") ở nền mỗi phút.
+
+        Kích hoạt khi cache đã cũ, khi lần dò trước lỗi, hoặc khi chưa có
+        proxy hiệu lực — worker sẽ đua validate pool cache trước rồi mới dò
+        lại toàn bộ nếu cả pool đều chết."""
         if self._closing:
             return
         try:
             if self.settings.get("sg_route_enabled") \
-                    and self.settings.get("sg_route_mode") == "auto" \
-                    and sg_cache_needs_refresh(self._sg_cache):
-                self.ensure_sg_route_async()
+                    and self.settings.get("sg_route_mode") == "auto":
+                state = (getattr(self, "_sg_status", {}) or {}).get("state", "")
+                if state == "error":
+                    # Tự phục hồi: buộc dò lại toàn bộ cho tới khi có proxy chạy.
+                    self.ensure_sg_route_async(force=True)
+                elif sg_cache_needs_refresh(self._sg_cache) \
+                        or not self._active_proxy_url():
+                    self.ensure_sg_route_async()
         finally:
             if not self._closing:
                 self.after(60000, self._sg_route_tick)

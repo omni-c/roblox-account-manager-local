@@ -1,6 +1,7 @@
 import base64
 import json
 import tempfile
+import threading
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -11,6 +12,40 @@ from ram_app.browser_login import BrowserLoginManager
 from ram_app.core import SimpleCrypto
 
 COOKIE = "_|WARNING:-DO-NOT-SHARE-THIS.--browser-cookie_abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+class PageWatchdogTests(unittest.TestCase):
+    def test_watchdog_reloads_then_reports_stalled(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        stop = threading.Event()
+        states = []
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append,
+            first_wait=0.01, max_reloads=2)
+        self.assertEqual(window.load_url.call_count, 2)
+        self.assertEqual(states, ["loading", "loading", "stalled"])
+
+    def test_watchdog_stops_after_first_load(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        loaded.set()
+        stop = threading.Event()
+        states = []
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append, first_wait=0.01)
+        window.load_url.assert_not_called()
+        self.assertEqual(states, [])
+
+    def test_manager_page_state_reads_helper_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manager = BrowserLoginManager(Path(temp), FakeCrypto())
+            self.assertEqual(manager.page_state(), "")
+            manager.page_state_path = Path(temp) / "web-login-x.page-state.txt"
+            manager.page_state_path.write_text("loaded\n", encoding="utf-8")
+            self.assertEqual(manager.page_state(), "loaded")
+            manager.page_state_path.write_text("bogus", encoding="utf-8")
+            self.assertEqual(manager.page_state(), "")
 
 
 class FakeCrypto:
