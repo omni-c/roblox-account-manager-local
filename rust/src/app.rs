@@ -937,6 +937,17 @@ mod tests {
         )
     }
 
+    fn log_contains(app: &Arc<App>, needle: &str) -> bool {
+        app.state()["log"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry["text"].as_str().unwrap_or("").contains(needle))
+            })
+            .unwrap_or(false)
+    }
+
     fn launch_payload(id: &str, place: &str) -> Map<String, Value> {
         let mut map = Map::new();
         map.insert("id".into(), Value::from(id));
@@ -1097,7 +1108,7 @@ mod tests {
         let id = add_account(&app);
         let result = app.action("launch", &launch_payload(&id, "https://www.roblox.com/games/920587237/Adopt-Me")).unwrap();
         assert_eq!(result["ok"], true, "{result}");
-        wait_for(|| !app.state()["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty());
+        wait_for(|| log_contains(&app, "launched via direct"));
         // Direct is the default: a protocol handler that points at the old
         // bootstrapper would close the other clients.
         let args = starter.direct_args.lock().unwrap().clone();
@@ -1123,7 +1134,7 @@ mod tests {
             .insert("launch_mode".into(), Value::from("protocol"));
         let id = add_account(&app);
         app.action("launch", &launch_payload(&id, "920587237")).unwrap();
-        wait_for(|| !app.state()["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty());
+        wait_for(|| log_contains(&app, "launched via protocol"));
         let urls = starter.protocol_urls.lock().unwrap().clone();
         assert_eq!(urls.len(), 1);
         assert!(urls[0].starts_with("roblox-player:1+launchmode:play+gameinfo:ticket-1"));
