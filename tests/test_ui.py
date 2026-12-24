@@ -18,6 +18,19 @@ COOKIE_NEW = "_|WARNING:-DO-NOT-SHARE-THIS.--ui-new_abcdefghijklmnopqrstuvwxyz98
 USER = {"id": 123, "name": "builderman", "displayName": "Builderman"}
 
 
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
+
+
 class FakeCrypto:
     use_dpapi = True
     init_error = ""
@@ -80,7 +93,7 @@ class UiIntegrationTests(unittest.TestCase):
         except Exception:  # noqa: S110
             pass
         self.config_patch.stop()
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     def add_account(self, label="Account", cookie=COOKIE_OLD):
         outcome = self.app.save_account_from_dialog("add", None, cookie, None, label)

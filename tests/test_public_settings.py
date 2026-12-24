@@ -1,9 +1,24 @@
+import gc
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from ram_app.core import DEFAULT_SETTINGS, AccountStore
+
+
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
 
 
 class PublicSettingsTests(unittest.TestCase):
@@ -13,7 +28,7 @@ class PublicSettingsTests(unittest.TestCase):
         self.store = AccountStore(self.root, object())
 
     def tearDown(self):
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     def test_public_defaults_are_safe_and_complete(self):
         settings = self.store.load_settings()

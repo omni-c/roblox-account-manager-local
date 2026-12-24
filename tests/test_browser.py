@@ -1,7 +1,9 @@
 import base64
+import gc
 import json
 import tempfile
 import threading
+import time
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -12,6 +14,19 @@ from ram_app.browser_login import BrowserLoginManager
 from ram_app.core import SimpleCrypto
 
 COOKIE = "_|WARNING:-DO-NOT-SHARE-THIS.--browser-cookie_abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
 
 
 class PageWatchdogTests(unittest.TestCase):
@@ -104,7 +119,7 @@ class BrowserManagerTests(unittest.TestCase):
 
     def tearDown(self):
         self.manager.cancel()
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     @mock.patch("ram_app.browser_login.subprocess.Popen")
     def test_frozen_command_reinvokes_exe_with_helper_dispatch(self, popen):

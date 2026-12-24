@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -50,6 +51,19 @@ from ram_app.window_manager import (
     plan_layout,
     write_client_settings,
 )
+
+
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
 
 
 class FakeCrypto:
@@ -672,7 +686,7 @@ class WindowsPageSmokeTests(unittest.TestCase):
         except Exception:  # noqa: S110
             pass
         self.config_patch.stop()
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     def test_windows_page_builds_and_settings_round_trip(self):
         app = self.app

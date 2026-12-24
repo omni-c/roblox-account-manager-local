@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -40,6 +41,19 @@ class FakeCrypto:
         return bool(stored) and not stored.startswith("dpapi:")
 
 
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
+
+
 @unittest.skipUnless(os.environ.get("DISPLAY") or sys.platform.startswith("win"), "Tk smoke tests cần display/Xvfb")
 class PublicUiTests(unittest.TestCase):
     def setUp(self):
@@ -72,7 +86,7 @@ class PublicUiTests(unittest.TestCase):
         except Exception:  # noqa: S110
             pass
         self.config_patch.stop()
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     def test_language_change_preserves_drafts_and_updates_dynamic_labels(self):
         self.app.search_var.set("draft-search")

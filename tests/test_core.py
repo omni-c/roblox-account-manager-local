@@ -1,9 +1,11 @@
 # Thread harness intentionally captures unexpected failures for test reporting.
 # ruff: noqa: BLE001
 import base64
+import gc
 import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -59,6 +61,19 @@ def http(status=200, headers=None, body=b"", error=""):
 
 def json_http(value, status=200, headers=None):
     return http(status, headers, json.dumps(value).encode("utf-8"))
+
+
+def _cleanup_temp_dir(temp) -> None:
+    # Windows may keep just-closed app/Tk files briefly locked; retry cleanup.
+    for attempt in range(15):
+        try:
+            temp.cleanup()
+            return
+        except OSError:
+            if attempt == 14:
+                raise
+            gc.collect()
+            time.sleep(0.2)
 
 
 class FakeCrypto:
@@ -187,7 +202,7 @@ class StorageTests(unittest.TestCase):
         self.store = AccountStore(self.root, FakeCrypto())
 
     def tearDown(self):
-        self.temp.cleanup()
+        _cleanup_temp_dir(self.temp)
 
     def test_atomic_save_backup_and_legacy_migration(self):
         acc = {"id": "a", "cookie_enc": "b64:" + base64.b64encode(COOKIE_OLD.encode()).decode()}
