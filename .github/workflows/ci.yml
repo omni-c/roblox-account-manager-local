@@ -32,7 +32,14 @@ jobs:
             exit 1
           }
       - name: Complete test suite
-        run: python -m unittest discover -s tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $log = Join-Path $env:RUNNER_TEMP "unittest.log"
+          python -m unittest discover -s tests *> $log
+          $code = $LASTEXITCODE
+          Get-Content $log -Tail 60 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { exit $code }
       - name: Secret-pattern sanity check
         shell: pwsh
         run: |
