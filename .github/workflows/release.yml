@@ -65,18 +65,26 @@ jobs:
       - name: Verify the built executable
         shell: pwsh
         run: |
-          $exe = "dist\RobloxAccountManager.exe"
+          $exe = "dist\RobloxAccountManager\RobloxAccountManager.exe"
           if (-not (Test-Path $exe)) { throw "PyInstaller did not produce $exe" }
           $size = (Get-Item $exe).Length
           if ($size -lt 5MB) { throw "EXE is suspiciously small ($size bytes)" }
-          # The onefile build has no console; a clean --version exit plus a
-          # plausible size proves the packaged entry point runs.
-          $proc = Start-Process -FilePath $exe -ArgumentList "--version" -Wait -PassThru
+          # Regression gate for the Tcl startup crash: pyi_rth_tkinter needs
+          # _tcl_data/_tk_data inside _internal or startup dies immediately.
+          foreach ($needed in "_tcl_data", "_tk_data") {
+            $dataDir = Join-Path "dist\RobloxAccountManager\_internal" $needed
+            if (-not (Test-Path $dataDir)) { throw "Bundled Tcl/Tk data missing: $dataDir" }
+          }
+          # The bundle has no console; probe with a timeout so a startup
+          # error dialog can never hang the job.
+          $proc = Start-Process -FilePath $exe -ArgumentList "--version" -PassThru
+          if (-not $proc.WaitForExit(30000)) { $proc.Kill(); throw "EXE --version timed out (startup dialog?)" }
           Write-Host "EXE --version exit=$($proc.ExitCode) size=$size"
           if ($proc.ExitCode -ne 0) { throw "Built EXE --version exited $($proc.ExitCode)" }
           # Regression gate for the frozen-build idna loss: every HTTPS
           # request needs the idna codec http.client loads at runtime.
-          $check = Start-Process -FilePath $exe -ArgumentList "--self-check" -Wait -PassThru
+          $check = Start-Process -FilePath $exe -ArgumentList "--self-check" -PassThru
+          if (-not $check.WaitForExit(30000)) { $check.Kill(); throw "EXE --self-check timed out (startup dialog?)" }
           Write-Host "EXE --self-check exit=$($check.ExitCode)"
           if ($check.ExitCode -ne 0) { throw "Built EXE --self-check exited $($check.ExitCode)" }
 
@@ -96,11 +104,11 @@ jobs:
         run: |
           $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
           New-Item -ItemType Directory -Force dist\release | Out-Null
-          Copy-Item dist\RobloxAccountManager.exe dist\release\
+          Copy-Item -Recurse dist\RobloxAccountManager\* dist\release\
           Copy-Item README.md, README.vi.md, CHANGELOG.md, VERIFICATION.md, CORE_NOTES.md, SECURITY.md, RELEASE_NOTES.md dist\release\
           Compress-Archive -Path dist\release\* -DestinationPath "dist\RAM-$version-windows-x64.zip" -Force
-          $hash = (Get-FileHash .\dist\RobloxAccountManager.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  RobloxAccountManager.exe" | Set-Content -Path "dist\RAM-$version-windows-x64.exe.sha256" -Encoding ascii
+          $hash = (Get-FileHash .\dist\RAM-$version-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  RAM-$version-windows-x64.zip" | Set-Content -Path "dist\RAM-$version-windows-x64.zip.sha256" -Encoding ascii
           git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD
           New-Item -ItemType Directory -Force dist\ram-core | Out-Null
           Copy-Item rust\target\release\ram-core.exe dist\ram-core\
@@ -116,10 +124,9 @@ jobs:
         with:
           name: ram-windows-build
           path: |
-            dist/RobloxAccountManager.exe
             dist/RAM-*-windows-x64.zip
             dist/RAM-*-source.zip
-            dist/RAM-*-windows-x64.exe.sha256
+            dist/RAM-*-windows-x64.zip.sha256
             dist/ram-core-*-windows-x64.zip
             dist/ram-core-*-windows-x64.exe.sha256
           if-no-files-found: warn
@@ -133,8 +140,7 @@ jobs:
           $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
           $tag = "v$version"
           $assets = @(
-            "dist\RobloxAccountManager.exe",
-            "dist\RAM-$version-windows-x64.exe.sha256",
+            "dist\RAM-$version-windows-x64.zip.sha256",
             "dist\RAM-$version-windows-x64.zip",
             "dist\RAM-$version-source.zip",
             "dist\ram-core-$version-windows-x64.zip",

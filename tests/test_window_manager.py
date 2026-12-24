@@ -611,6 +611,19 @@ class TransportRobustnessTests(unittest.TestCase):
         main = (Path(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
         self.assertIn("import encodings.idna", main)
 
+    def test_spec_is_onedir_with_explicit_tcl_tk_data(self):
+        # Regression guard for the onefile startup crash ("Tcl data directory
+        # ..._tcl_data not found" in pyi_rth_tkinter): onedir keeps _internal
+        # beside the EXE, and Tcl/Tk data is bundled explicitly.
+        spec = (Path(__file__).resolve().parent.parent
+                / "RobloxAccountManager.spec").read_text(encoding="utf-8")
+        self.assertIn("exclude_binaries=True", spec)
+        self.assertIn("COLLECT(", spec)
+        self.assertIn("_tcl_data", spec)
+        self.assertIn("_tk_data", spec)
+        main = (Path(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
+        self.assertIn("tk.Tcl()", main)  # --self-check probes a real Tcl interpreter
+
     def test_lookup_error_maps_to_clean_transport_failure(self):
         class BrokenOpener:
             def open(self, *_args, **_kwargs):

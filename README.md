@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.3
+# Roblox Account Manager (RAM) v1.2.4
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.2.3, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.2.4, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.2.3
+## What is included in v1.2.4
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -59,7 +59,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 
 ## Install and first run
 
-**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.2.3 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.2.4 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
@@ -67,7 +67,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.2.3.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.2.4.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -114,12 +114,12 @@ python main.py --version
 python main.py
 ```
 
-To build the Windows onefile executable, run `build_exe.bat`. It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
+To build the Windows executable (onedir folder: EXE + `_internal`), run `build_exe.bat`. It installs the pinned requirements, removes stale `build`/`dist` outputs, runs compile/Ruff/all tests/the source version check, and then invokes the reviewed `RobloxAccountManager.spec`. The spec collects WebView2, Python.NET/clr_loader, and EdgeChromium assets; do not replace it with a bare PyInstaller command. A successful build still requires exact-artifact and real Windows/Roblox verification before release.
 
 Expected version:
 
 ```text
-1.2.3
+1.2.4
 ```
 
 On Linux with a virtual display, the local source checks are:

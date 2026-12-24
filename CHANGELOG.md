@@ -2,8 +2,18 @@
 
 ## Publication boundary
 
-- **v1.2.3 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.2.4 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.4 — 2026-12-24
+
+### Fixed
+
+- **Startup crash in the packaged EXE** (`pyi_rth_tkinter`: `Tcl data directory "..._MEIxxxxx\_tcl_data" not found`): the onefile build extracted to `%TEMP%` at launch and could lose its Tcl/Tk data to antivirus or temp cleanup. The build is now **onedir** (EXE + `_internal/` folder, nothing extracted at startup), Tcl/Tk data (`_tcl_data`/`_tk_data`) and `tcl86t.dll`/`tk86t.dll` are bundled explicitly in the spec, and the release workflow fails fast unless `_internal\_tcl_data` and `_internal\_tk_data` exist and the EXE passes `--version`/`--self-check` under a timeout guard (a startup error dialog can no longer hang or slip through). `--self-check` also probes a real Tcl interpreter and Pillow now.
+
+### Changed
+
+- Release layout: the Python app ships as `RAM-<ver>-windows-x64.zip` containing the onedir folder (run `RobloxAccountManager.exe` from the extracted folder and keep `_internal/` beside it) instead of a bare onefile EXE; the `.sha256` sidecar now hashes the zip. `build_exe.bat` echoes the new paths.
 
 ## v1.2.3 — 2026-12-24
 

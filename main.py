@@ -47,7 +47,27 @@ def main(argv: list[str] | None = None) -> int:
         from ram_app.core import transport_self_check
         ok, detail = transport_self_check()
         print(f"self-check: {detail}")
-        return 0 if ok else 1
+        if not ok:
+            return 1
+        # Tcl/Tk data must be bundled; a missing _tcl_data kills startup in
+        # pyi_rth_tkinter before this code runs on broken builds, and this
+        # probe catches interpreter-level Tcl failures on good ones.
+        try:
+            interp = tk.Tcl()
+            interp.eval("set _ram_selfcheck 1")
+            print("self-check: Tcl interpreter OK")
+        except Exception as exc:
+            print(f"self-check: Tcl interpreter FAILED: {exc}")
+            return 1
+        try:
+            from PIL import Image
+            Image.new("RGB", (1, 1))
+            print("self-check: Pillow OK")
+        except Exception as exc:
+            print(f"self-check: Pillow FAILED: {exc}")
+            return 1
+        print("self-check: all probes passed")
+        return 0
 
     # Không bao giờ cho phép fallback plaintext trong frozen build.
     allow_insecure = bool(args.allow_insecure_dev and not getattr(sys, "frozen", False))
