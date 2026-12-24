@@ -39,7 +39,12 @@ jobs:
           python -m unittest discover -s tests *> $log
           $code = $LASTEXITCODE
           Get-Content $log -Tail 60 | ForEach-Object { Write-Host $_ }
-          if ($code -ne 0) { exit $code }
+          if ($code -ne 0) {
+            Get-Content $log -Tail 60 | ForEach-Object {
+              Write-Host "::error title=RAM unittest::($($_ -replace '%', '%25'))"
+            }
+            exit $code
+          }
       - name: Secret-pattern sanity check
         shell: pwsh
         run: |
