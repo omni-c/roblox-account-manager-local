@@ -79,6 +79,15 @@ EN = {
     "Testing Singapore route...": "Testing Singapore route...",
     "Enter your Singapore proxy URL first, or turn the route off.": "Enter your Singapore proxy URL first, or turn the route off.",
     "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.",
+    "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.": "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.",
+    "Route mode": "Route mode",
+    "My own proxy URL below": "My own proxy URL below",
+    "Auto — built-in Singapore list (always updated)": "Auto — built-in Singapore list (always updated)",
+    "Finding the fastest Singapore proxy...": "Finding the fastest Singapore proxy...",
+    "Searching for a Singapore proxy...": "Searching for a Singapore proxy...",
+    "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.",
+    "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}",
+    "Singapore route error. Open Settings, then Test route.": "Singapore route error. Open Settings, then Test route.",
 }
 
 VI = {
@@ -214,6 +223,15 @@ VI = {
     "Testing Singapore route...": "Đang kiểm tra đường Singapore...",
     "Enter your Singapore proxy URL first, or turn the route off.": "Hãy nhập URL proxy Singapore trước, hoặc tắt đường mạng này.",
     "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM không có máy chủ Singapore riêng: hãy dán proxy/VPS Singapore CỦA BẠN. Khi BẬT, cửa sổ đăng nhập WebView2 và mọi lần kiểm tra API/lấy ticket đều đi qua proxy đó; riêng game client Roblox vẫn kết nối trực tiếp. Mật khẩu proxy chỉ lưu trong settings.json trên máy này — đừng chia sẻ, và chỉ dùng proxy bạn tin cậy.",
+    "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.": "Chỉ dùng tính năng này nếu bạn đang ở Việt Nam và bị Roblox chặn IP, hoặc ISP của bạn chặn trang roblox.com. Đừng dùng để đổi quốc gia/vùng tài khoản hay vượt xác minh tuổi.",
+    "Route mode": "Chế độ đường mạng",
+    "My own proxy URL below": "Proxy của tôi (nhập ở ô dưới)",
+    "Auto — built-in Singapore list (always updated)": "Tự động — danh sách Singapore tích hợp (luôn cập nhật)",
+    "Finding the fastest Singapore proxy...": "Đang tìm proxy Singapore nhanh nhất...",
+    "Searching for a Singapore proxy...": "Đang tìm proxy Singapore...",
+    "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "Đường Singapore đang TẮT. Chỉ bật nếu bạn ở Việt Nam và bị Roblox chặn IP.",
+    "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "Đường mạng: proxy Singapore qua {proxy} — thoát {ip} ({country}), {ms} ms, cập nhật {time}",
+    "Singapore route error. Open Settings, then Test route.": "Lỗi đường Singapore. Hãy mở Settings rồi bấm Kiểm tra đường mạng.",
 }
 
 JA = {
@@ -277,6 +295,15 @@ JA = {
     "Testing Singapore route...": "シンガポール経路をテスト中...",
     "Enter your Singapore proxy URL first, or turn the route off.": "先にシンガポール プロキシ URL を入力するか、経路をオフにしてください。",
     "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 自体にはシンガポール サーバーがありません。あなたのシンガポール プロキシ/VPS を貼り付けてください。オンにすると、WebView2 ログイン ウィンドウとすべての API チェック/起動チケットがそれを経由します。Roblox ゲーム クライアント自体は直接接続します。プロキシ パスワードはこの PC の settings.json にのみ保存されます。共有せず、信頼できるプロキシのみ使用してください。",
+    "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.": "フィーチャーは、ベトナムにお住まいで Roblox に IP をブロックされている場合、または ISP が roblox.com をブロックしている場合にのみ使用してください。アカウントの国/地域の変更や年齢確認の回避には使用しないでください。",
+    "Route mode": "経路モード",
+    "My own proxy URL below": "自分のプロキシ URL（下に入力）",
+    "Auto — built-in Singapore list (always updated)": "自動 — 組み込みシンガポール リスト（常時更新）",
+    "Finding the fastest Singapore proxy...": "最速のシンガポール プロキシを検索中...",
+    "Searching for a Singapore proxy...": "シンガポール プロキシを検索中...",
+    "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "シンガポール経路はオフです。ベトナムにお住まいで Roblox に IP をブロックされている場合にのみオンにしてください。",
+    "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "ネットワーク経路: シンガポール プロキシ経由 {proxy} — 送出先 {ip} ({country}), {ms} ms, 更新 {time}",
+    "Singapore route error. Open Settings, then Test route.": "シンガポール経路エラー。設定を開いて「経路をテスト」を実行してください。",
 }
 
 KO = {
@@ -333,6 +360,15 @@ KO = {
     "Testing Singapore route...": "싱가포르 경로 테스트 중...",
     "Enter your Singapore proxy URL first, or turn the route off.": "먼저 싱가포르 프록시 URL을 입력하거나 경로를 끄세요.",
     "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 자체에는 싱가포르 서버가 없습니다. 본인의 싱가포르 프록시/VPS를 붙여넣으세요. 켜면 WebView2 로그인 창과 모든 API 검사/실행 티켓이 그 프록시를 거칩니다. Roblox 게임 클라이언트 자체는 직접 연결됩니다. 프록시 비밀번호는 이 PC의 settings.json에만 저장됩니다. 공유하지 말고 신뢰하는 프록시만 사용하세요.",
+    "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.": "이 기능은 베트남에 거주하며 Roblox에 IP가 차단되었거나 ISP가 roblox.com을 차단하는 경우에만 사용하세요. 계정 국가/지역 변경이나 연령 인증 우회에는 사용하지 마세요.",
+    "Route mode": "경로 모드",
+    "My own proxy URL below": "내 프록시 URL (아래 입력)",
+    "Auto — built-in Singapore list (always updated)": "자동 — 내장 싱가포르 목록 (항상 업데이트)",
+    "Finding the fastest Singapore proxy...": "가장 빠른 싱가포르 프록시 찾는 중...",
+    "Searching for a Singapore proxy...": "싱가포르 프록시 검색 중...",
+    "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "싱가포르 경로가 껓져 있습니다. 베트남에 거주하며 Roblox에 IP가 차단된 경우에만 켜세요.",
+    "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "네트워크 경로: 싱가포르 프록시 {proxy} 경유 — 출구 {ip} ({country}), {ms} ms, 업데이트 {time}",
+    "Singapore route error. Open Settings, then Test route.": "싱가포르 경로 오류. 설정을 열고 경로 테스트를 실행하세요.",
 }
 
 ZH = {
@@ -384,6 +420,15 @@ ZH = {
     "Testing Singapore route...": "正在测试新加坡路由...",
     "Enter your Singapore proxy URL first, or turn the route off.": "请先填写新加坡代理 URL，或关闭该路由。",
     "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 没有自己的新加坡服务器：请粘贴你自己的新加坡代理/VPS。开启后，WebView2 登录窗口和所有 API 检查/启动票据都会经过该代理；Roblox 游戏客户端本身仍直接连接。代理密码仅保存在本机 settings.json 中——切勿分享，且只使用可信的代理。",
+    "Only use this if you are in Vietnam and Roblox blocks your IP, or your ISP blocks roblox.com. Do not use it to change your account country/region or bypass age verification.": "仅当你身在越南且被 Roblox 屏蔽 IP、或你的 ISP 屏蔽 roblox.com 时才使用此功能。不要用它来更改账户国家/地区或绕过年龄验证。",
+    "Route mode": "路由模式",
+    "My own proxy URL below": "我自己的代理 URL（在下方填写）",
+    "Auto — built-in Singapore list (always updated)": "自动 — 内置新加坂列表（持续更新）",
+    "Finding the fastest Singapore proxy...": "正在寻找最快的新加坂代理...",
+    "Searching for a Singapore proxy...": "正在搜索新加坂代理...",
+    "Singapore route is OFF. Only turn it on if you are in Vietnam and Roblox blocks your IP.": "新加坂路由已关闭。仅当你身在越南且被 Roblox 屏蔽 IP 时才开启。",
+    "Network route: Singapore proxy via {proxy} — exit {ip} ({country}), {ms} ms, updated {time}": "网络路由：经新加坂代理 {proxy} — 出口 {ip} ({country})，{ms} ms，更新于 {time}",
+    "Singapore route error. Open Settings, then Test route.": "新加坂路由错误。请打开设置，然后测试路由。",
 }
 
 # Additional labels introduced by the public customization/settings dialog.

@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -88,6 +88,9 @@ DEFAULT_SETTINGS = {
     # local bridge to this proxy. The Roblox game client is unaffected.
     "sg_route_enabled": False,
     "sg_proxy_url": "",
+    # custom: use sg_proxy_url. auto: built-in discovery of the fastest live
+    # Singapore proxy from public lists, refreshed in the background.
+    "sg_route_mode": "custom",
     "theme": "midnight",
     "sidebar_visible": True,
     "animations": True,
@@ -550,8 +553,11 @@ class AccountStore:
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
         settings["sg_route_enabled"] = _as_bool(settings.get("sg_route_enabled", False), False)
         settings["sg_proxy_url"] = clean_proxy_url(settings.get("sg_proxy_url", ""))
-        if not settings["sg_proxy_url"]:
-            # A missing/invalid proxy must never half-enable the route.
+        if settings.get("sg_route_mode") not in {"custom", "auto"}:
+            settings["sg_route_mode"] = "custom"
+        if settings["sg_route_mode"] == "custom" and not settings["sg_proxy_url"]:
+            # A missing/invalid proxy must never half-enable the custom route.
+            # (Auto mode needs no stored URL: it discovers one instead.)
             settings["sg_route_enabled"] = False
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)

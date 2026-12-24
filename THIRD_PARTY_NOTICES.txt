@@ -1,4 +1,4 @@
-Roblox Account Manager v1.3.0 — Third-party notices
+Roblox Account Manager v1.3.1 — Third-party notices
 
 The application itself is GPL-3.0; see LICENSE. The onefile build contains
 code and/or binaries from the following projects. Their license texts are in

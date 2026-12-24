@@ -406,6 +406,7 @@ class RouteBehaviourTests(unittest.TestCase):
         self.assertEqual(result.country_code, "SG")
         self.assertEqual(result.exit_ip, "203.0.113.7")
         self.assertEqual(result.roblox_status, 200)
+        self.assertGreaterEqual(result.latency_ms, 0)
         self.assertIn("Singapore route OK", result.message)
 
     def test_route_test_dead_proxy_fails_closed_and_redacts(self):
@@ -528,6 +529,149 @@ class BrowserRouteEnvTests(unittest.TestCase):
             self.assertEqual(env[ROUTE_ENV_VAR],
                              "http://user:topsecret@127.0.0.1:3128")
             manager.cancel()
+
+
+class AutoDiscoveryTests(unittest.TestCase):
+    def _patch_discovery(self, fetch_texts, alive_all=True, countries=None,
+                         measure=None, route_result=None):
+        import ram_app.network_route as nr
+
+        def fake_fetch(url, timeout=12.0):
+            for marker, text in fetch_texts:
+                if marker in url:
+                    return text
+            return ""
+
+        def fake_alive(candidates, deadline, workers=48):
+            return list(candidates) if alive_all else []
+
+        def fake_geo(ips, timeout=12.0):
+            if countries is None:
+                return {ip: "SG" for ip in ips}
+            return countries
+
+        patches = [
+            mock.patch.object(nr, "_fetch_proxy_list", fake_fetch),
+            mock.patch.object(nr, "_filter_alive", fake_alive),
+            mock.patch.object(nr, "_geolocate_country_codes", fake_geo),
+        ]
+        if measure is not None:
+            patches.append(mock.patch.object(nr, "_measure_tunnel", measure))
+        if route_result is not None:
+            patches.append(mock.patch.object(
+                nr, "test_proxy_route", return_value=route_result))
+        return patches
+
+    def test_discovery_picks_fastest_singapore_candidate(self):
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, target_host="www.roblox.com", target_port=443,
+                    timeout=4.0):
+            return 0.05 if parsed.port == 18080 else 0.30
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="Singapore route OK")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n"),
+             ("http.txt", "203.0.113.1:18080\n198.51.100.9:8080\n")],
+            measure=measure, route_result=route_result)
+        progress = []
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            discovered = nr.discover_singapore_proxy(progress=progress.append)
+        self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+        self.assertEqual(discovered.latency_ms, 50)
+        self.assertEqual(discovered.country_code, "SG")
+        self.assertTrue(any("Singapore" in message for message in progress))
+
+    def test_discovery_without_singapore_exit_fails_safely(self):
+        import ram_app.network_route as nr
+
+        patches = self._patch_discovery(
+            [("socks5.txt", "198.51.100.9:1080\n")],
+            countries={"198.51.100.9": "US"})
+        with patches[0], patches[1], patches[2], \
+                self.assertRaises(Exception) as caught:
+            nr.discover_singapore_proxy()
+        self.assertIn("No Singapore exit", str(caught.exception))
+
+    def test_discovery_without_lists_fails_safely(self):
+        import ram_app.network_route as nr
+
+        patches = self._patch_discovery([("socks5.txt", "")])
+        with patches[0], patches[1], patches[2], \
+                self.assertRaises(Exception) as caught:
+            nr.discover_singapore_proxy()
+        self.assertIn("proxy list", str(caught.exception))
+
+    def test_candidate_parsing_dedupes_and_skips_credentials(self):
+        from ram_app.network_route import _parse_proxy_candidates
+
+        text = ("203.0.113.1:1080\n203.0.113.1:1080\n"
+                "http://203.0.113.2:8080\nuser:pass@203.0.113.3:1080\n"
+                "# comment\nnot a proxy\n")
+        candidates = _parse_proxy_candidates(text, "socks5")
+        self.assertEqual(
+            [(c.scheme, c.port) for c in candidates],
+            [("socks5", 1080), ("http", 8080)])
+
+
+class SgCacheTests(unittest.TestCase):
+    def test_cache_round_trip_and_freshness(self):
+        from ram_app.network_route import (
+            DiscoveredProxy,
+            load_sg_cache,
+            save_sg_cache,
+            sg_cache_is_fresh,
+            sg_cache_needs_refresh,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sg-route-cache.json"
+            self.assertIsNone(load_sg_cache(path))
+            discovered = DiscoveredProxy(
+                url="socks5://203.0.113.1:1080", latency_ms=42,
+                exit_ip="203.0.113.1", country_code="SG", checked_at=1000.0)
+            save_sg_cache(path, discovered)
+            loaded = load_sg_cache(path)
+            self.assertEqual(loaded["url"], "socks5://203.0.113.1:1080")
+            self.assertEqual(loaded["latency_ms"], 42)
+            self.assertTrue(sg_cache_is_fresh(loaded, now=1000.0 + 60))
+            self.assertFalse(sg_cache_needs_refresh(loaded, now=1000.0 + 60))
+            self.assertFalse(sg_cache_is_fresh(loaded, now=1000.0 + 31 * 60))
+            self.assertTrue(sg_cache_needs_refresh(loaded, now=1000.0 + 46 * 60))
+            path.write_text("{ not json", encoding="utf-8")
+            self.assertIsNone(load_sg_cache(path))
+
+
+class SgModeSettingsTests(unittest.TestCase):
+    def test_auto_mode_stays_enabled_without_stored_url(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = AccountStore(root, SimpleCrypto())
+            (root / "settings.json").write_text(json.dumps({
+                "sg_route_enabled": True,
+                "sg_route_mode": "auto",
+                "sg_proxy_url": "",
+            }), encoding="utf-8")
+            settings = store.load_settings()
+            self.assertTrue(settings["sg_route_enabled"])
+            self.assertEqual(settings["sg_route_mode"], "auto")
+
+    def test_invalid_mode_falls_back_to_custom_and_disables_without_url(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = AccountStore(root, SimpleCrypto())
+            (root / "settings.json").write_text(json.dumps({
+                "sg_route_enabled": True,
+                "sg_route_mode": "carrier-pigeon",
+                "sg_proxy_url": "",
+            }), encoding="utf-8")
+            settings = store.load_settings()
+            self.assertEqual(settings["sg_route_mode"], "custom")
+            self.assertFalse(settings["sg_route_enabled"])
 
 
 if __name__ == "__main__":

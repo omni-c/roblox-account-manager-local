@@ -2,8 +2,20 @@
 
 ## Publication boundary
 
-- **v1.3.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.1 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.1 — 2026-12-24
+
+### Added
+
+- **Auto mode for the Singapore route ("always updated", Settings → Route mode → Auto).** Instead of pasting a proxy by hand, RAM now discovers one itself: it downloads public proxy lists, probes candidates, keeps only exits geolocation-confirmed as Singapore, measures CONNECT latency to roblox.com, verifies the winner's exit, then caches it on disk (`sg-route-cache.json`), revalidates it in the background, refreshes it when stale, and swaps automatically when it dies — so the WebView2 login always rides the fastest live Singapore exit found ("siêu mượt" without a system VPN). Custom mode from v1.3.0 is unchanged.
+- **Live route status under the WebView2 login dialog.** The login dialog now shows the current route directly below its controls and keeps it updated while open: proxy (password-redacted), exit IP/country, latency in ms, and the last-updated time (or OFF/searching/error states). In Auto mode with no fresh proxy cached, opening Web login first finds the fastest proxy and reports progress in the dialog instead of opening a direct window.
+- **Clear intended-use notice.** Settings, the login dialog, README and release notes now state plainly: only enable this feature if you are in Vietnam and Roblox/your ISP blocks your IP or roblox.com; it is not for changing account country/region or bypassing age verification. (`sg_route_mode` setting; new UI strings ship in all five languages.)
+
+### Changed
+
+- Route tests now also report measured latency (ms); while a route is active, WebView2 certificate errors fail closed instead of pywebview's default allow, so an untrusted upstream proxy cannot MITM the proxied login page.
 
 ## v1.3.0 — 2026-12-24
 

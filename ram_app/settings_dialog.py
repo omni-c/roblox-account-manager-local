@@ -31,6 +31,11 @@ MODE_LABELS = {
     "direct": "direct — RobloxPlayerBeta.exe",
 }
 MODE_VALUES = {label: mode for mode, label in MODE_LABELS.items()}
+SG_MODE_LABELS = {
+    "custom": "My own proxy URL below",
+    "auto": "Auto — built-in Singapore list (always updated)",
+}
+SG_MODE_VALUES = {label: mode for mode, label in SG_MODE_LABELS.items()}
 
 
 class SettingsDialog(Dialog):
@@ -169,15 +174,32 @@ class SettingsDialog(Dialog):
         ).pack(fill="x", pady=(0, 10))
 
         self._section("Network route — Singapore proxy")
+        self.label(
+            "Only use this if you are in Vietnam and Roblox blocks your IP, "
+            "or your ISP blocks roblox.com. Do not use it to change your "
+            "account country/region or bypass age verification.",
+        ).pack(fill="x", pady=(0, 6))
         self.sg_route_var = tk.BooleanVar(value=bool(settings.get("sg_route_enabled", False)))
         ttk.Checkbutton(
             form,
             text="Route Roblox Web login and API checks through my Singapore proxy",
             variable=self.sg_route_var,
         ).pack(anchor="w", pady=(2, 4))
+        self.label("Route mode").pack(fill="x")
+        self.sg_mode_var = tk.StringVar(
+            value=SG_MODE_LABELS.get(
+                settings.get("sg_route_mode", "custom"), SG_MODE_LABELS["custom"]),
+        )
+        self.sg_mode_box = ttk.Combobox(
+            form, textvariable=self.sg_mode_var, state="readonly",
+            values=tuple(SG_MODE_LABELS.values()), width=44,
+        )
+        self.sg_mode_box.pack(anchor="w", pady=(3, 6))
+        self.sg_mode_box.bind("<<ComboboxSelected>>", self._sync_sg_mode_controls)
         self.label("Singapore proxy URL (http://host:port or socks5://user:pass@host:port)").pack(fill="x")
         self.sg_proxy_var = tk.StringVar(value=settings.get("sg_proxy_url", ""))
-        self.entry(self.sg_proxy_var, show="•").pack(fill="x", pady=(3, 4))
+        self.sg_proxy_entry = self.entry(self.sg_proxy_var, show="•")
+        self.sg_proxy_entry.pack(fill="x", pady=(3, 4))
         self.label(
             "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. "
             "When ON, the WebView2 login window and every API check/launch ticket go "
@@ -200,6 +222,7 @@ class SettingsDialog(Dialog):
         self.sg_test_label._ram_i18n_skip = True  # exit IP/country are raw data
         self.sg_test_label.pack(side="left", fill="x", expand=True, padx=(8, 0))
         self._sg_test_busy = False
+        self._sync_sg_mode_controls()
 
         self._section("Advanced")
         self.multi_var = tk.BooleanVar(value=bool(settings.get("multi_instance", True)))
@@ -281,8 +304,30 @@ class SettingsDialog(Dialog):
                 parent=self,
             )
 
+    def _sync_sg_mode_controls(self, _event=None) -> None:
+        mode = SG_MODE_VALUES.get(self.sg_mode_var.get(), "custom")
+        try:
+            self.sg_proxy_entry.configure(
+                state="disabled" if mode == "auto" else "normal")
+        except tk.TclError:
+            pass
+
     def _test_sg_route(self) -> None:
         if self._sg_test_busy:
+            return
+        if SG_MODE_VALUES.get(self.sg_mode_var.get(), "custom") == "auto":
+            ensure = getattr(self.app, "ensure_sg_route_async", None)
+            if ensure is None:
+                self.sg_test_var.set(safe_exception(
+                    RuntimeError("Auto route is unavailable in this app build.")))
+                self.sg_test_label.configure(fg=self.colors["red"])
+                return
+            self._sg_test_busy = True
+            self.sg_test_btn.configure(state="disabled")
+            self.sg_test_var.set(self.tr("Finding the fastest Singapore proxy..."))
+            self.sg_test_label.configure(fg=self.colors["muted"])
+            # force=True: "luôn cập nhật" — bỏ qua cache, dò mới ngay bây giờ.
+            ensure(self._show_sg_route_test, force=True)
             return
         try:
             proxy_url = parse_proxy_url(self.sg_proxy_var.get()).url
@@ -366,7 +411,14 @@ class SettingsDialog(Dialog):
                     "Invalid proxy URL", safe_exception(exc), parent=self,
                 )
                 return
-        if self.sg_route_var.get() and not sg_proxy_url:
+        sg_mode = SG_MODE_VALUES.get(self.sg_mode_var.get(), "custom")
+        if sg_mode not in SG_MODE_LABELS:
+            messagebox.showerror(
+                "Invalid settings", "Choose a network route mode from the list.",
+                parent=self,
+            )
+            return
+        if self.sg_route_var.get() and sg_mode == "custom" and not sg_proxy_url:
             messagebox.showerror(
                 "Invalid settings",
                 "Enter your Singapore proxy URL first, or turn the route off.",
@@ -405,8 +457,10 @@ class SettingsDialog(Dialog):
             "apply_773_fix": self.fix773_var.get(),
             "check_on_startup": self.startup_var.get(),
             "session_maintenance": self.maintenance_var.get(),
-            "sg_route_enabled": bool(self.sg_route_var.get() and sg_proxy_url),
+            "sg_route_enabled": bool(
+                self.sg_route_var.get() and (sg_mode == "auto" or sg_proxy_url)),
             "sg_proxy_url": sg_proxy_url,
+            "sg_route_mode": sg_mode,
             "sidebar_visible": self.sidebar_var.get(),
             "animations": self.animations_var.get(),
             "theme": theme,

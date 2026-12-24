@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import tkinter as tk
+from datetime import datetime
 from tkinter import messagebox, ttk
 
 from .core import (
@@ -243,6 +244,12 @@ class WebLoginDialog(Dialog):
                 f"({redact_proxy_url(app.settings.get('sg_proxy_url', ''))}) "
                 "for this WebView window and API checks."
             )
+        if app.settings.get("sg_route_enabled"):
+            info += (
+                "\n• Only use the Singapore route if you are in Vietnam and "
+                "Roblox blocks your IP address; it is not for switching your "
+                "account country/region or bypassing age verification."
+            )
         self.label(info, True).pack(fill="x", pady=6)
         self.label("Alias / display label (optional)").pack(fill="x", pady=(8, 0))
         self.alias_var = tk.StringVar(value=(account or {}).get("label", ""))
@@ -254,6 +261,17 @@ class WebLoginDialog(Dialog):
         )
         self.result_label._ram_i18n_skip = True  # raw errors/account data stay verbatim
         self.track_wrap(self.result_label).pack(fill="x", pady=10)
+        # Live Singapore-route status, always visible under the WebView2
+        # login controls and refreshed while this dialog is open.
+        self.route_var = tk.StringVar(value="")
+        self.route_label = tk.Label(
+            self.body, textvariable=self.route_var, bg=self.colors["bg"],
+            fg=self.colors["muted"], justify="left", anchor="w",
+            font=("Segoe UI", 8),
+        )
+        self.route_label._ram_i18n_skip = True  # values (IP/ms/time) are raw data
+        self.track_wrap(self.route_label).pack(fill="x", pady=(0, 10))
+        self._refresh_route_status()
         footer = self.footer
         self.manual_btn = self.button(footer, "Use cookie manually", self._manual, "ghost", True)
         self.manual_btn.pack(side="left")
@@ -276,7 +294,80 @@ class WebLoginDialog(Dialog):
         self.result_label.configure(fg=self.colors.get(color, self.colors["muted"]))
         self.localize()
 
+    def _refresh_route_status(self) -> None:
+        """Cập nhật dòng trạng thái route Singapore ngay dưới hộp login."""
+        getter = getattr(self.app, "sg_route_status", None)
+        if not callable(getter):
+            return
+        try:
+            status = getter()
+        except Exception:
+            return
+        if not status.get("enabled"):
+            text = self.tr(
+                "Singapore route is OFF. Only turn it on if you are in "
+                "Vietnam and Roblox blocks your IP.")
+            color = "muted"
+        elif status.get("state") == "searching":
+            text = self.tr("Searching for a Singapore proxy...")
+            color = "amber"
+        elif status.get("state") == "ready" and status.get("proxy_url"):
+            updated = float(status.get("updated_at", 0) or 0)
+            when = (datetime.fromtimestamp(updated).strftime("%H:%M:%S")
+                    if updated > 0 else "--:--:--")
+            text = self.tr(
+                "Network route: Singapore proxy via {proxy} — exit {ip} "
+                "({country}), {ms} ms, updated {time}",
+                proxy=redact_proxy_url(status.get("proxy_url", "")),
+                ip=status.get("exit_ip") or "?",
+                country=status.get("country_code") or "SG",
+                ms=int(status.get("latency_ms", 0) or 0),
+                time=when,
+            )
+            color = "green"
+        elif status.get("state") == "error":
+            text = self.tr(
+                "Singapore route error. Open Settings, then Test route.")
+            color = "red"
+        else:
+            text = self.tr("Searching for a Singapore proxy...")
+            color = "amber"
+        if self.route_var.get() != text:
+            self.route_var.set(text)
+            try:
+                self.route_label.configure(fg=self.colors.get(color, self.colors["muted"]))
+            except tk.TclError:
+                pass
+
     def _open(self) -> None:
+        if self.busy:
+            return
+        needs = getattr(self.app, "sg_route_needs_discovery", None)
+        ensure = getattr(self.app, "ensure_sg_route_async", None)
+        if callable(needs) and callable(ensure) and needs():
+            # Auto mode chưa có proxy đủ mới: dò đường nhanh nhất trước khi
+            # mở WebView, trạng thái hiển thị ngay dưới hộp này.
+            self.busy = True
+            self.open_btn.configure(state="disabled")
+            self._set_result(self.tr("Finding the fastest Singapore proxy..."), "muted")
+            self._refresh_route_status()
+            ensure(self._open_after_route)
+            return
+        self._open_browser()
+
+    def _open_after_route(self, ok: bool, message: str) -> None:
+        if self.closed or not self.exists():
+            return
+        self.busy = False
+        self.open_btn.configure(state="normal")
+        self._refresh_route_status()
+        if ok:
+            self._open_browser()
+        else:
+            self._set_result(
+                message or self.tr("Web login did not return a cookie."), "red")
+
+    def _open_browser(self) -> None:
         if self.busy:
             return
         try:
@@ -285,6 +376,7 @@ class WebLoginDialog(Dialog):
             self.busy = True
             self.open_btn.configure(state="disabled")
             self._set_result(self.tr("Opening WebView2... Complete login and 2FA in the new window."), "muted")
+            self._refresh_route_status()
             self._poll_job = self.app.after(100, self._poll)
         except Exception as exc:
             self._set_result(safe_exception(exc), "red")
@@ -293,6 +385,7 @@ class WebLoginDialog(Dialog):
         self._poll_job = None
         if self.closed or not self.exists() or not self.owns_browser:
             return
+        self._refresh_route_status()
         result = self.app.browser.poll()
         if result is None:
             # Local result-file polling only; Roblox validation keeps its own backoff.

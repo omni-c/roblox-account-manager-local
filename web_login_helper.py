@@ -239,6 +239,23 @@ def _install_edgechromium_proxy_args(proxy_arg: str) -> bool:
 
         patched_init._ram_proxy_patched = True  # type: ignore[attr-defined]
         edge.EdgeChrome.__init__ = patched_init
+
+        # Fail closed on certificate errors while proxied: pywebview's
+        # default handler AlwaysAllow would let an untrusted upstream proxy
+        # MITM the login page. Cancel instead (best-effort enum lookup).
+        cancel_action = getattr(
+            edge, "CoreWebView2ServerCertificateErrorAction", None)
+        if cancel_action is not None:
+            cancel_value = getattr(cancel_action, "Cancel", None)
+
+            def _reject_certificate(self, _sender, args):
+                if cancel_value is not None:
+                    try:
+                        args.set_Action(cancel_value)
+                    except Exception:  # noqa: S110
+                        pass
+
+            edge.EdgeChrome.on_certificate_error = _reject_certificate
         return True
     except Exception:
         return False
