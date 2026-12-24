@@ -222,6 +222,15 @@ impl ExeFinder for FakeExe {
     }
 }
 
+/// Pretends Roblox is not installed at all.
+pub struct MissingExe;
+
+impl ExeFinder for MissingExe {
+    fn find(&self, _custom: &str) -> Result<PathBuf, String> {
+        Err("RobloxPlayerBeta.exe was not found. Select its path in Settings.".into())
+    }
+}
+
 /// A transport that answers from a script, so the ticket exchange (CSRF retry,
 /// fallback shape, locked/rate-limited handling) is tested without a network.
 pub struct ScriptedTransport {

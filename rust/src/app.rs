@@ -921,6 +921,22 @@ mod tests {
         )
     }
 
+    fn app_with_launcher_exe(
+        api: FakeApi,
+        tickets: Arc<FakeTickets>,
+        starter: Arc<FakeStarter>,
+        exe: Arc<dyn crate::launch::ExeFinder>,
+    ) -> Arc<App> {
+        let store = Store::new(scratch_dir("launch"), Box::new(crate::testing::dev_crypto()));
+        let launcher = Arc::new(Launcher::new(tickets, starter, exe));
+        App::new(
+            store,
+            Arc::new(api),
+            Arc::new(FakeSessions::default()),
+            Some(launcher),
+        )
+    }
+
     fn launch_payload(id: &str, place: &str) -> Map<String, Value> {
         let mut map = Map::new();
         map.insert("id".into(), Value::from(id));
@@ -1074,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launcher_is_advertised_and_used() {
+    fn a_launcher_is_advertised_and_starts_the_client_directly() {
         let starter = Arc::new(FakeStarter::default());
         let app = app_with_launcher(FakeApi::valid(), FakeTickets::ok("ticket-1"), Arc::clone(&starter));
         assert_eq!(app.state()["caps"]["launch"], true);
@@ -1082,15 +1098,63 @@ mod tests {
         let result = app.action("launch", &launch_payload(&id, "https://www.roblox.com/games/920587237/Adopt-Me")).unwrap();
         assert_eq!(result["ok"], true, "{result}");
         wait_for(|| !app.state()["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty());
+        // Direct is the default: a protocol handler that points at the old
+        // bootstrapper would close the other clients.
+        let args = starter.direct_args.lock().unwrap().clone();
+        assert_eq!(args.len(), 1, "the client is started directly");
+        assert_eq!(&args[0][..3], &["--app".to_string(), "-t".to_string(), "ticket-1".to_string()]);
+        assert!(args[0][4].starts_with("https://www.roblox.com/Game/PlaceLauncher.ashx?"));
+        assert!(args[0][4].contains("placeId=920587237"));
+        assert!(starter.protocol_urls.lock().unwrap().is_empty());
+        assert_eq!(app.state()["accounts"][0]["last_pid"], 4321);
+        assert!(app.state()["log"].as_array().unwrap().iter().any(|entry| {
+            entry["text"].as_str().unwrap_or("").contains("launched via direct")
+        }));
+    }
+
+    #[test]
+    fn the_protocol_is_used_when_it_is_asked_for() {
+        let starter = Arc::new(FakeStarter::default());
+        let app = app_with_launcher(FakeApi::valid(), FakeTickets::ok("ticket-1"), Arc::clone(&starter));
+        app.inner
+            .lock()
+            .unwrap()
+            .settings
+            .insert("launch_mode".into(), Value::from("protocol"));
+        let id = add_account(&app);
+        app.action("launch", &launch_payload(&id, "920587237")).unwrap();
+        wait_for(|| !app.state()["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty());
         let urls = starter.protocol_urls.lock().unwrap().clone();
         assert_eq!(urls.len(), 1);
         assert!(urls[0].starts_with("roblox-player:1+launchmode:play+gameinfo:ticket-1"));
         // The join URL is escaped as one `placelauncherurl:` value.
         assert!(urls[0].contains("placelauncherurl:https%3A%2F%2Fwww.roblox.com"));
         assert!(urls[0].contains("placeId%3D920587237"));
+        assert_eq!(app.state()["accounts"][0]["last_pid"], 0, "a shell launch has no pid");
+        assert!(starter.direct_args.lock().unwrap().is_empty());
         assert!(app.state()["log"].as_array().unwrap().iter().any(|entry| {
             entry["text"].as_str().unwrap_or("").contains("launched via protocol")
         }));
+    }
+
+    #[test]
+    fn auto_still_launches_through_the_protocol_when_no_client_is_installed() {
+        // `auto` prefers direct, but a missing executable is not fatal there: the
+        // shell can still open the link.
+        let starter = Arc::new(FakeStarter::default());
+        let app = app_with_launcher_exe(
+            FakeApi::valid(),
+            FakeTickets::ok("ticket-1"),
+            Arc::clone(&starter),
+            Arc::new(crate::testing::MissingExe),
+        );
+        let id = add_account(&app);
+        app.action("launch", &launch_payload(&id, "12345")).unwrap();
+        wait_for(|| starter.protocol_urls.lock().unwrap().len() == 1);
+        assert!(starter.protocol_urls.lock().unwrap()[0].contains("placeId%3D12345"));
+        assert!(starter.direct_args.lock().unwrap().is_empty());
+        let state = app.state();
+        assert_eq!(state["accounts"][0]["last_launch"].as_str().unwrap_or("").is_empty(), false);
     }
 
     #[test]
