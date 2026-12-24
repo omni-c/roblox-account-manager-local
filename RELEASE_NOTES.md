@@ -1,30 +1,26 @@
-# RAM v1.4.0 — Singapore route, rebuilt for speed: seconds to connect, pages that actually load
+# RAM v1.4.1 — Fix: Auto Singapore discovery no longer rejects every proxy on slow networks
 
 > **Only use the Singapore route feature if you are in Vietnam and Roblox blocks your IP address, or your ISP blocks roblox.com.** It is not for changing your account's country/region or bypassing age verification. RAM has no Singapore server of its own.
 
-v1.4.0 is a full upgrade of the Auto Singapore route after reports that finding a proxy was slow and that some discovered proxies accepted the connection but could not load the Roblox login page:
+v1.4.1 is a focused fix release for the v1.4.0 Auto discovery overhaul:
 
-- **Seconds, not minutes, to connect.** Proxy lists download in parallel, candidates are scanned in fast 240-proxy rounds that stop at the first working round, and finalists are verified concurrently. Discovery starts in the background at app launch, and the login dialog shows live per-stage progress underneath (loading lists → probing → measuring roblox.com speed → verifying).
-- **Only proxies that can really load Roblox win.** Candidates are now ranked by an actual roblox.com download through the tunnel (TLS + real GETs), and any finalist whose real GET is slower than 6 seconds is rejected — the "half-dead" public proxies that CONNECT quickly but then crawl or stall mid-page no longer get picked.
-- **Verified pool + instant failover.** The winner and up to three verified backups are cached; startup and refreshes race the whole pool in parallel and switch to a backup immediately when the current exit dies, instead of rescanning from scratch.
-- **Self-healing WebView2.** The login dialog now shows whether the Roblox page is loading/loaded/stalled, and the WebView automatically reloads up to three times if a slow upstream stalls the first load — no more silently blank login windows.
-- Custom mode from v1.3.0 (paste your own proxy) is unchanged; the route is still OFF by default, certificate errors fail closed while proxied, and a dead route stays a clean transport failure — never a false "Session expired".
+- **Discovery accepts slow-but-working proxies again.** v1.4.0 measured each candidate with two keep-alive GETs and hard-rejected any finalist whose real roblox.com GET took over 6 seconds. On real-world Vietnamese connections to public Singapore proxies that rejected *everything* ("Singapore proxies were found but none stayed up through roblox.com"), even though the same proxies worked — slowly — in v1.3.1. Verification now uses a single browser-like GET and **ranks** candidates by real download time instead of rejecting slow ones: the fastest working exit wins, slower verified exits stay in the pool as fallbacks, and timeouts are back to generous values (10 s verify, 60 s overall).
+- **The login dialog now updates live while searching.** Progress refreshes every 300 ms with the current discovery stage, the stale cached proxy is no longer shown as if active during a search, and opening Web login revalidates the cached pool first whenever the last check is over 10 minutes old — so you no longer open WebView2 against a possibly-dead cached exit.
+- Everything else from v1.4.0 stays: staged parallel discovery, verified pool failover, WebView2 page-load watchdog with automatic reloads, fail-closed certificate errors while proxied, and a dead route remaining a clean transport failure — never a false "Session expired".
 
 Assets:
 
-- `RAM-1.4.0-windows-x64.zip` — the Python/Tk app as an onedir folder. **Extract the zip and run `RobloxAccountManager.exe` from the extracted folder. Keep the `_internal/` folder next to the EXE; do not move the EXE out on its own.**
-- `ram-core-1.4.0-windows-x64.zip` — the Rust core binary plus its bundled web UI (`webui/`). Run `ram-core.exe` from the unzipped folder.
-- `RAM-1.4.0-source.zip` — source archive of this exact tag (Python + Rust).
-- `RAM-1.4.0-windows-x64.zip.sha256` / `ram-core-1.4.0-windows-x64.exe.sha256` — SHA-256 sidecars. Verify the download before running: `Get-FileHash .\RAM-1.4.0-windows-x64.zip -Algorithm SHA256` and compare.
+- `RAM-1.4.1-windows-x64.zip` — the Python/Tk app as an onedir folder. **Extract the zip and run `RobloxAccountManager.exe` from the extracted folder. Keep the `_internal/` folder next to the EXE; do not move the EXE out on its own.**
+- `ram-core-1.4.1-windows-x64.zip` — the Rust core binary plus its bundled web UI (`webui/`). Run `ram-core.exe` from the unzipped folder.
+- `RAM-1.4.1-source.zip` — source archive of this exact tag (Python + Rust).
+- `RAM-1.4.1-windows-x64.zip.sha256` / `ram-core-1.4.1-windows-x64.exe.sha256` — SHA-256 sidecars. Verify the download before running: `Get-FileHash .\RAM-1.4.1-windows-x64.zip -Algorithm SHA256` and compare.
 
-## Giới thiệu v1.4.0
+## Giới thiệu v1.4.1
 
 > **Chỉ sử dụng tính năng đường Singapore nếu bạn đang ở Việt Nam và bị Roblox chặn IP, hoặc ISP của bạn chặn trang roblox.com.** Tính năng này không dùng để đổi quốc gia/vùng tài khoản hay vượt xác minh tuổi. RAM không có máy chủ Singapore riêng.
 
-Bản 1.4.0 nâng cấp toàn diện đường Singapore chế độ Tự động sau khi có phản hồi rằng dò proxy quá lâu và một số proxy dò được nhận kết nối nhưng không tải nổi trang đăng nhập Roblox:
+Bản 1.4.1 là bản sửa tập trung cho đợt nâng cấp dò proxy ở 1.4.0:
 
-- **Kết nối trong vài giây thay vì vài phút.** Danh sách proxy được tải song song, ứng viên được quét theo đợt 240 proxy nhanh và dừng ngay ở đợt đầu tiên thành công, các ứng viên cuối được xác minh song song. Việc dò bắt đầu ở nền ngay khi mở ứng dụng, và hộp đăng nhập hiển thị tiến trình trực tiếp theo từng bước ngay bên dưới (tải danh sách → dò ứng viên → đo tốc độ tới roblox.com → xác minh).
-- **Chỉ proxy tải thật được Roblox mới thắng.** Ứng viên giờ được xếp hạng bằng lượt tải roblox.com thật qua tunnel (TLS + GET thật), và ứng viên cuối nào có GET thật chậm quá 6 giây sẽ bị loại — những proxy public “sống nửa vời” CONNECT nhanh nhưng tải ì ạch/rớt giữa chừng không còn được chọn nữa.
-- **Pool dự phòng đã xác minh + tự đổi tức thì.** Đường thắng và tối đa ba đường dự phòng đã xác minh được cache lại; lúc khởi động và làm mới, RAM đua kiểm tra cả pool song song và chuyển ngay sang đường dự phòng khi đường hiện tại chết, thay vì dò lại từ đầu.
-- **WebView2 tự phục hồi.** Hộp đăng nhập giờ hiện trạng thái trang Roblox (đang tải/đã tải/bị kẹt), và WebView sẽ tự tải lại tối đa ba lần nếu đường lên chậm làm trang kẹt lần đầu — không còn cửa sổ đăng nhập trống im lặng.
-- Chế độ tự nhập proxy từ 1.3.0 không thay đổi; route vẫn mặc định TẮT, lỗi chứng chỉ bị chặn khi đi qua proxy, và route chết vẫn là lỗi transport sạch — không bao giờ thành “Session expired” giả.
+- **Dò proxy chấp nhận lại cả proxy chậm-nhưng-dùng-được.** Bản 1.4.0 đo mỗi ứng viên bằng hai GET trên cùng một kết nối và loại cứng mọi ứng viên có GET thật tới roblox.com quá 6 giây. Trên mạng Việt Nam thật qua proxy Singapore public, cách này loại **hết mọi ứng viên** ("Singapore proxies were found but none stayed up through roblox.com"), dù các proxy đó vẫn dùng được — chậm — như ở bản 1.3.1. Việc xác minh giờ dùng một GET duy nhất kiểu trình duyệt và **xếp hạng** ứng viên theo thời gian tải thật thay vì loại bỏ ứng viên chậm: đường ra dùng được nhanh nhất thắng, các đường chậm hơn đã xác minh vẫn ở lại pool để dự phòng, timeout nới lại rộng rãi (xác minh 10 giây, tổng thể 60 giây).
+- **Hộp đăng nhập cập nhật trực tiếp trong lúc dò.** Tiến trình làm mới mỗi 300 ms kèm bước đang chạy, proxy cache cũ không còn bị hiển thị như đang hiệu lực trong lúc tìm mới, và mở Web login sẽ đua kiểm tra lại pool cache trước nếu lần kiểm tra cuối đã quá 10 phút — không còn mở WebView2 bằng proxy cache có thể đã chết.
+- Mọi thứ còn lại của 1.4.0 giữ nguyên: dò theo đợt song song, pool dự phòng tự đổi, watchdog tải trang WebView2 với tự tải lại, lỗi chứng chỉ bị chặn khi qua proxy, và route chết vẫn là lỗi transport sạch — không bao giờ thành “Session expired” giả.

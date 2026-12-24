@@ -1,14 +1,14 @@
-# Verification — v1.4.0 current source candidate (2026-12-24)
+# Verification — v1.4.1 current source candidate (2026-12-24)
 
 ## Status and publication boundary
 
-This document describes the **current `1.4.0` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
+This document describes the **current `1.4.1` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
 
 The source package contains exactly **53 reviewed files** and no EXE. Any separately supplied executable is an unsigned candidate tied only to its own exact SHA-256 and delivery guide.
 
 ## Current working-source evidence
 
-The v1.4.0 working source passed compilation, Ruff, **259 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.4.0` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
+The v1.4.1 working source passed compilation, Ruff, **259 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.4.1` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
 
 Exact duration and log paths are retained in external delivery evidence. Hash-specific clean-ZIP replay, static-packaging replay, recursive EXE inspection, and delivered-copy checks are **not asserted inside this source file**: editing this document changes the ZIP bytes, so those results belong in a separate guide tied to the final SHA-256 values.
 
@@ -37,7 +37,7 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.4.0
+1.4.1
 ```
 
 ## What the 259 tests cover
@@ -53,7 +53,7 @@ The expected version output is:
 - Public defaults and explicit maintenance opt-in preservation; an inert timer while opted out; due-account selection; queued-launch opt-out; worker-generation ordering; and validated-cookie save-before-ticket ordering.
 - Five-language fallback, dynamic labels, dialog titles, account-data/raw-diagnostic preservation, and details-draft preservation across language switches.
 - Singapore route: proxy URL parsing/redaction, loopback bridge CONNECT/absolute-form tunnels against fake SOCKS5 and HTTP-CONNECT upstreams (including auth), route-test exit reporting, dead-route transport-failure classification (never expiry), settings sanitisation, and helper proxy delivery via environment instead of argv.
-- Singapore auto-discovery v2: candidate parsing/deduplication, injected-fake staged discovery picking the fastest geolocation-confirmed SG exit by real roblox.com GET time, rejection of slow-GET finalists, second-chunk fall-through, safe failures with no SG/no lists, verified-pool cache round-trip (including legacy cache files) and pool racing, WebView page-load watchdog reload/stalled behaviour, route-mode settings sanitisation, and measured route-test latency.
+- Singapore auto-discovery v2: candidate parsing/deduplication, injected-fake staged discovery picking the fastest geolocation-confirmed SG exit by real roblox.com GET time, rank-by-real-GET (slow-but-working finalists accepted and ranked, never hard-rejected), second-chunk fall-through, safe failures with no SG/no lists, verified-pool cache round-trip (including legacy cache files) and pool racing, WebView page-load watchdog reload/stalled behaviour, route-mode settings sanitisation, and measured route-test latency.
 - Theme validation/registration/reload behavior, presentation settings, PNG path/dimension checks, valid image import, and truncated-image rejection with broken-copy removal.
 
 These are synthetic fake-HTTP/fake-launcher/fake-window/Tk tests. They do not contact a real account or prove live Roblox behavior.
@@ -63,7 +63,7 @@ These are synthetic fake-HTTP/fake-launcher/fake-window/Tk tests. They do not co
 - Source/docs/CI/build text is reviewed while generated outputs are excluded. No private key, AWS access-key pattern, real-looking cookie value, local account-data file, forbidden artifact, or symlink may be present. Test credentials must be explicitly synthetic.
 - Production review checks for `eval`/`exec`, `shell=True`, disabled TLS verification, and Python theme evaluation. Reviewed subprocess calls must use fixed argument arrays without a shell.
 - Static local import-closure review must reach all local application/helper modules. `RobloxAccountManager.spec` explicitly includes i18n/customization/settings modules and collects WebView2, Python.NET/clr_loader, and EdgeChromium assets. Static review is not EXE archive inspection.
-- `build_exe.bat` and CI require version `1.4.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
+- `build_exe.bat` and CI require version `1.4.1`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
 - Recursive PyInstaller archive inspection, exact notices/licenses comparison, PE/unsigned-status checks, and `--version` on the exact delivered EXE are separate artifact gates recorded externally.
 
 ## Verification limitations
@@ -74,7 +74,7 @@ No real cookie, Roblox request, refresh consent, native Windows test, live bench
 
 Redaction covers named fields and known opaque formats, not arbitrary unknown credentials in free prose. Review every Activity export manually before sharing. Never publish cookies, passwords, tokens, tickets, CSRF values, client assertions, `accounts.json`, backups, WebView profiles, or unredacted account-identifying images.
 
-## Required before calling v1.4.0 release-verified
+## Required before calling v1.4.1 release-verified
 
 1. On a clean Windows 10/11 x64 machine with Python 3.12 x64, rerun compilation, Ruff, all tests, and the exact version check; build from the reviewed clean source with `RobloxAccountManager.spec`/`build_exe.bat`.
 2. Record the exact executable's size and SHA-256; inspect its onefile archive for helper, maintenance, UI/core, i18n, theme, customization, EdgeChromium, Python.NET/clr_loader, and WebView2 assets. Run `--version` and helper dispatch on that exact hash and verify the delivered copy byte-for-byte.

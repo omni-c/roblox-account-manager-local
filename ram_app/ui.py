@@ -1329,12 +1329,17 @@ class App(tk.Tk):
         }
         if not enabled:
             return status
-        cache = getattr(self, "_sg_cache", None) or {}
-        status["exit_ip"] = str(cache.get("exit_ip", "") or "")
-        status["country_code"] = str(cache.get("country_code", "") or "")
-        status["latency_ms"] = int(cache.get("latency_ms", 0) or 0)
-        status["updated_at"] = float(cache.get("checked_at", 0) or 0)
         live = getattr(self, "_sg_status", {}) or {}
+        searching = bool(getattr(self, "_sg_discovery_running", False)) \
+            or live.get("state") == "searching"
+        if not searching:
+            # Chỉ trình bày cache khi nó là proxy đang hiệu lực thật; lúc đang
+            # dò lại, cache cũ chỉ là dữ kiện nội bộ, không phải trạng thái.
+            cache = getattr(self, "_sg_cache", None) or {}
+            status["exit_ip"] = str(cache.get("exit_ip", "") or "")
+            status["country_code"] = str(cache.get("country_code", "") or "")
+            status["latency_ms"] = int(cache.get("latency_ms", 0) or 0)
+            status["updated_at"] = float(cache.get("checked_at", 0) or 0)
         for key in ("state", "exit_ip", "country_code", "latency_ms", "updated_at",
                     "detail_stage", "detail_count"):
             if live.get(key):
@@ -1346,12 +1351,19 @@ class App(tk.Tk):
         return status
 
     def sg_route_needs_discovery(self) -> bool:
-        """True khi auto mode chưa có proxy đủ mới để mở WebView ngay."""
-        return bool(
-            self.settings.get("sg_route_enabled")
-            and self.settings.get("sg_route_mode") == "auto"
-            and not sg_cache_is_fresh(getattr(self, "_sg_cache", None))
-        )
+        """True khi auto mode chưa có proxy đủ mới để mở WebView ngay.
+
+        Ngoài độ tươi 30 phút, proxy chỉ được tin là validate trong vòng
+        10 phút gần nhất; cũ hơn thì hộp login chờ một vòng đua pool
+        (thường 1-2 giây) thay vì mở WebView bằng một proxy có thể đã chết."""
+        if not (self.settings.get("sg_route_enabled")
+                and self.settings.get("sg_route_mode") == "auto"):
+            return False
+        cache = getattr(self, "_sg_cache", None)
+        if not sg_cache_is_fresh(cache):
+            return True
+        checked_at = float(cache.get("checked_at", 0) or 0) if cache else 0
+        return checked_at > 0 and (time.time() - checked_at) > 10 * 60
 
     def webview_page_state(self) -> str:
         """Trạng thái tải trang WebView2 (loading/loaded/stalled hoặc "")."""
@@ -1398,10 +1410,15 @@ class App(tk.Tk):
                 active = self._active_proxy_url()
                 callback(bool(active), "" if active else "Singapore route is off.")
             return
-        if not force and sg_cache_is_fresh(self._sg_cache) and self._active_proxy_url():
-            if callback is not None:
-                callback(True, "Singapore proxy ready.")
-            return
+        if not force and sg_cache_is_fresh(self._sg_cache) \
+                and self._active_proxy_url():
+            checked_at = float((self._sg_cache or {}).get("checked_at", 0) or 0)
+            if checked_at and (time.time() - checked_at) <= 10 * 60:
+                if callback is not None:
+                    callback(True, "Singapore proxy ready.")
+                return
+            # Đã quá 10 phút kể từ lần validate cuối: rơi xuống worker để đua
+            # lại pool thay vì tin mù cache đang tươi.
         if self._sg_discovery_running:
             if callback is not None:
                 self._sg_pending_callbacks.append(callback)

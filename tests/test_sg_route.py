@@ -609,27 +609,21 @@ class AutoDiscoveryTests(unittest.TestCase):
             nr.discover_singapore_proxy()
         self.assertIn("proxy list", str(caught.exception))
 
-    def test_discovery_rejects_slow_get_and_picks_next(self):
+    def test_discovery_ranks_by_real_get_and_keeps_pool(self):
         import contextlib
 
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, timeout=6.0):
-            return 0.05 if parsed.port == 18080 else 0.30
+        def measure(parsed, timeout=8.0):
+            # 18080 is listed first, but its real GET is the slower one.
+            return 0.05 if parsed.port == 18081 else 0.30
 
-        def fake_route(url, timeout=8.0):
-            if url.endswith(":18080"):
-                # CONNECT/measure was fast, but the real roblox.com GET
-                # through this proxy is painfully slow: must be rejected.
-                return RouteTestResult(
-                    ok=True, exit_ip="203.0.113.1", country_code="SG",
-                    country="Singapore", roblox_status=200, latency_ms=9000,
-                    message="slow")
+        def fake_route(url, timeout=10.0):
             return RouteTestResult(
-                ok=True, exit_ip="203.0.113.2", country_code="SG",
-                country="Singapore", roblox_status=200, latency_ms=300,
-                message="fast enough")
+                ok=True, exit_ip="203.0.113.1", country_code="SG",
+                country="Singapore", roblox_status=200, latency_ms=100,
+                message="ok")
 
         patches = self._patch_discovery(
             [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
@@ -641,6 +635,40 @@ class AutoDiscoveryTests(unittest.TestCase):
                 stack.enter_context(patch)
             discovered = nr.discover_singapore_proxy()
         self.assertEqual(discovered.url, "socks5://203.0.113.2:18081")
+        self.assertEqual([entry.url for entry in discovered.pool],
+                         ["socks5://203.0.113.1:18080"])
+
+    def test_discovery_accepts_slow_but_working_proxy(self):
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=8.0):
+            return 9.0
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=9000,
+            message="slow but works")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n")],
+            measure=measure, route_result=route_result)
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            discovered = nr.discover_singapore_proxy()
+        # No hard latency ceiling: the only working candidate still wins.
+        self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+        self.assertEqual(discovered.latency_ms, 9000)
+
+    def test_read_http_head_parses_status_and_headers(self):
+        import io
+
+        import ram_app.network_route as nr
+
+        raw = io.BytesIO(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Test: yes\r\n\r\nhello")
+        status, headers = nr._read_http_head(raw)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["content-length"], "5")
+        self.assertEqual(headers["x-test"], "yes")
 
     def test_discovery_falls_through_to_second_chunk(self):
         import contextlib

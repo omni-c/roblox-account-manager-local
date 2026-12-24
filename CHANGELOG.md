@@ -2,8 +2,19 @@
 
 ## Publication boundary
 
-- **v1.4.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.1 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.1 — 2026-12-24
+
+### Fixed
+
+- **Auto discovery no longer rejects every proxy on slow real-world networks.** v1.4.0's hard 6-second GET ceiling plus a two-GET keep-alive measurement rejected all candidates for users whose reachable Singapore proxies are slow (healthy in local tests, all rejected on real VN connections: "none stayed up through roblox.com"). Verification now measures a single browser-like GET (CONNECT + TLS + homepage headers/first body bytes) and *ranks* finalists by that real time instead of rejecting slow ones — a slow-but-working exit still wins when nothing faster exists, and the verified pool keeps the runners-up. Verify timeout is back to 10 s and the overall discovery deadline is 60 s.
+- **Live, honest route status in the login dialog.** Discovery progress now refreshes every 300 ms while waiting (previously the line froze displaying the stale cached proxy), the stale cache is no longer presented as the active route while searching, and opening Web login revalidates the cached pool first whenever the last validation is over 10 minutes old — instead of opening WebView2 against a possibly-dead cached exit.
+
+### Changed
+
+- `test_proxy_route` now reports the real roblox.com latency even when the answer is an HTTP error status (e.g. a Cloudflare 403 still proves reachability).
 
 ## v1.4.0 — 2026-12-24
 

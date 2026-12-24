@@ -570,6 +570,7 @@ def test_proxy_route(proxy_url: str, timeout: float = 15.0,
             latency_ms = int((time.monotonic() - started) * 1000)
         except urllib.error.HTTPError as exc:
             roblox_status = int(exc.code)
+            latency_ms = int((time.monotonic() - started) * 1000)
         except Exception as exc:  # noqa: BLE001 - transport failure là kết quả kiểm tra
             notes.append(f"roblox.com transport failed ({exc.__class__.__name__})")
     finally:
@@ -636,16 +637,16 @@ _SG_CACHE_MAX_AGE_SECONDS = 30 * 60
 _SG_REFRESH_AGE_SECONDS = 45 * 60
 # Discovery v2: quét theo đợt, dừng ở đợt đầu tiên có người thắng; mỗi đợt đo
 # tải thật cho tối đa _SG_MEASURE_MAX ứng viên SG rồi xác minh song song
-# _SG_VERIFY_MAX ứng viên nhanh nhất. Giới hạn GET của người thắng được áp
-# dụng trên kết quả test_proxy_route (latency_ms) để loại proxy "sống nửa vời".
+# _SG_VERIFY_MAX ứng viên nhanh nhất. Không áp trần độ trễ cứng: ứng viên
+# chậm-nhưng-dùng-được vẫn được dùng khi không có lựa chọn nhanh hơn, chỉ
+# bị xếp hạng thấp hơn (mạng thật qua proxy public rất khác phòng lab).
 _SG_CANDIDATE_CAP = 1200
 _SG_DISCOVERY_CHUNK = 240
 _SG_MEASURE_MAX = 20
 _SG_VERIFY_MAX = 4
-_SG_GET_ACCEPT_MS = 6000
 _SG_FETCH_TIMEOUT = 8.0
-_SG_MEASURE_TIMEOUT = 6.0
-_SG_VERIFY_TIMEOUT = 8.0
+_SG_MEASURE_TIMEOUT = 8.0
+_SG_VERIFY_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -785,58 +786,16 @@ def _read_http_head(rfile) -> tuple[int, dict[str, str]]:
     return status, headers
 
 
-def _consume_http_body(rfile, status: int, headers: dict[str, str],
-                       cap: int = 65536) -> None:
-    """Đọc và bỏ toàn bộ body theo framing (chunked/Content-Length) để tái
-    dùng được kết nối cho request kế tiếp trong cùng tunnel."""
-    if status in (204, 304) or 100 <= status < 200:
-        return
+def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0) -> float | None:
+    """Đo giây để tải thật trang chủ roblox.com qua ứng viên trên MỘT tunnel:
+    CONNECT + TLS + GET / tới khi đọc xong headers và đoạn body đầu tiên.
 
-    def _discard(count: int) -> None:
-        remaining = count
-        while remaining > 0:
-            chunk = rfile.read(min(remaining, 65536))
-            if not chunk:
-                raise _UpstreamError("Upstream closed the tunnel mid-response.")
-            remaining -= len(chunk)
-
-    if "chunked" in headers.get("transfer-encoding", "").lower():
-        seen = 0
-        while True:
-            line = rfile.readline(1024)
-            if not line:
-                raise _UpstreamError("Upstream closed the tunnel mid-response.")
-            try:
-                size = int(line.split(b";", 1)[0].strip(), 16)
-            except ValueError as exc:
-                raise _UpstreamError(
-                    "Upstream sent a malformed chunked response.") from exc
-            if size == 0:
-                while True:
-                    trailer = rfile.readline(8192)
-                    if trailer in (b"", b"\r\n", b"\n"):
-                        break
-                return
-            _discard(size)
-            seen += size
-            if rfile.read(2) != b"\r\n":
-                raise _UpstreamError("Malformed chunk terminator from upstream.")
-            if seen > cap * 16:  # bảo vệ: body quá lớn cho một lần đo tải thật
-                raise _UpstreamError("Upstream response too large for a probe.")
-    length = headers.get("content-length", "")
-    if length.isdigit():
-        _discard(int(length))
-        return
-    raise _UpstreamError("Upstream response has no framing to reuse the tunnel.")
-
-
-def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 6.0) -> float | None:
-    """Đo giây để tải thật qua ứng viên: CONNECT + TLS + GET /robots.txt (đọc
-    hết body) + GET / tới khi nhận headers.
-
-    Proxy "sống nửa vời" — CONNECT nhanh nhưng tải ì ạch hoặc rớt giữa chừng
-    (nguyên nhân điển hình khiến WebView2 mở trang mãi không lên) — bị loại
-    tại đây. Trả None khi bất kỳ bước nào thất bại."""
+    Chỉ một GET duy nhất giống lần điều hướng đầu của trình duyệt — không
+    phụ thuộc keep-alive hay endpoint phụ nào (điều kiện mạng thật ở Việt
+    Nam qua proxy public làm các phép đo đa-request dễ gãy oan). Proxy "sống
+    nửa vời" (CONNECT nhanh nhưng tải ì ạch/rớt giữa chừng) cho thời gian đo
+    lớn hoặc None và bị xếp hạng thấp/loại ở vòng xác minh. Trả None khi
+    thất bại."""
     started = time.monotonic()
     sock = None
     rfile = None
@@ -850,23 +809,25 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 6.0) -> float | No
         sock = context.wrap_socket(sock, server_hostname="www.roblox.com")
         sock.settimeout(timeout)
         rfile = sock.makefile("rb")
-
-        def _request(path: str, consume: bool) -> float:
-            request = (
-                f"GET {path} HTTP/1.1\r\nHost: www.roblox.com\r\n"
-                f"User-Agent: {_USER_AGENT}\r\nAccept: */*\r\n\r\n"
-            )
-            sock.sendall(request.encode("utf-8", "ignore"))
-            status, headers = _read_http_head(rfile)
-            if not status:
-                raise _UpstreamError("Upstream sent no HTTP response.")
-            headers_done = time.monotonic() - started
-            if consume:
-                _consume_http_body(rfile, status, headers)
-            return headers_done
-
-        _request("/robots.txt", consume=True)
-        return _request("/", consume=False)
+        request = (
+            "GET / HTTP/1.1\r\nHost: www.roblox.com\r\n"
+            f"User-Agent: {_USER_AGENT}\r\nAccept: text/html\r\n\r\n"
+        )
+        sock.sendall(request.encode("utf-8", "ignore"))
+        status, _headers = _read_http_head(rfile)
+        if not status:
+            return None
+        # Chứng minh dữ liệu chảy thật sau headers bằng một lần đọc đầu
+        # (read1 chờ tối đa một recv của socket). Body về ngay lập tức như
+        # Content-Length: 0 vẫn tính là tới được vì headers đã về đầy đủ.
+        try:
+            if hasattr(rfile, "read1"):
+                rfile.read1(8192)
+            else:
+                rfile.read(8192)
+        except Exception:  # noqa: BLE001 - rớt ngay sau headers = proxy nửa vời
+            return None
+        return time.monotonic() - started
     except Exception:  # noqa: BLE001 - ứng viên không đạt thì loại ở vòng đo này
         return None
     finally:
@@ -876,6 +837,7 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 6.0) -> float | No
                     closable.close()
             except Exception:  # noqa: BLE001, S110 - đóng socket đo là best-effort
                 pass
+
 
 
 def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
@@ -972,8 +934,10 @@ def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
 def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                          ) -> list[DiscoveredProxy]:
     """Xác minh song song các ứng viên nhanh nhất: đường ra thật phải ở
-    Singapore và roblox.com phải trả lời đủ nhanh. Kết quả đã sắp xếp theo
-    độ trễ tăng dần (người thắng đầu tiên, còn lại là pool dự phòng)."""
+    Singapore và roblox.com phải trả lời được. Không loại ứng viên theo trần
+    độ trễ cứng — kết quả sắp xếp theo thời gian GET thật tăng dần (người
+    thắng đầu tiên, còn lại là pool dự phòng), nên proxy chậm vẫn thắng khi
+    đó là lựa chọn dùng được duy nhất."""
     verified: list[DiscoveredProxy] = []
     if not finalists:
         return verified
@@ -992,8 +956,6 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                 continue
             if not result.ok or result.country_code.upper() != "SG":
                 continue
-            if result.latency_ms and result.latency_ms > _SG_GET_ACCEPT_MS:
-                continue
             verified.append(DiscoveredProxy(
                 url=candidate.url,
                 latency_ms=int(elapsed * 1000) or result.latency_ms,
@@ -1005,7 +967,7 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
     return verified
 
 
-def discover_singapore_proxy(deadline_seconds: float = 40.0,
+def discover_singapore_proxy(deadline_seconds: float = 60.0,
                              progress=None) -> DiscoveredProxy:
     """Tìm proxy Singapore public còn sống và nhanh nhất tới roblox.com.
 

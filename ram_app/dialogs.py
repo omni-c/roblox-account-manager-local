@@ -254,6 +254,7 @@ class WebLoginDialog(Dialog):
         self.label("Alias / display label (optional)").pack(fill="x", pady=(8, 0))
         self.alias_var = tk.StringVar(value=(account or {}).get("label", ""))
         self.entry(self.alias_var).pack(fill="x", pady=(3, 8))
+        self._discovery_poll_job = None
         self.result_var = tk.StringVar(value=self.tr("The login window has not been opened."))
         self.result_label = tk.Label(
             self.body, textvariable=self.result_var, bg=self.colors["bg"],
@@ -368,6 +369,29 @@ class WebLoginDialog(Dialog):
             except tk.TclError:
                 pass
 
+    def _schedule_route_refresh(self) -> None:
+        """Lặp refresh dòng route trong lúc chờ dò/validate proxy."""
+        if getattr(self, "_discovery_poll_job", None) is not None:
+            return
+        self._discovery_poll_job = self.app.after(300, self._route_refresh_tick)
+
+    def _route_refresh_tick(self) -> None:
+        self._discovery_poll_job = None
+        if self.closed or not self.exists():
+            return
+        self._refresh_route_status()
+        if self.busy and not self.owns_browser:
+            self._schedule_route_refresh()
+
+    def _cancel_route_refresh(self) -> None:
+        job = getattr(self, "_discovery_poll_job", None)
+        if job is not None:
+            try:
+                self.app.after_cancel(job)
+            except tk.TclError:
+                pass
+            self._discovery_poll_job = None
+
     def _open(self) -> None:
         if self.busy:
             return
@@ -379,14 +403,16 @@ class WebLoginDialog(Dialog):
             self.busy = True
             self.open_btn.configure(state="disabled")
             self._set_result(self.tr("Finding the fastest Singapore proxy..."), "muted")
-            self._refresh_route_status()
             ensure(self._open_after_route)
+            self._refresh_route_status()
+            self._schedule_route_refresh()
             return
         self._open_browser()
 
     def _open_after_route(self, ok: bool, message: str) -> None:
         if self.closed or not self.exists():
             return
+        self._cancel_route_refresh()
         self.busy = False
         self.open_btn.configure(state="normal")
         self._refresh_route_status()
@@ -468,7 +494,7 @@ class WebLoginDialog(Dialog):
         self.closed = True
         # Tk after callbacks retain the dialog and its StringVars. Cancel them
         # explicitly so teardown cannot run Variable.__del__ after root destroy.
-        for attribute in ("_auto_open_job", "_poll_job"):
+        for attribute in ("_auto_open_job", "_poll_job", "_discovery_poll_job"):
             job = getattr(self, attribute)
             if job is not None:
                 try:
