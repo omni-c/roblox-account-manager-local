@@ -255,6 +255,7 @@ class WebLoginDialog(Dialog):
         self.alias_var = tk.StringVar(value=(account or {}).get("label", ""))
         self.entry(self.alias_var).pack(fill="x", pady=(3, 8))
         self._discovery_poll_job = None
+        self._sg_stalled_refreshed = False
         self.result_var = tk.StringVar(value=self.tr("The login window has not been opened."))
         self.result_label = tk.Label(
             self.body, textvariable=self.result_var, bg=self.colors["bg"],
@@ -345,6 +346,8 @@ class WebLoginDialog(Dialog):
                         page_state = str(page_getter() or "")
                     except Exception:
                         page_state = ""
+                if page_state != "stalled":
+                    self._sg_stalled_refreshed = False
                 if page_state == "loading":
                     text += " " + self.tr(
                         "Roblox is loading through the Singapore route...")
@@ -355,6 +358,16 @@ class WebLoginDialog(Dialog):
                 elif page_state == "stalled":
                     text += " " + self.tr(
                         "The page seems stuck and is reloading automatically...")
+                    if not self._sg_stalled_refreshed:
+                        # Trang kẹt hẳn: dò lại pool mới ở nền (bridge đổi
+                        # upstream tại chỗ, cửa sổ WebView không cần mở lại).
+                        self._sg_stalled_refreshed = True
+                        ensure = getattr(self.app, "ensure_sg_route_async", None)
+                        if callable(ensure):
+                            try:
+                                ensure(force=True)
+                            except Exception:  # noqa: S110 - làm mới nền là best-effort
+                                pass
         elif status.get("state") == "error":
             text = self.tr(
                 "Singapore route error. Open Settings, then Test route.")

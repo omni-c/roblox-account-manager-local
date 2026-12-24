@@ -67,6 +67,7 @@ from .i18n import localize_tree as localize_widget_tree
 from .network_route import (
     discover_singapore_proxy,
     ensure_bridge,
+    ensure_bridge_pool,
     first_reachable_proxy,
     load_sg_cache,
     redact_proxy_url,
@@ -1386,7 +1387,14 @@ class App(tk.Tk):
             return
         if proxy_url:
             try:
-                ensure_bridge(proxy_url)  # warm the loopback listener now
+                # Tự động: nạp cả pool dự phòng để bridge failover tại chỗ
+                # trong cùng cổng loopback; custom: một upstream duy nhất.
+                pool_urls = ([entry.url for entry in sg_cache_pool(self._sg_cache)]
+                             if self.settings.get("sg_route_mode") == "auto" else [])
+                if pool_urls:
+                    ensure_bridge_pool(pool_urls)
+                else:
+                    ensure_bridge(proxy_url)
             except Exception as exc:
                 self.log(f"Singapore route unavailable: {safe_exception(exc)}", "warning")
                 return
@@ -1541,7 +1549,11 @@ class App(tk.Tk):
             self.api.set_proxy_url(proxy_url)
             self.browser.set_proxy_url(proxy_url)
             try:
-                ensure_bridge(proxy_url)
+                pool_urls = [entry.url for entry in pool]
+                if pool_urls:
+                    ensure_bridge_pool(pool_urls)
+                else:
+                    ensure_bridge(proxy_url)
             except Exception:  # noqa: S110 - first request surfaces it cleanly
                 pass
             self._sg_status = {

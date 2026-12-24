@@ -16,6 +16,8 @@ from ram_app.network_route import (
     ProxyConfigError,
     _fetch_exit_info,
     clean_proxy_url,
+    ensure_bridge,
+    ensure_bridge_pool,
     parse_proxy_url,
     redact_proxy_url,
     stop_route_bridge,
@@ -383,6 +385,53 @@ class BridgeTunnelTests(unittest.TestCase):
             self.assertIn(b"502", response)
         finally:
             sock.close()
+
+
+    def test_bridge_fails_over_to_backup_upstream(self):
+        socks = _FakeSocks5().start()
+        self.upstreams.append(socks)
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        good_url = f"socks5://127.0.0.1:{socks.port}"
+        bridge = LocalBridgeProxy(
+            f"socks5://127.0.0.1:{dead_port}", [good_url]).start()
+        self.bridges.append(bridge)
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
+        try:
+            sock.sendall(
+                f"CONNECT 127.0.0.1:{self.origin.port} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.origin.port}\r\n\r\n".encode())
+            response = sock.recv(4096)
+            self.assertIn(b"200", response)
+            sock.sendall(b"GET /tun HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                         b"Connection: close\r\n\r\n")
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertIn(b"hello-origin", data)
+        finally:
+            sock.close()
+        self.assertEqual(bridge.parsed.url, good_url)
+
+    def test_ensure_bridge_keeps_stable_port_and_pool(self):
+        stop_route_bridge()
+        url_a = "socks5://127.0.0.1:1080"
+        url_b = "http://127.0.0.1:8080"
+        first = ensure_bridge(url_a)
+        port = first.port
+        pooled = ensure_bridge_pool([url_a, url_b])
+        self.assertIs(pooled, first)
+        self.assertEqual(pooled.port, port)
+        self.assertEqual(pooled.upstream_urls, (url_a, url_b))
+        # API-style ensure with the winner URL must not wipe the pool.
+        again = ensure_bridge(url_a)
+        self.assertEqual(again.upstream_urls, (url_a, url_b))
+        self.assertEqual(again.port, port)
 
 
 class RouteBehaviourTests(unittest.TestCase):

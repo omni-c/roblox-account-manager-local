@@ -38,6 +38,7 @@ ROUTE_ENV_VAR = "RAM_SG_PROXY_URL"
 _PROXY_SCHEMES = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
 _MAX_HEADER_BYTES = 65536
 _HANDSHAKE_TIMEOUT = 15.0
+_FAILOVER_TIMEOUT = 8.0
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -189,10 +190,11 @@ def _basic_auth(parsed: ParsedProxy) -> str:
     return f"Proxy-Authorization: Basic {token}\r\n"
 
 
-def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int):
+def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
+                      timeout: float = _HANDSHAKE_TIMEOUT):
     sock = socket.create_connection((parsed.host, parsed.port),
-                                    timeout=_HANDSHAKE_TIMEOUT)
-    sock.settimeout(_HANDSHAKE_TIMEOUT)
+                                    timeout=timeout)
+    sock.settimeout(timeout)
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
@@ -226,10 +228,11 @@ def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int):
         raise
 
 
-def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int):
+def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
+                        timeout: float = _HANDSHAKE_TIMEOUT):
     sock = socket.create_connection((parsed.host, parsed.port),
-                                    timeout=_HANDSHAKE_TIMEOUT)
-    sock.settimeout(_HANDSHAKE_TIMEOUT)
+                                    timeout=timeout)
+    sock.settimeout(timeout)
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     except OSError:
@@ -276,10 +279,11 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int)
         raise
 
 
-def _open_tunnel(parsed: ParsedProxy, target_host: str, target_port: int):
+def _open_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
+                   timeout: float = _HANDSHAKE_TIMEOUT):
     if parsed.is_socks:
-        return _open_socks5_tunnel(parsed, target_host, target_port)
-    return _open_http_tunnel(parsed, target_host, target_port)
+        return _open_socks5_tunnel(parsed, target_host, target_port, timeout=timeout)
+    return _open_http_tunnel(parsed, target_host, target_port, timeout=timeout)
 
 
 def _pump(source: socket.socket, destination: socket.socket, initial: bytes = b"") -> None:
@@ -327,11 +331,14 @@ def _parse_authority(authority: str) -> tuple[str, int] | None:
 class LocalBridgeProxy:
     """HTTP proxy thuần loopback ('CONNECT' + absolute-form) -> upstream Singapore."""
 
-    def __init__(self, proxy_url: str):
-        self.parsed = parse_proxy_url(proxy_url)
+    def __init__(self, proxy_url: str, fallback_urls=()):
+        self._upstreams: list[ParsedProxy] = []
+        self._upstreams_lock = threading.Lock()
+        self._preferred = 0
         self._server: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
+        self.set_upstreams([proxy_url, *fallback_urls])
 
     @property
     def port(self) -> int:
@@ -342,6 +349,68 @@ class LocalBridgeProxy:
     @property
     def local_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def parsed(self) -> ParsedProxy:
+        """Upstream đang được ưu tiên dùng cho kết nối mới."""
+        with self._upstreams_lock:
+            return self._upstreams[self._preferred]
+
+    @property
+    def upstream_urls(self) -> tuple[str, ...]:
+        with self._upstreams_lock:
+            return tuple(proxy.url for proxy in self._upstreams)
+
+    def set_upstreams(self, urls) -> None:
+        """Đặt lại danh sách upstream (winner trước, dự phòng sau) mà không
+        đổi cổng loopback — WebView2/API đang dùng cổng này không bị đứt
+        giữa chừng khi pool thay đổi."""
+        parsed_list: list[ParsedProxy] = []
+        seen: set[str] = set()
+        for url in urls:
+            cleaned = clean_proxy_url(url)
+            if not cleaned:
+                continue
+            parsed = parse_proxy_url(cleaned)
+            if parsed.url in seen:
+                continue
+            seen.add(parsed.url)
+            parsed_list.append(parsed)
+        if not parsed_list:
+            raise ProxyConfigError("Singapore proxy URL is empty or invalid.")
+        with self._upstreams_lock:
+            previous = (self._upstreams[self._preferred].url
+                        if self._upstreams else "")
+            self._upstreams = parsed_list
+            self._preferred = next(
+                (index for index, proxy in enumerate(parsed_list)
+                 if proxy.url == previous), 0)
+
+    def _open_with_failover(self, target_host: str, target_port: int):
+        """Mở tunnel tới đích qua upstream ưu tiên; lỗi thì lần lượt thử các
+        upstream dự phòng (upstream duy nhất được thử lại một lần cuối).
+        Thành công qua upstream nào thì ghi nhớ upstream đó cho lần sau."""
+        with self._upstreams_lock:
+            upstreams = list(self._upstreams)
+            preferred = self._preferred
+        order = [preferred] + [
+            index for index in range(len(upstreams)) if index != preferred]
+        if len(upstreams) == 1:
+            order.append(preferred)
+        last_error: Exception | None = None
+        for index in order:
+            try:
+                sock, leftover = _open_tunnel(
+                    upstreams[index], target_host, target_port,
+                    timeout=_FAILOVER_TIMEOUT)
+            except Exception as exc:  # noqa: BLE001 - thử upstream kế tiếp
+                last_error = exc
+                continue
+            with self._upstreams_lock:
+                self._preferred = index
+            return sock, leftover
+        raise _UpstreamError(
+            "All Singapore upstreams failed to open a tunnel.") from last_error
 
     def start(self) -> LocalBridgeProxy:
         if self._server is not None:
@@ -412,8 +481,8 @@ class LocalBridgeProxy:
                         b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
                     return
                 target_host, target_port = authority
-                upstream, upstream_leftover = _open_tunnel(
-                    self.parsed, target_host, target_port)
+                upstream, upstream_leftover = self._open_with_failover(
+                    target_host, target_port)
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 self._relay(client, upstream, leftover, upstream_leftover)
                 return
@@ -426,8 +495,8 @@ class LocalBridgeProxy:
             target_host = parsed_target.hostname
             target_port = parsed_target.port or (
                 443 if parsed_target.scheme == "https" else 80)
-            upstream, upstream_leftover = _open_tunnel(
-                self.parsed, target_host, target_port)
+            upstream, upstream_leftover = self._open_with_failover(
+                target_host, target_port)
             path = parsed_target.path or "/"
             if parsed_target.query:
                 path += "?" + parsed_target.query
@@ -479,32 +548,59 @@ class LocalBridgeProxy:
 
 _bridge_lock = threading.Lock()
 _bridge: LocalBridgeProxy | None = None
-_bridge_key = ""
+
+
+def _clean_url_list(proxy_urls) -> list[str]:
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for url in proxy_urls:
+        value = clean_proxy_url(url)
+        if value and value not in seen:
+            seen.add(value)
+            cleaned.append(value)
+    return cleaned
 
 
 def ensure_bridge(proxy_url: str) -> LocalBridgeProxy:
-    """Trả bridge đang chạy cho upstream này (đổi upstream thì khởi động lại)."""
+    """Trả bridge loopback dùng chung — một cổng ổn định suốt thời gian route
+    bật. Bridge đã có pool chứa proxy_url này thì giữ nguyên pool (RobloxAPI
+    gọi lặp lại với URL winner không được xoá các upstream dự phòng); URL nằm
+    ngoài pool thì đặt lại upstream thành chỉ URL đó."""
     cleaned = clean_proxy_url(proxy_url)
     if not cleaned:
         raise ProxyConfigError("Singapore proxy URL is empty or invalid.")
     with _bridge_lock:
-        global _bridge, _bridge_key
-        if _bridge is not None and _bridge_key == cleaned and _bridge._server is not None:
+        global _bridge
+        if _bridge is None or _bridge._server is None:
+            _bridge = LocalBridgeProxy(cleaned).start()
             return _bridge
-        if _bridge is not None:
-            _bridge.stop()
-        _bridge = LocalBridgeProxy(cleaned).start()
-        _bridge_key = cleaned
+        if cleaned not in _bridge.upstream_urls:
+            _bridge.set_upstreams([cleaned])
+        return _bridge
+
+
+def ensure_bridge_pool(proxy_urls) -> LocalBridgeProxy:
+    """Như ensure_bridge nhưng đặt cả pool upstream (winner trước, dự phòng
+    sau): bridge tự failover trong cùng một cổng loopback khi một upstream
+    chết, cửa sổ WebView2 đang mở không cần khởi động lại."""
+    cleaned = _clean_url_list(proxy_urls)
+    if not cleaned:
+        raise ProxyConfigError("Singapore proxy URL is empty or invalid.")
+    with _bridge_lock:
+        global _bridge
+        if _bridge is None or _bridge._server is None:
+            _bridge = LocalBridgeProxy(cleaned[0], cleaned[1:]).start()
+            return _bridge
+        _bridge.set_upstreams(cleaned)
         return _bridge
 
 
 def stop_route_bridge() -> None:
-    global _bridge, _bridge_key
+    global _bridge
     with _bridge_lock:
         if _bridge is not None:
             _bridge.stop()
-        _bridge = None
-        _bridge_key = ""
+            _bridge = None
 
 
 @dataclass(frozen=True)

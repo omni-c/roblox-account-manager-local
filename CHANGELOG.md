@@ -2,8 +2,18 @@
 
 ## Publication boundary
 
-- **v1.5.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.6.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.6.0 — 2026-12-24
+
+### Changed
+
+- **Stable-port bridge with in-bridge upstream failover.** The loopback bridge now keeps one stable port for the entire route session and holds the whole verified pool (winner + backups) internally: each CONNECT/absolute-form request tries the preferred upstream first, then the backups in order (remembering whichever upstream last worked), instead of the bridge restarting on a new port whenever the winner changed — which stranded an already-open WebView2 window pointing at a dead listener (`ERR_TUNNEL_CONNECTION_FAILED`). API checks share the same bridge, so they fail over too. A page that ends up `stalled` in the login dialog also triggers a background rediscovery automatically; the running WebView2 window picks up the new pool in place without reopening.
+
+### Fixed
+
+- Fixed `ERR_TUNNEL_CONNECTION_FAILED` / bridge 502 errors when the winning public proxy died or started refusing tunnels after discovery: tunnel opens now fail over to the verified backups inside the same bridge request instead of surfacing an error page.
 
 ## v1.5.0 — 2026-12-24
 
