@@ -43,21 +43,43 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Gates (compile, lint, full test suite, version)
+      - name: "Gates: compile"
         shell: pwsh
         run: |
           python -m compileall -q main.py web_login_helper.py ram_app tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "Gates: lint"
+        shell: pwsh
+        run: |
           python -m ruff check .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s tests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: "Gates: test suite"
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $log = Join-Path $env:RUNNER_TEMP "unittest.log"
+          python -m unittest discover -s tests *> $log
+          $code = $LASTEXITCODE
+          Get-Content $log -Tail 60 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            Get-Content $log -Tail 60 | ForEach-Object {
+              Write-Host "::error title=RAM unittest::($($_ -replace '%', '%25'))"
+            }
+            exit $code
+          }
+
+      - name: "Gates: version"
+        shell: pwsh
+        run: |
           $source = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
           $reported = (python main.py --version).Trim()
-          if ($reported -ne $source) { Write-Error "main.py --version '$reported' != core.VERSION '$source'"; exit 1 }
           $dispatch = "${{ inputs.version }}"
-          if ($dispatch -and $dispatch -ne $source) { Write-Error "Dispatch version '$dispatch' != core.VERSION '$source'"; exit 1 }
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$source") { Write-Error "Tag '$env:GITHUB_REF_NAME' != v$source"; exit 1 }
+          $diag = "source='$source' reported='$reported' dispatch='$dispatch' refType='$env:GITHUB_REF_TYPE' refName='$env:GITHUB_REF_NAME'"
+          if ($reported -ne $source) { Write-Host "::error title=RAM version gate::$diag"; Write-Error "main.py --version '$reported' != core.VERSION '$source'"; exit 1 }
+          if ($dispatch -and $dispatch -ne $source) { Write-Host "::error title=RAM version gate::$diag"; Write-Error "Dispatch version '$dispatch' != core.VERSION '$source'"; exit 1 }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$source") { Write-Host "::error title=RAM version gate::$diag"; Write-Error "Tag '$env:GITHUB_REF_NAME' != v$source"; exit 1 }
 
       - name: Build Windows executable
         run: python -m PyInstaller --clean --noconfirm RobloxAccountManager.spec
