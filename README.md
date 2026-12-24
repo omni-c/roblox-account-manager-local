@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.2.4
+# Roblox Account Manager (RAM) v1.3.0
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.2.4, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.3.0, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.2.4
+## What is included in v1.3.0
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -19,6 +19,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - Check/launch callbacks carry worker generations so stale results/progress/prompts cannot overwrite newer account state.
 - Refresh/destructive confirmations default to **No**. Activity redaction covers named cookie fields in headers/JSON and known opaque formats; unknown future formats in arbitrary free prose still require manual review before sharing.
 - Local Web login polling latency is reduced (cookie polling 0.5s; helper-result polling 250ms) without removing exact-cookie validation, DPAPI, host allowlists, backoff, or profile cleanup. This does not promise faster Roblox authentication or permanent sessions.
+- **Optional Singapore network route (Settings → Network route, OFF by default):** paste your own Singapore HTTP/SOCKS5 proxy (`http://host:port` or `socks5://user:pass@host:port`) and RAM routes the WebView2 login window and every API check/launch ticket through a loopback bridge to it, so users whose ISP blocks the global roblox.com site no longer need a separate system-wide VPN just for RAM's web traffic. A **Test route** button reports the exit IP/country and whether roblox.com answers before you rely on it. RAM owns no Singapore server and ships no proxy; a dead route stays a transport failure (inconclusive, never a false expiry), and the Roblox game client still connects directly.
 - Five selectable UI languages with English fallback and preserved draft input when switching languages.
 - Five built-in themes: Midnight, Catppuccin, Light, Forest, and Sunset.
 - Data-only custom themes from JSON files or the source API; no theme file is executed as Python.
@@ -48,7 +49,7 @@ RAM distinguishes three states:
 - Network errors, HTTP 429/5xx, CSRF/challenge responses, and unvalidated rotations remain inconclusive. RAM does not blindly retry non-idempotent POST requests.
 - Only an exactly validated replacement is automatically DPAPI-saved. Add/Import have explicit unverified-save opt-ins, but those opt-ins cannot override authoritative rejection.
 
-The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verification, or Roblox security-control bypass functionality. Users in Vietnam should consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
+RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Singapore route (Settings, OFF by default) only forwards RAM's own WebView2 login window and API requests through a proxy/VPS **you supply** in Singapore; it does not change account region/age settings, bypass Roblox security controls, or route the Roblox game client itself. You are responsible for your proxy credentials and for following Roblox's terms and applicable local rules; users in Vietnam should also consult Roblox's current Vietnam/Roblox-VNG terms and official channels.
 
 ## Requirements
 
@@ -59,7 +60,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 
 ## Install and first run
 
-**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.2.4 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.3.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
@@ -67,7 +68,7 @@ The application does **not** provide VPN, proxy, fake-IP, region-lock, age-verif
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.2.4.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.3.0.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -119,7 +120,7 @@ To build the Windows executable (onedir folder: EXE + `_internal`), run `build_e
 Expected version:
 
 ```text
-1.2.4
+1.3.0
 ```
 
 On Linux with a virtual display, the local source checks are:

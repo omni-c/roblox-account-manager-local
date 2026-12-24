@@ -16,6 +16,7 @@ from .core import (
     validation_covers_cookie,
     validation_rejects_cookie,
 )
+from .network_route import redact_proxy_url
 from .widgets import Dialog
 
 REFRESH_LABELS = {
@@ -236,6 +237,12 @@ class WebLoginDialog(Dialog):
             "• Microsoft Edge WebView2 Runtime and .NET Framework 4.7.2+ are required.\n"
             "• The cookie is exchanged with DPAPI, never through command line/logs."
         )
+        if app.settings.get("sg_route_enabled") and app.settings.get("sg_proxy_url"):
+            info += (
+                "\n• Network route: Singapore proxy "
+                f"({redact_proxy_url(app.settings.get('sg_proxy_url', ''))}) "
+                "for this WebView window and API checks."
+            )
         self.label(info, True).pack(fill="x", pady=6)
         self.label("Alias / display label (optional)").pack(fill="x", pady=(8, 0))
         self.alias_var = tk.StringVar(value=(account or {}).get("label", ""))

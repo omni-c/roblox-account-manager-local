@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import time
 from pathlib import Path
 
 from .core import SimpleCrypto, normalize_cookie, redact_text, safe_exception
+from .network_route import ROUTE_ENV_VAR, clean_proxy_url
 
 
 class BrowserLoginManager:
@@ -25,6 +27,13 @@ class BrowserLoginManager:
         self.result_path: Path | None = None
         self.profile_path: Path | None = None
         self.started_at = 0.0
+        # Singapore upstream proxy URL (cleaned) or "" for a direct window.
+        # Handed to the helper through the process environment only — never
+        # argv, where any local process could read it from the command line.
+        self.proxy_url = ""
+
+    def set_proxy_url(self, proxy_url: str) -> None:
+        self.proxy_url = clean_proxy_url(proxy_url)
 
     @property
     def active(self) -> bool:
@@ -53,10 +62,16 @@ class BrowserLoginManager:
         self.profile_path = self.config_dir / f"webview-{token}"
         self.started_at = time.monotonic()
         flags = 0x08000000 if sys.platform.startswith("win") else 0  # CREATE_NO_WINDOW
+        env = dict(os.environ)
+        if self.proxy_url:
+            env[ROUTE_ENV_VAR] = self.proxy_url
+        else:
+            env.pop(ROUTE_ENV_VAR, None)
         try:
             self.process = subprocess.Popen(
                 self._command(self.result_path, self.profile_path),
                 cwd=str(self.config_dir),
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

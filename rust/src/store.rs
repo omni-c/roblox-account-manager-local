@@ -173,6 +173,8 @@ fn defaults() -> Vec<(&'static str, Value)> {
         ("multi_instance", Value::from(true)),
         ("launch_mode", Value::from("auto")),
         ("session_maintenance", Value::from(false)),
+        ("sg_route_enabled", Value::from(false)),
+        ("sg_proxy_url", Value::from("")),
         ("theme", Value::from("midnight")),
         ("animations", Value::from(true)),
         ("language", Value::from("en")),

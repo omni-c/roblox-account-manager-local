@@ -1,6 +1,7 @@
 # Settings validation/UI boundaries intentionally contain unexpected failures.
 from __future__ import annotations
 
+import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -15,6 +16,7 @@ from .customization import (
     resolve_png,
 )
 from .i18n import LANGUAGE_LABELS, language_code, language_values
+from .network_route import ProxyConfigError, parse_proxy_url, test_proxy_route
 from .widgets import Dialog
 
 REFRESH_LABELS = {
@@ -166,6 +168,39 @@ class SettingsDialog(Dialog):
             True,
         ).pack(fill="x", pady=(0, 10))
 
+        self._section("Network route — Singapore proxy")
+        self.sg_route_var = tk.BooleanVar(value=bool(settings.get("sg_route_enabled", False)))
+        ttk.Checkbutton(
+            form,
+            text="Route Roblox Web login and API checks through my Singapore proxy",
+            variable=self.sg_route_var,
+        ).pack(anchor="w", pady=(2, 4))
+        self.label("Singapore proxy URL (http://host:port or socks5://user:pass@host:port)").pack(fill="x")
+        self.sg_proxy_var = tk.StringVar(value=settings.get("sg_proxy_url", ""))
+        self.entry(self.sg_proxy_var, show="•").pack(fill="x", pady=(3, 4))
+        self.label(
+            "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. "
+            "When ON, the WebView2 login window and every API check/launch ticket go "
+            "through it; the Roblox game client itself still connects directly. "
+            "The proxy password is stored only in settings.json on this PC — never "
+            "share it, and only use a proxy you trust.",
+            True,
+        ).pack(fill="x", pady=(0, 4))
+        route_row = tk.Frame(form, bg=self.colors["bg"])
+        route_row.pack(fill="x", pady=(0, 4))
+        self.sg_test_btn = self.button(
+            route_row, "Test route", self._test_sg_route, "ghost", True)
+        self.sg_test_btn.pack(side="left")
+        self.sg_test_var = tk.StringVar(value="")
+        self.sg_test_label = tk.Label(
+            route_row, textvariable=self.sg_test_var, bg=self.colors["bg"],
+            fg=self.colors["muted"], justify="left", anchor="w",
+            font=("Segoe UI", 8),
+        )
+        self.sg_test_label._ram_i18n_skip = True  # exit IP/country are raw data
+        self.sg_test_label.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        self._sg_test_busy = False
+
         self._section("Advanced")
         self.multi_var = tk.BooleanVar(value=bool(settings.get("multi_instance", True)))
         ttk.Checkbutton(
@@ -246,6 +281,45 @@ class SettingsDialog(Dialog):
                 parent=self,
             )
 
+    def _test_sg_route(self) -> None:
+        if self._sg_test_busy:
+            return
+        try:
+            proxy_url = parse_proxy_url(self.sg_proxy_var.get()).url
+        except ProxyConfigError as exc:
+            self.sg_test_var.set(safe_exception(exc))
+            self.sg_test_label.configure(fg=self.colors["red"])
+            return
+        self._sg_test_busy = True
+        self.sg_test_btn.configure(state="disabled")
+        self.sg_test_var.set(self.tr("Testing Singapore route..."))
+        self.sg_test_label.configure(fg=self.colors["muted"])
+
+        def worker() -> None:
+            try:
+                result = test_proxy_route(proxy_url)
+            except Exception as exc:  # noqa: BLE001 - reported in the dialog
+                self.post(self._show_sg_route_test, False, safe_exception(exc))
+                return
+            self.post(self._show_sg_route_test, bool(result.ok), result.message)
+
+        threading.Thread(target=worker, name="ram-sg-route-test", daemon=True).start()
+
+    def _show_sg_route_test(self, ok: bool, message: str) -> None:
+        self._sg_test_busy = False
+        try:
+            if self.exists():
+                self.sg_test_btn.configure(state="normal")
+                self.sg_test_var.set(message)
+                self.sg_test_label.configure(
+                    fg=self.colors["green" if ok else "red"])
+        except tk.TclError:
+            pass
+        if ok:
+            self.app.log(message, "success")
+        else:
+            self.app.log(message, "warning")
+
     def _save(self) -> None:
         try:
             delay = float(self.delay_var.get())
@@ -282,6 +356,23 @@ class SettingsDialog(Dialog):
                 "Invalid settings", "Choose a launch method and refresh policy from the list.", parent=self,
             )
             return
+        sg_proxy_raw = self.sg_proxy_var.get().strip()
+        sg_proxy_url = ""
+        if sg_proxy_raw:
+            try:
+                sg_proxy_url = parse_proxy_url(sg_proxy_raw).url
+            except ProxyConfigError as exc:
+                messagebox.showerror(
+                    "Invalid proxy URL", safe_exception(exc), parent=self,
+                )
+                return
+        if self.sg_route_var.get() and not sg_proxy_url:
+            messagebox.showerror(
+                "Invalid settings",
+                "Enter your Singapore proxy URL first, or turn the route off.",
+                parent=self,
+            )
+            return
         theme = self.theme_var.get()
         if theme not in self.app.theme.available_themes():
             messagebox.showerror("Invalid settings", "Choose a theme from the list.", parent=self)
@@ -314,6 +405,8 @@ class SettingsDialog(Dialog):
             "apply_773_fix": self.fix773_var.get(),
             "check_on_startup": self.startup_var.get(),
             "session_maintenance": self.maintenance_var.get(),
+            "sg_route_enabled": bool(self.sg_route_var.get() and sg_proxy_url),
+            "sg_proxy_url": sg_proxy_url,
             "sidebar_visible": self.sidebar_var.get(),
             "animations": self.animations_var.get(),
             "theme": theme,

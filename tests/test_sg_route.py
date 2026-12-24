@@ -1,0 +1,534 @@
+"""SG route: proxy parsing, local bridge tunnels, API fail-safe behaviour."""
+import json
+import socket
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from ram_app.browser_login import BrowserLoginManager
+from ram_app.core import AccountStore, RobloxAPI, SimpleCrypto
+from ram_app.network_route import (
+    ROUTE_ENV_VAR,
+    LocalBridgeProxy,
+    ProxyConfigError,
+    _fetch_exit_info,
+    clean_proxy_url,
+    parse_proxy_url,
+    redact_proxy_url,
+    stop_route_bridge,
+    test_proxy_route,
+)
+
+
+def _recv_exact(sock, count):
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise EOFError("connection closed")
+        data += chunk
+    return data
+
+
+def _pump(source, destination):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            destination.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            destination.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+class _FakeOrigin:
+    """Tiny HTTP origin on loopback answering any request with a fixed body."""
+
+    def __init__(self, body=b"hello-origin"):
+        self.body = body
+        self.requests = []
+        self.port = 0
+        self._server = socket.socket()
+        self._server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(16)
+        self._server.settimeout(0.2)
+        self.port = self._server.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=3)
+        self._server.close()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                client, _ = self._server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client):
+        try:
+            client.settimeout(5)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = client.recv(16384)
+                if not chunk:
+                    break
+                data += chunk
+            self.requests.append(data.split(b"\r\n", 1)[0])
+            # Drain a declared body so short requests do not race the close.
+            head, _, rest = data.partition(b"\r\n\r\n")
+            length = 0
+            for line in head.split(b"\r\n"):
+                if line.lower().startswith(b"content-length:"):
+                    try:
+                        length = int(line.split(b":", 1)[1])
+                    except ValueError:
+                        length = 0
+            while len(rest) < length:
+                chunk = client.recv(16384)
+                if not chunk:
+                    break
+                rest += chunk
+            client.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: " + str(len(self.body)).encode()
+                + b"\r\nConnection: close\r\n\r\n" + self.body)
+        except OSError:
+            pass
+        finally:
+            client.close()
+
+
+class _FakeSocks5:
+    """Minimal SOCKS5 upstream (no-auth or user/pass) forwarding to loopback."""
+
+    def __init__(self, expect_auth=None):
+        self.expect_auth = expect_auth  # (user, password) tuple or None
+        self.port = 0
+        self._server = socket.socket()
+        self._server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(16)
+        self._server.settimeout(0.2)
+        self.port = self._server.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=3)
+        self._server.close()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                client, _ = self._server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client):
+        upstream = None
+        try:
+            client.settimeout(10)
+            greeting = _recv_exact(client, 2)
+            methods = _recv_exact(client, greeting[1])
+            if self.expect_auth:
+                if 0x02 not in methods:
+                    client.sendall(b"\x05\xff")
+                    return
+                client.sendall(b"\x05\x02")
+                _ver, ulen = _recv_exact(client, 2)
+                user = _recv_exact(client, ulen).decode()
+                plen = _recv_exact(client, 1)[0]
+                password = _recv_exact(client, plen).decode()
+                if (user, password) != self.expect_auth:
+                    client.sendall(b"\x05\x01")
+                    return
+                client.sendall(b"\x05\x00")
+            else:
+                client.sendall(b"\x05\x00")
+            request = _recv_exact(client, 4)
+            atyp = request[3]
+            if atyp == 0x03:
+                host = _recv_exact(client, _recv_exact(client, 1)[0]).decode()
+            elif atyp == 0x01:
+                host = socket.inet_ntoa(_recv_exact(client, 4))
+            else:  # pragma: no cover - bridge always sends a domain
+                host = ""
+            port = int.from_bytes(_recv_exact(client, 2), "big")
+            upstream = socket.create_connection((host, port), timeout=5)
+            client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+            back = threading.Thread(target=_pump, args=(upstream, client), daemon=True)
+            back.start()
+            _pump(client, upstream)
+            back.join(timeout=5)
+        except (OSError, EOFError):
+            pass
+        finally:
+            client.close()
+            if upstream is not None:
+                upstream.close()
+
+
+class _FakeHttpProxy:
+    """Minimal HTTP CONNECT proxy upstream with optional Basic auth check."""
+
+    def __init__(self, expect_auth_header=None):
+        self.expect_auth_header = expect_auth_header
+        self.port = 0
+        self._server = socket.socket()
+        self._server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(16)
+        self._server.settimeout(0.2)
+        self.port = self._server.getsockname()[1]
+        self._stop = threading.Event()
+        self._accepted_auth = []
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=3)
+        self._server.close()
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                client, _ = self._server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+
+    def _handle(self, client):
+        upstream = None
+        try:
+            client.settimeout(10)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = client.recv(16384)
+                if not chunk:
+                    break
+                data += chunk
+            head, _, leftover = data.partition(b"\r\n\r\n")
+            lines = head.decode("iso-8859-1", "ignore").split("\r\n")
+            auth_values = [line.split(":", 1)[1].strip() for line in lines[1:]
+                           if line.lower().startswith("proxy-authorization:")]
+            self._accepted_auth.append(auth_values[0] if auth_values else "")
+            if self.expect_auth_header and (
+                    not auth_values or auth_values[0] != self.expect_auth_header):
+                client.sendall(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
+                               b"Content-Length: 0\r\n\r\n")
+                return
+            parts = lines[0].split()
+            if len(parts) < 2 or parts[0].upper() != "CONNECT":
+                client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\n"
+                               b"Content-Length: 0\r\n\r\n")
+                return
+            host, _, port_text = parts[1].rpartition(":")
+            upstream = socket.create_connection((host, int(port_text)), timeout=5)
+            client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if leftover:
+                upstream.sendall(leftover)
+            back = threading.Thread(target=_pump, args=(upstream, client), daemon=True)
+            back.start()
+            _pump(client, upstream)
+            back.join(timeout=5)
+        except (OSError, EOFError, ValueError):
+            pass
+        finally:
+            client.close()
+            if upstream is not None:
+                upstream.close()
+
+
+class ProxyParsingTests(unittest.TestCase):
+    def test_bare_host_port_defaults_to_http(self):
+        parsed = parse_proxy_url("203.0.113.9:3128")
+        self.assertEqual(parsed.scheme, "http")
+        self.assertEqual(parsed.url, "http://203.0.113.9:3128")
+
+    def test_socks5_with_credentials_round_trips(self):
+        parsed = parse_proxy_url("socks5://user:p%40ss@sg.example.com:1080")
+        self.assertEqual(parsed.username, "user")
+        self.assertEqual(parsed.password, "p@ss")
+        self.assertEqual(parsed.url, "socks5://user:p%40ss@sg.example.com:1080")
+        self.assertEqual(parsed.redacted, "socks5://user:***@sg.example.com:1080")
+
+    def test_default_ports_and_ipv6(self):
+        self.assertEqual(parse_proxy_url("socks5://sg.example.com").port, 1080)
+        self.assertEqual(parse_proxy_url("https://sg.example.com").port, 443)
+        parsed = parse_proxy_url("http://user:pass@[2001:db8::1]:3128")
+        self.assertEqual(parsed.url, "http://user:pass@[2001:db8::1]:3128")
+
+    def test_rejects_bad_urls_without_leaking_password(self):
+        for bad in ("", "ftp://host:21", "http://host:99999", "http://host:8080/path",
+                    "http://host:8080?q=1", "http://:8080", "ht tp://host:1"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ProxyConfigError):
+                    parse_proxy_url(bad)
+                self.assertEqual(clean_proxy_url(bad), "")
+                self.assertEqual(redact_proxy_url(bad), "<invalid proxy>")
+        with self.assertRaises(ProxyConfigError) as caught:
+            parse_proxy_url("http://user:topsecret@host:99999")
+        self.assertNotIn("topsecret", str(caught.exception))
+
+
+class BridgeTunnelTests(unittest.TestCase):
+    def setUp(self):
+        self.origin = _FakeOrigin().start()
+        self.addCleanup(self.origin.stop)
+        self.bridges = []
+        self.upstreams = []
+
+    def tearDown(self):
+        for bridge in self.bridges:
+            bridge.stop()
+        for upstream in self.upstreams:
+            upstream.stop()
+        stop_route_bridge()
+
+    def _bridge(self, url):
+        bridge = LocalBridgeProxy(url).start()
+        self.bridges.append(bridge)
+        return bridge
+
+    def test_socks5_bridge_forwards_absolute_form_via_urllib(self):
+        socks = _FakeSocks5().start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://127.0.0.1:{socks.port}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+            {"http": bridge.local_url, "https": bridge.local_url}))
+        body = opener.open(
+            f"http://127.0.0.1:{self.origin.port}/game?x=1", timeout=10).read()
+        self.assertEqual(body, b"hello-origin")
+        self.assertEqual(self.origin.requests[0], b"GET /game?x=1 HTTP/1.1")
+
+    def test_socks5_bridge_with_auth(self):
+        socks = _FakeSocks5(expect_auth=("alice", "s3cret")).start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://alice:s3cret@127.0.0.1:{socks.port}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+            {"http": bridge.local_url}))
+        body = opener.open(f"http://127.0.0.1:{self.origin.port}/", timeout=10).read()
+        self.assertEqual(body, b"hello-origin")
+
+    def test_http_connect_bridge_with_auth_and_raw_connect(self):
+        import base64 as _b64
+        expected = "Basic " + _b64.b64encode(b"bob:hunter2").decode()
+        proxy = _FakeHttpProxy(expect_auth_header=expected).start()
+        self.upstreams.append(proxy)
+        bridge = self._bridge(f"http://bob:hunter2@127.0.0.1:{proxy.port}")
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
+        try:
+            sock.sendall(
+                f"CONNECT 127.0.0.1:{self.origin.port} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.origin.port}\r\n\r\n".encode())
+            response = sock.recv(4096)
+            self.assertIn(b"200", response)
+            sock.sendall(b"GET /tun HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                         b"Connection: close\r\n\r\n")
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertIn(b"hello-origin", data)
+        finally:
+            sock.close()
+        self.assertEqual(proxy._accepted_auth[0], expected)
+
+    def test_dead_upstream_gives_502_not_a_hang(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        bridge = self._bridge(f"socks5://127.0.0.1:{dead_port}")
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
+        try:
+            sock.sendall(b"CONNECT www.roblox.com:443 HTTP/1.1\r\n\r\n")
+            response = sock.recv(4096)
+            self.assertIn(b"502", response)
+        finally:
+            sock.close()
+
+
+class RouteBehaviourTests(unittest.TestCase):
+    def setUp(self):
+        self.origin = _FakeOrigin().start()
+        self.addCleanup(self.origin.stop)
+        self.socks = _FakeSocks5().start()
+        self.addCleanup(self.socks.stop)
+        stop_route_bridge()
+        self.addCleanup(stop_route_bridge)
+
+    def test_route_test_reports_singapore_exit(self):
+        def fake_exit(opener, timeout):
+            return "203.0.113.7", "SG", "Singapore"
+
+        result = test_proxy_route(
+            f"socks5://127.0.0.1:{self.socks.port}", timeout=5,
+            roblox_url=f"http://127.0.0.1:{self.origin.port}/",
+            _exit_fetcher=fake_exit)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.country_code, "SG")
+        self.assertEqual(result.exit_ip, "203.0.113.7")
+        self.assertEqual(result.roblox_status, 200)
+        self.assertIn("Singapore route OK", result.message)
+
+    def test_route_test_dead_proxy_fails_closed_and_redacts(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        result = test_proxy_route(
+            f"socks5://user:topsecret@127.0.0.1:{dead_port}", timeout=3,
+            roblox_url=f"http://127.0.0.1:{self.origin.port}/")
+        self.assertFalse(result.ok)
+        self.assertNotIn("topsecret", result.message)
+        self.assertIn("***", result.message)
+
+    def test_fetch_exit_info_parses_ipwho_then_falls_back(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def read(self, _size=-1):
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        class FakeOpener:
+            def __init__(self, payloads):
+                self._payloads = list(payloads)
+                self.urls = []
+
+            def open(self, request, timeout=None):
+                self.urls.append(request.full_url)
+                payload = self._payloads.pop(0)
+                if isinstance(payload, Exception):
+                    raise payload
+                return FakeResponse(payload)
+
+        opener = FakeOpener([json.dumps(
+            {"ip": "203.0.113.7", "country_code": "sg", "country": "Singapore"}
+        ).encode()])
+        self.assertEqual(
+            _fetch_exit_info(opener, 5), ("203.0.113.7", "SG", "Singapore"))
+        opener = FakeOpener([
+            RuntimeError("primary down"),
+            json.dumps({"query": "203.0.113.8", "countryCode": "SG",
+                        "country": "Singapore"}).encode(),
+        ])
+        self.assertEqual(
+            _fetch_exit_info(opener, 5), ("203.0.113.8", "SG", "Singapore"))
+
+    def test_api_dead_route_is_transport_failure_never_expired(self):
+        api = RobloxAPI(timeout=3, attempts=1,
+                        proxy_url="socks5://user:topsecret@127.0.0.1:1")
+        result = api.validate_cookie("not-a-real-cookie-value")
+        # Format validation may short-circuit; use a well-shaped cookie to hit
+        # the network path and assert inconclusive either way.
+        self.assertNotEqual(result.status, "expired")
+        shaped = "_|WARNING:-DO-NOT-SHARE-THIS.--sg00000000000000000000000000000000000001"
+        http = api._request("GET", "https://users.roblox.com/v1/users/authenticated",
+                            cookie=shaped)
+        self.assertEqual(http.status, 0)
+        self.assertNotIn("topsecret", http.error)
+        self.assertNotIn("topsecret", result.error)
+
+    def test_api_bridge_start_failure_is_transport_failure(self):
+        api = RobloxAPI(timeout=3, attempts=1,
+                        proxy_url="socks5://127.0.0.1:1080")
+        with mock.patch("ram_app.core.ensure_bridge",
+                        side_effect=OSError("bind failed")):
+            http = api._request(
+                "GET", "https://users.roblox.com/v1/users/authenticated",
+                cookie="x")
+        self.assertEqual(http.status, 0)
+        self.assertIn("Singapore route unavailable", http.error)
+
+    def test_settings_sanitize_sg_keys(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = AccountStore(root, SimpleCrypto())
+            (root / "settings.json").write_text(json.dumps({
+                "sg_route_enabled": True,
+                "sg_proxy_url": "http://host:99999",
+            }), encoding="utf-8")
+            settings = store.load_settings()
+            self.assertFalse(settings["sg_route_enabled"])
+            self.assertEqual(settings["sg_proxy_url"], "")
+            (root / "settings.json").write_text(json.dumps({
+                "sg_route_enabled": True,
+                "sg_proxy_url": "socks5://u:p@sg.example.com:1080",
+            }), encoding="utf-8")
+            settings = store.load_settings()
+            self.assertTrue(settings["sg_route_enabled"])
+            self.assertEqual(settings["sg_proxy_url"],
+                             "socks5://u:p@sg.example.com:1080")
+
+
+class BrowserRouteEnvTests(unittest.TestCase):
+    def test_helper_gets_proxy_via_env_never_argv(self):
+        class FakeCrypto:
+            def encrypt(self, plaintext):
+                return "dpapi:fake-" + plaintext
+
+            def decrypt(self, stored):
+                return stored[len("dpapi:fake-"):]
+
+        with tempfile.TemporaryDirectory() as temp:
+            manager = BrowserLoginManager(Path(temp), FakeCrypto(), timeout_seconds=30)
+            manager.set_proxy_url("http://user:topsecret@127.0.0.1:3128")
+            process = mock.Mock()
+            process.poll.return_value = None
+            with mock.patch("ram_app.browser_login.subprocess.Popen",
+                            return_value=process) as popen:
+                manager.start()
+            command = popen.call_args.args[0]
+            self.assertNotIn("topsecret", " ".join(command))
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(env[ROUTE_ENV_VAR],
+                             "http://user:topsecret@127.0.0.1:3128")
+            manager.cancel()
+
+
+if __name__ == "__main__":
+    unittest.main()

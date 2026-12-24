@@ -66,6 +66,16 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"self-check: Pillow FAILED: {exc}")
             return 1
+        # The Singapore route bridge must be able to bind its loopback listener.
+        try:
+            from ram_app.network_route import bridge_self_check
+            bridge_ok, bridge_detail = bridge_self_check()
+            print(f"self-check: {bridge_detail}")
+            if not bridge_ok:
+                return 1
+        except Exception as exc:
+            print(f"self-check: SG bridge FAILED: {exc}")
+            return 1
         print("self-check: all probes passed")
         return 0
 

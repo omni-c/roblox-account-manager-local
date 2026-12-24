@@ -72,6 +72,13 @@ EN = {
     "Processed {processed}/{total}...": "Processed {processed}/{total}...",
     "Finished {processed}/{total}. Added: {added}; unverified: {unverified}; expired skipped: {expired}; inconclusive skipped: {inconclusive}; duplicates: {duplicates}; errors/invalid: {errors}.": "Finished {processed}/{total}. Added: {added}; unverified: {unverified}; expired skipped: {expired}; inconclusive skipped: {inconclusive}; duplicates: {duplicates}; errors/invalid: {errors}.",
     "Settings applied": "Settings applied",
+    "Network route — Singapore proxy": "Network route — Singapore proxy",
+    "Route Roblox Web login and API checks through my Singapore proxy": "Route Roblox Web login and API checks through my Singapore proxy",
+    "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)": "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)",
+    "Test route": "Test route",
+    "Testing Singapore route...": "Testing Singapore route...",
+    "Enter your Singapore proxy URL first, or turn the route off.": "Enter your Singapore proxy URL first, or turn the route off.",
+    "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.",
 }
 
 VI = {
@@ -200,6 +207,13 @@ VI = {
     "Theme JSON is data only; Python files are never executed.": "Theme JSON chỉ chứa dữ liệu; app không bao giờ thực thi file Python.",
     "PNG images are optional and stay on this device.": "Ảnh PNG là tùy chọn và chỉ được lưu trên thiết bị này.",
     "Automatic maintenance is OFF by default for public builds.": "Maintenance tự động mặc định TẮT trong bản public.",
+    "Network route — Singapore proxy": "Đường mạng — proxy Singapore",
+    "Route Roblox Web login and API checks through my Singapore proxy": "Đi qua proxy Singapore của tôi cho Web login Roblox và các lần kiểm tra API",
+    "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)": "URL proxy Singapore (http://host:port hoặc socks5://user:pass@host:port)",
+    "Test route": "Kiểm tra đường mạng",
+    "Testing Singapore route...": "Đang kiểm tra đường Singapore...",
+    "Enter your Singapore proxy URL first, or turn the route off.": "Hãy nhập URL proxy Singapore trước, hoặc tắt đường mạng này.",
+    "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM không có máy chủ Singapore riêng: hãy dán proxy/VPS Singapore CỦA BẠN. Khi BẬT, cửa sổ đăng nhập WebView2 và mọi lần kiểm tra API/lấy ticket đều đi qua proxy đó; riêng game client Roblox vẫn kết nối trực tiếp. Mật khẩu proxy chỉ lưu trong settings.json trên máy này — đừng chia sẻ, và chỉ dùng proxy bạn tin cậy.",
 }
 
 JA = {
@@ -256,6 +270,13 @@ JA = {
     "Theme JSON is data only; Python files are never executed.": "テーマJSONはデータのみです。Pythonファイルは実行しません。",
     "PNG images are optional and stay on this device.": "PNG画像は任意で、このデバイスにのみ保存されます。",
     "Automatic maintenance is OFF by default for public builds.": "公開ビルドでは自動保守はデフォルトでオフです。",
+    "Network route — Singapore proxy": "ネットワーク経路 — シンガポール プロキシ",
+    "Route Roblox Web login and API checks through my Singapore proxy": "Roblox Web ログインと API チェックをシンガポール プロキシ経由にする",
+    "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)": "シンガポール プロキシ URL (http://host:port または socks5://user:pass@host:port)",
+    "Test route": "経路をテスト",
+    "Testing Singapore route...": "シンガポール経路をテスト中...",
+    "Enter your Singapore proxy URL first, or turn the route off.": "先にシンガポール プロキシ URL を入力するか、経路をオフにしてください。",
+    "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 自体にはシンガポール サーバーがありません。あなたのシンガポール プロキシ/VPS を貼り付けてください。オンにすると、WebView2 ログイン ウィンドウとすべての API チェック/起動チケットがそれを経由します。Roblox ゲーム クライアント自体は直接接続します。プロキシ パスワードはこの PC の settings.json にのみ保存されます。共有せず、信頼できるプロキシのみ使用してください。",
 }
 
 KO = {
@@ -305,6 +326,13 @@ KO = {
     "Load theme JSON": "테마 JSON 불러오기", "Theme JSON is data only; Python files are never executed.": "테마 JSON은 데이터만 사용하며 Python 파일은 실행하지 않습니다.",
     "PNG images are optional and stay on this device.": "PNG 이미지는 선택 사항이며 이 기기에만 저장됩니다.",
     "Automatic maintenance is OFF by default for public builds.": "공개 빌드에서는 자동 유지 관리가 기본적으로 꺼져 있습니다.",
+    "Network route — Singapore proxy": "네트워크 경로 — 싱가포르 프록시",
+    "Route Roblox Web login and API checks through my Singapore proxy": "Roblox 웹 로그인과 API 검사를 내 싱가포르 프록시로 라우팅",
+    "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)": "싱가포르 프록시 URL (http://host:port 또는 socks5://user:pass@host:port)",
+    "Test route": "경로 테스트",
+    "Testing Singapore route...": "싱가포르 경로 테스트 중...",
+    "Enter your Singapore proxy URL first, or turn the route off.": "먼저 싱가포르 프록시 URL을 입력하거나 경로를 끄세요.",
+    "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 자체에는 싱가포르 서버가 없습니다. 본인의 싱가포르 프록시/VPS를 붙여넣으세요. 켜면 WebView2 로그인 창과 모든 API 검사/실행 티켓이 그 프록시를 거칩니다. Roblox 게임 클라이언트 자체는 직접 연결됩니다. 프록시 비밀번호는 이 PC의 settings.json에만 저장됩니다. 공유하지 말고 신뢰하는 프록시만 사용하세요.",
 }
 
 ZH = {
@@ -349,6 +377,13 @@ ZH = {
     "Theme JSON is data only; Python files are never executed.": "主题 JSON 仅包含数据，绝不会执行 Python 文件。",
     "PNG images are optional and stay on this device.": "PNG 图片为可选项，仅保存在本设备。",
     "Automatic maintenance is OFF by default for public builds.": "公开版本默认关闭自动维护。",
+    "Network route — Singapore proxy": "网络路由 — 新加坡代理",
+    "Route Roblox Web login and API checks through my Singapore proxy": "让 Roblox 网页登录和 API 检查走我的新加坡代理",
+    "Singapore proxy URL (http://host:port or socks5://user:pass@host:port)": "新加坡代理 URL（http://host:port 或 socks5://user:pass@host:port）",
+    "Test route": "测试路由",
+    "Testing Singapore route...": "正在测试新加坡路由...",
+    "Enter your Singapore proxy URL first, or turn the route off.": "请先填写新加坡代理 URL，或关闭该路由。",
+    "RAM has no Singapore server of its own: paste YOUR proxy/VPS in Singapore. When ON, the WebView2 login window and every API check/launch ticket go through it; the Roblox game client itself still connects directly. The proxy password is stored only in settings.json on this PC — never share it, and only use a proxy you trust.": "RAM 没有自己的新加坡服务器：请粘贴你自己的新加坡代理/VPS。开启后，WebView2 登录窗口和所有 API 检查/启动票据都会经过该代理；Roblox 游戏客户端本身仍直接连接。代理密码仅保存在本机 settings.json 中——切勿分享，且只使用可信的代理。",
 }
 
 # Additional labels introduced by the public customization/settings dialog.

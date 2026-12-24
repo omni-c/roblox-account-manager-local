@@ -26,7 +26,7 @@ xvfb-run -a python3 -m unittest discover -s tests
 - Run compilation, Ruff, and the complete test suite. Check for Tk `Variable.__del__`/teardown warnings.
 - Test long translations and small/low-DPI windows when changing UI layout.
 - Never commit real cookies, tokens, account exports, browser profiles, logs, or personal screenshots.
-- Do not add VPN/proxy/fake-IP, region/age verification bypass, credential theft, or security-control evasion features.
+- Do not add built-in/shared VPN or proxy servers, fake-IP services, region/age verification bypass, credential theft, or security-control evasion features. (The opt-in Singapore route forwards RAM's own WebView/API traffic through a proxy the user supplies; it must stay user-supplied, default OFF, and fail-closed.)
 - Preserve exact-cookie validation/provenance and fail-closed DPAPI persistence in authentication changes.
 
 ## Translations and themes

@@ -29,6 +29,12 @@ from ram_app.core import (
     validate_latest_cookie,
     validation_covers_cookie,
 )
+from ram_app.network_route import (
+    ROUTE_ENV_VAR,
+    clean_proxy_url,
+    ensure_bridge,
+    stop_route_bridge,
+)
 
 
 def _inside_config(path: Path, prefix: str, suffix: str = "") -> bool:
@@ -145,12 +151,110 @@ def _remove_profile(path: Path) -> None:
         time.sleep(0.15)
 
 
-def run(result_path: Path, profile_path: Path) -> int:
+def _install_edgechromium_proxy_args(proxy_arg: str) -> bool:
+    """Gắn ``--proxy-server`` vào WebView2 của pywebview 6.2.1 (pinned).
+
+    pywebview 6.2.1 tự đặt ``props.AdditionalBrowserArguments =
+    '--disable-features=ElasticOverscroll'`` trong ``EdgeChrome.__init__``
+    nên biến môi trường ``WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`` bị ghi đè
+    và vô hiệu. Helper thay thế ``__init__`` bằng bản sao y hệt của 6.2.1,
+    chỉ cộng thêm proxy flag; mọi hằng/tham chiếu đều lấy từ module gốc nên
+    nếu bản pywebview khác cấu trúc thì hàm trả False (fail-closed) thay vì
+    lặng lẽ mở cửa sổ đi đường thẳng.
+    """
+    try:
+        import webview.platforms.edgechromium as edge
+
+        required = (
+            "EdgeChrome", "WebView2", "CoreWebView2CreationProperties",
+            "webview_settings", "_state", "logger", "get_app_root",
+            "Semaphore", "TaskScheduler", "WinForms", "Color", "DEFAULT_HTML",
+        )
+        if any(not hasattr(edge, name) for name in required):
+            return False
+        if getattr(edge.EdgeChrome.__init__, "_ram_proxy_patched", False):
+            return True
+
+        def patched_init(self, form, window, cache_dir):
+            self.pywebview_window = window
+            self.webview = edge.WebView2()
+            props = edge.CoreWebView2CreationProperties()
+
+            runtime_path = edge.webview_settings["WEBVIEW2_RUNTIME_PATH"]
+            if runtime_path:
+                if not os.path.isabs(runtime_path):
+                    runtime_path = os.path.join(edge.get_app_root(), runtime_path)
+                if os.path.exists(runtime_path):
+                    props.BrowserExecutableFolder = runtime_path
+                    edge.logger.debug(f"Using custom WebView2 runtime: {runtime_path}")
+                else:
+                    edge.logger.warning(
+                        f"Custom WebView2 runtime path does not exist: {runtime_path}. "
+                        "Using system WebView2."
+                    )
+
+            props.UserDataFolder = cache_dir
+            self.user_data_folder = props.UserDataFolder
+            props.set_IsInPrivateModeEnabled(edge._state["private_mode"])
+            args = f"--disable-features=ElasticOverscroll {proxy_arg}"
+            if edge.webview_settings["ALLOW_FILE_URLS"]:
+                args += " --allow-file-access-from-files"
+            if edge.webview_settings["REMOTE_DEBUGGING_PORT"] is not None:
+                args += (
+                    f" --remote-debugging-port={edge.webview_settings['REMOTE_DEBUGGING_PORT']}"
+                )
+            props.AdditionalBrowserArguments = args
+
+            self.webview.CreationProperties = props
+
+            self.form = form
+            form.Controls.Add(self.webview)
+
+            self.js_results = {}
+            self.js_result_semaphore = edge.Semaphore(0)
+            self.webview.Dock = edge.WinForms.DockStyle.Fill
+            self.webview.BringToFront()
+            self.webview.CoreWebView2InitializationCompleted += self.on_webview_ready
+            self.webview.NavigationStarting += self.on_navigation_start
+            self.webview.NavigationCompleted += self.on_navigation_completed
+            self.webview.WebMessageReceived += self.on_script_notify
+            self.syncContextTaskScheduler = (
+                edge.TaskScheduler.FromCurrentSynchronizationContext()
+            )
+            self.webview.DefaultBackgroundColor = edge.Color.FromArgb(
+                255,
+                int(window.background_color.lstrip("#")[0:2], 16),
+                int(window.background_color.lstrip("#")[2:4], 16),
+                int(window.background_color.lstrip("#")[4:6], 16),
+            )
+
+            if window.transparent:
+                self.webview.DefaultBackgroundColor = edge.Color.Transparent
+
+            self.url = None
+            self.ishtml = False
+            self.html = edge.DEFAULT_HTML
+
+            self.webview.EnsureCoreWebView2Async(None)
+
+        patched_init._ram_proxy_patched = True  # type: ignore[attr-defined]
+        edge.EdgeChrome.__init__ = patched_init
+        return True
+    except Exception:
+        return False
+
+
+def run(result_path: Path, profile_path: Path, proxy_url: str | None = None) -> int:
     if not _inside_config(result_path, "web-login-", ".json"):
         raise ValueError("The result path is outside the app safe directory.")
     if not _inside_config(profile_path, "webview-"):
         raise ValueError("The profile path is outside the app safe directory.")
 
+    # Route Singapore đóng gói trong env của process con (không nằm trên argv).
+    # Proxy được bật tường minh bởi người dùng; không áp dụng được vào WebView2
+    # thì fail-closed (báo lỗi) thay vì lặng lẽ đi đường thẳng từ IP Việt Nam.
+    route_proxy = clean_proxy_url(
+        os.environ.get(ROUTE_ENV_VAR, "") if proxy_url is None else proxy_url)
     crypto = SimpleCrypto()
     captured = []
     stop = threading.Event()
@@ -162,6 +266,18 @@ def run(result_path: Path, profile_path: Path) -> int:
         import clr  # noqa: F401
         import webview
 
+        api = None
+        if route_proxy:
+            bridge = ensure_bridge(route_proxy)
+            proxy_arg = (
+                f"--proxy-server={bridge.local_url} "
+                "--proxy-bypass-list=<-loopback>"
+            )
+            if not _install_edgechromium_proxy_args(proxy_arg):
+                raise RuntimeError(
+                    "Could not apply the Singapore proxy to WebView2 in this build.")
+            api = RobloxAPI(timeout=10.0, attempts=2, proxy_url=route_proxy)
+
         window = webview.create_window(
             "Roblox Login - Roblox Account Manager",
             "https://www.roblox.com/login",
@@ -172,7 +288,7 @@ def run(result_path: Path, profile_path: Path) -> int:
         )
 
         def monitor() -> None:
-            cookie = capture_validated_cookie(window, stop, captured=captured)
+            cookie = capture_validated_cookie(window, stop, api=api, captured=captured)
             if cookie:
                 # Best-effort second destroy if the first call raced navigation.
                 try:
@@ -211,6 +327,7 @@ def run(result_path: Path, profile_path: Path) -> int:
             return 2
     finally:
         stop.set()
+        stop_route_bridge()
         _remove_profile(profile_path)
 
 

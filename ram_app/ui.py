@@ -64,6 +64,7 @@ from .i18n import (
     language_values,
 )
 from .i18n import localize_tree as localize_widget_tree
+from .network_route import redact_proxy_url, stop_route_bridge
 from .session_maintenance import (
     MaintenanceResult,
     clear_cookie_metadata,
@@ -128,7 +129,9 @@ class App(tk.Tk):
         self.custom_themes, self.theme_warnings = load_custom_themes(
             self.themes_dir, THEMES["midnight"],
         )
-        self.api = RobloxAPI()
+        self.api = RobloxAPI(
+            proxy_url=self.settings.get("sg_proxy_url", "")
+            if self.settings.get("sg_route_enabled") else "")
         self.launcher = RobloxLauncher()
         self.network_lock = threading.RLock()
         self.multi = MultiInstanceController()
@@ -138,6 +141,9 @@ class App(tk.Tk):
         if self.settings.get("apply_773_fix", True):
             self.cookie_lock.enable()
         self.browser = BrowserLoginManager(self.config_dir, self.crypto)
+        self.browser.set_proxy_url(
+            self.settings.get("sg_proxy_url", "")
+            if self.settings.get("sg_route_enabled") else "")
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -1279,7 +1285,23 @@ class App(tk.Tk):
         label = self.theme.available_themes()[new_name]["label"]
         self.toast(self.tr("Theme: {name}", name=label))
 
+    def _active_proxy_url(self) -> str:
+        return (self.settings.get("sg_proxy_url", "")
+                if self.settings.get("sg_route_enabled") else "")
+
+    def _apply_network_route(self) -> None:
+        """Đồng bộ SG route cho API + WebView login; tắt thì dừng bridge."""
+        proxy_url = self._active_proxy_url()
+        self.api.set_proxy_url(proxy_url)
+        self.browser.set_proxy_url(proxy_url)
+        if not proxy_url:
+            stop_route_bridge()
+        else:
+            self.log(f"Singapore route ON via {redact_proxy_url(proxy_url)} "
+                     "(Roblox Web login + API checks)")
+
     def apply_settings(self) -> None:
+        self._apply_network_route()
         self.translator.set_language(self.settings.get("language", "en"))
         self.reload_custom_themes()
         selected_theme = self.settings.get("theme", "midnight")
@@ -2989,6 +3011,7 @@ class App(tk.Tk):
         self.check_cancel.set()
         self.maintenance_cancel.set()
         self.browser.cancel()
+        stop_route_bridge()
         self.multi.disable()
         self.cookie_lock.disable()
         try:

@@ -14,4 +14,4 @@ assignees: ''
 
 ## Security and Roblox Terms impact
 
-Feature requests must not ask for credential theft, VPN/fake-IP region bypass, age-verification bypass, rate-limit evasion, or bypassing Roblox security controls.
+Feature requests must not ask for credential theft, built-in/shared VPN or proxy services, fake-IP region bypass, age-verification bypass, rate-limit evasion, or bypassing Roblox security controls.

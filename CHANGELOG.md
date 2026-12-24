@@ -2,8 +2,14 @@
 
 ## Publication boundary
 
-- **v1.2.4 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.0 — 2026-12-24
+
+### Added
+
+- **Optional Singapore network route (Settings → Network route — Singapore proxy, default OFF).** Users whose ISP blocks the global roblox.com site previously had to run a system-wide VPN just to use Web login. Paste your own Singapore HTTP/HTTPS/SOCKS5 proxy and RAM now routes both the WebView2 login window **and** every API check/launch ticket through a loopback bridge (`ram_app/network_route.py`: HTTP CONNECT + absolute-form forwarding, SOCKS5 with optional auth, HTTP-proxy upstream with optional auth) to that proxy. The WebView gets `--proxy-server` via a narrowly-scoped patch of pywebview 6.2.1's hardcoded `AdditionalBrowserArguments` (fail-closed if the patch cannot apply — the window never silently falls back to a direct connection when the route is on), and the helper process receives the proxy via environment, never argv. A **Test route** button verifies the exit IP/country (Singapore or not) and whether roblox.com answers. RAM owns no Singapore server and ships no proxy of its own; the Roblox game client still connects directly, and proxy hosts are never sent credentials outside the existing HTTPS allowlist. A dead/unreachable route surfaces as an ordinary transport failure (`unknown`, last-known status preserved), never as proof of expiry. The proxy password is stored only in `settings.json` on this PC and is redacted from logs/messages. New settings strings ship in English, Vietnamese, Japanese, Korean, and Simplified Chinese; `--self-check` now also probes that the loopback bridge can start, and the Rust core gains the matching settings defaults.
 
 ## v1.2.4 — 2026-12-24
 

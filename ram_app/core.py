@@ -44,10 +44,11 @@ from .customization import (
     clean_font_size,
     clean_theme_name,
 )
+from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.2.4"
+VERSION = "1.3.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -82,6 +83,11 @@ DEFAULT_SETTINGS = {
     "check_on_startup": False,
     # Public builds are opt-in: /v1 refresh can replace a browser session.
     "session_maintenance": False,
+    # Singapore exit route (user-supplied proxy only; RAM owns no SG server).
+    # When enabled, WebView login + every RobloxAPI request go through the
+    # local bridge to this proxy. The Roblox game client is unaffected.
+    "sg_route_enabled": False,
+    "sg_proxy_url": "",
     "theme": "midnight",
     "sidebar_visible": True,
     "animations": True,
@@ -542,6 +548,11 @@ class AccountStore:
         settings["apply_773_fix"] = _as_bool(settings.get("apply_773_fix", True), True)
         settings["check_on_startup"] = _as_bool(settings.get("check_on_startup", False), False)
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
+        settings["sg_route_enabled"] = _as_bool(settings.get("sg_route_enabled", False), False)
+        settings["sg_proxy_url"] = clean_proxy_url(settings.get("sg_proxy_url", ""))
+        if not settings["sg_proxy_url"]:
+            # A missing/invalid proxy must never half-enable the route.
+            settings["sg_route_enabled"] = False
         settings["sidebar_visible"] = _as_bool(settings.get("sidebar_visible", True), True)
         settings["animations"] = _as_bool(settings.get("animations", True), True)
         theme = str(settings.get("theme", "midnight"))
@@ -1223,10 +1234,19 @@ def transport_self_check() -> tuple[bool, str]:
 
 class RobloxAPI:
     def __init__(self, timeout: float = 15.0, attempts: int = 3,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 proxy_url: str = ""):
         self.timeout = timeout
         self.attempts = max(1, attempts)
         self.sleep = sleep
+        # Optional Singapore exit route: a user-supplied HTTP(S)/SOCKS5 proxy.
+        # Empty/invalid means direct (current behaviour). Failures to reach the
+        # bridge surface as ordinary transport failures (status 0), so session
+        # classification stays "unknown", never a false "expired".
+        self.proxy_url = clean_proxy_url(proxy_url)
+
+    def set_proxy_url(self, proxy_url: str) -> None:
+        self.proxy_url = clean_proxy_url(proxy_url)
 
     def _request(self, method: str, url: str, cookie: str | None = None,
                  headers: dict | None = None, data: bytes | None = None,
@@ -1239,7 +1259,17 @@ class RobloxAPI:
         if headers:
             request_headers.update(headers)
         request = urllib.request.Request(url, data=data, headers=request_headers, method=method)
-        opener = urllib.request.build_opener(_NoRedirect())
+        handlers: list = [_NoRedirect()]
+        if self.proxy_url:
+            try:
+                bridge_url = ensure_bridge(self.proxy_url).local_url
+            except Exception as exc:
+                # Never leak the proxy URL (it may embed credentials) here.
+                return HttpResult(
+                    error=f"Singapore route unavailable ({safe_exception(exc)})", url=url)
+            handlers.append(urllib.request.ProxyHandler(
+                {"http": bridge_url, "https": bridge_url}))
+        opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_BODY_BYTES + 1)
