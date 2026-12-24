@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
 description = "Rust core for Roblox Account Manager: the same local bridge the web UI talks to"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 [[bin]]

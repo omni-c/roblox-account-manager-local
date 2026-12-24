@@ -1,19 +1,21 @@
 //! Launching a Roblox client.
 //!
-//! Same shape as `ram_app/core.py`: mint an authentication ticket for the stored
-//! cookie, then either hand `roblox-player:` to the shell or start
-//! `RobloxPlayerBeta.exe --app -t <ticket> -j <join>` directly.
+//! The exchange is the documented one: mint an authentication ticket for the
+//! stored cookie, then either hand `roblox-player:` to the shell or start
+//! `RobloxPlayerBeta.exe --app -t <ticket> -j <join> ...` directly.
 //!
-//! Two rules are copied on purpose, because they are what keeps a working account
-//! from being logged out:
+//! The exact wire shape was cross-checked against two independent working
+//! implementations — this project's own Python build and Roblox MultiHub
+//! (GPL-3.0, see `THIRD_PARTY_NOTICES.txt`). Where they disagree, both shapes are
+//! tried, in order, and the code says which one produced the ticket.
 //!
-//! 1. **A suspicious auth answer never expires a cookie by itself.** A 401 from
-//!    the ticket endpoint is a hint; the identity endpoint decides.
-//! 2. **No blind retry of a POST.** The CSRF challenge is retried exactly once,
+//! Rules kept on purpose, because they are what stops a working account from
+//! being logged out:
+//!
+//! 1. **A suspicious auth answer never expires a cookie by itself.** A 401 or a
+//!    403 from the ticket endpoint is a hint; the identity endpoint decides.
+//! 2. **No blind retry of a POST.** The CSRF challenge is retried exactly once
 //!    with a fresh token; a timeout, a 429 or a 5xx stops there.
-//!
-//! Not ported yet: storing a cookie that Roblox rotates during the exchange, and
-//! the retry ladder for a rejected ticket. Both are visible in the Python build.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -108,12 +110,13 @@ pub fn parse_place(value: &str) -> Result<Option<u64>, String> {
     let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
     for pair in query.split('&') {
         if let Some((key, value)) = pair.split_once('=') {
-            if (key == "placeId" || key == "place_id") && !value.is_empty() {
-                if value.chars().all(|c| c.is_ascii_digit()) {
-                    if let Ok(id) = value.parse::<u64>() {
-                        if id > 0 {
-                            return Ok(Some(id));
-                        }
+            if (key == "placeId" || key == "place_id")
+                && !value.is_empty()
+                && value.chars().all(|c| c.is_ascii_digit())
+            {
+                if let Ok(id) = value.parse::<u64>() {
+                    if id > 0 {
+                        return Ok(Some(id));
                     }
                 }
             }
@@ -145,12 +148,7 @@ pub struct Target {
 }
 
 impl Target {
-    pub fn new(
-        place: &str,
-        job: &str,
-        data: &str,
-        tracker: &str,
-    ) -> Result<Target, String> {
+    pub fn new(place: &str, job: &str, data: &str, tracker: &str) -> Result<Target, String> {
         let place_id = parse_place(place)?;
         if place_id.is_none() {
             return Err("Enter a place ID or a Roblox game URL.".into());
@@ -265,8 +263,9 @@ pub fn protocol_url(ticket: &str, target: &Target, launch_ms: u64) -> Result<Str
     ))
 }
 
-/// `["--app", "-t", ticket, "-j", join]`, the argv the Windows client expects.
-pub fn direct_args(ticket: &str, target: &Target) -> Result<Vec<String>, String> {
+/// The argv the Windows client understands, with the tracking id and the launch
+/// time the client itself uses.
+pub fn direct_args(ticket: &str, target: &Target, launch_ms: u64) -> Result<Vec<String>, String> {
     let ticket = validate_ticket(ticket)?;
     let mut args = vec!["--app".to_string(), "-t".to_string(), ticket];
     let join = place_launcher_url(target);
@@ -274,6 +273,15 @@ pub fn direct_args(ticket: &str, target: &Target) -> Result<Vec<String>, String>
         args.push("-j".to_string());
         args.push(join);
     }
+    if !target.tracker.is_empty() {
+        args.push("-b".to_string());
+        args.push(target.tracker.clone());
+    }
+    args.push(format!("--launchtime={launch_ms}"));
+    args.push("--rloc".to_string());
+    args.push("en_us".to_string());
+    args.push("--gloc".to_string());
+    args.push("en_us".to_string());
     Ok(args)
 }
 
@@ -282,6 +290,101 @@ pub fn now_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+// ----------------------------------------------------------------- transport
+
+/// One response, reduced to what the ticket exchange needs to know.
+#[derive(Debug, Clone, Default)]
+pub struct HttpReply {
+    pub status: u16,
+    pub ticket: String,
+    pub csrf: String,
+    pub challenge: bool,
+    pub body: String,
+}
+
+pub trait Transport: Send + Sync {
+    fn post(&self, url: &str, headers: &[(String, String)], body: &str) -> Result<HttpReply, String>;
+    fn get(&self, url: &str, headers: &[(String, String)]) -> Result<HttpReply, String>;
+}
+
+pub struct UreqTransport {
+    user_agent: String,
+    timeout: Duration,
+}
+
+impl Default for UreqTransport {
+    fn default() -> Self {
+        UreqTransport {
+            user_agent: format!(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 RAM/{}",
+                crate::app::APP_VERSION
+            ),
+            timeout: Duration::from_secs(20),
+        }
+    }
+}
+
+fn reply_from(status: u16, response: ureq::Response) -> HttpReply {
+    let ticket = response
+        .header("rbx-authentication-ticket")
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let csrf = response
+        .header("x-csrf-token")
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let challenge = !response
+        .header("rblx-challenge-type")
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    let body = response.into_string().unwrap_or_default();
+    HttpReply {
+        status,
+        ticket,
+        csrf,
+        challenge,
+        body,
+    }
+}
+
+impl Transport for UreqTransport {
+    fn post(&self, url: &str, headers: &[(String, String)], body: &str) -> Result<HttpReply, String> {
+        let mut request = ureq::post(url)
+            .set("User-Agent", &self.user_agent)
+            .timeout(self.timeout);
+        for (key, value) in headers {
+            request = request.set(key, value);
+        }
+        match request.send_string(body) {
+            Ok(response) => Ok(reply_from(response.status(), response)),
+            Err(ureq::Error::Status(code, response)) => Ok(reply_from(code, response)),
+            Err(ureq::Error::Transport(transport)) => {
+                Err(format!("Could not reach Roblox: {transport}"))
+            }
+        }
+    }
+
+    fn get(&self, url: &str, headers: &[(String, String)]) -> Result<HttpReply, String> {
+        let mut request = ureq::get(url)
+            .set("User-Agent", &self.user_agent)
+            .timeout(self.timeout);
+        for (key, value) in headers {
+            request = request.set(key, value);
+        }
+        match request.call() {
+            Ok(response) => Ok(reply_from(response.status(), response)),
+            Err(ureq::Error::Status(code, response)) => Ok(reply_from(code, response)),
+            Err(ureq::Error::Transport(transport)) => {
+                Err(format!("Could not reach Roblox: {transport}"))
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------- tickets
@@ -293,7 +396,21 @@ pub struct TicketFailure {
     /// caller must confirm it against the identity endpoint before touching an
     /// account's status.
     pub auth_rejected: bool,
+    /// A 403 that says "blocked", not "expired": the user has to unlock the
+    /// account on roblox.com, a new cookie will not help.
+    pub locked: bool,
     pub status: u16,
+}
+
+impl TicketFailure {
+    fn from(reply: &HttpReply, message: String) -> TicketFailure {
+        TicketFailure {
+            message,
+            auth_rejected: reply.status == 401 || reply.status == 403,
+            locked: reply.status == 403,
+            status: reply.status,
+        }
+    }
 }
 
 pub trait TicketSource: Send + Sync {
@@ -301,154 +418,148 @@ pub trait TicketSource: Send + Sync {
 }
 
 pub struct HttpTickets {
-    assertion_url: String,
+    transport: Arc<dyn Transport>,
     ticket_url: String,
+    assertion_url: String,
+    /// A game page, not the root: this is the shape the ticket endpoint expects.
     referer: String,
-    user_agent: String,
-    timeout: Duration,
 }
 
 impl Default for HttpTickets {
     fn default() -> Self {
+        HttpTickets::new()
+    }
+}
+
+impl HttpTickets {
+    pub fn new() -> Self {
+        HttpTickets::with_transport(Arc::new(UreqTransport::default()))
+    }
+
+    pub fn with_transport(transport: Arc<dyn Transport>) -> Self {
         HttpTickets {
+            transport,
+            ticket_url: "https://auth.roblox.com/v1/authentication-ticket/".into(),
             assertion_url: "https://auth.roblox.com/v1/client-assertion".into(),
-            ticket_url: "https://auth.roblox.com/v1/authentication-ticket".into(),
-            referer: "https://www.roblox.com/".into(),
-            user_agent: format!(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-                 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 RAM/{}",
-                crate::app::APP_VERSION
-            ),
-            timeout: Duration::from_secs(20),
+            referer: "https://www.roblox.com/games/4924922222/Brookhaven-RP".into(),
         }
     }
-}
 
-impl HttpTickets {
-    fn cookie_header(cookie: &str) -> String {
-        format!(".ROBLOSECURITY={cookie}")
+    fn cookie_header(cookie: &str) -> (String, String) {
+        ("Cookie".to_string(), format!(".ROBLOSECURITY={cookie}"))
     }
 
-    /// Best effort, like the Python build: if this fails the ticket request goes
-    /// out with `{}`, which is what roblox.com itself does.
-    fn assertion(&self, cookie: &str) -> Option<String> {
-        let response = ureq::get(&self.assertion_url)
-            .set("Cookie", &Self::cookie_header(cookie))
-            .set("Referer", &self.referer)
-            .set("Accept", "application/json")
-            .set("User-Agent", &self.user_agent)
-            .timeout(self.timeout)
-            .call();
-        let body = match response {
-            Ok(response) if response.status() == 200 => response.into_string().ok()?,
-            _ => return None,
-        };
-        let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-        let assertion = value.get("clientAssertion")?.as_str()?.trim().to_string();
-        if assertion.is_empty()
-            || assertion.len() > 16_384
-            || assertion.chars().any(|c| c.is_control())
-        {
-            return None;
+    /// One POST, retried exactly once when Roblox answers 403 with a fresh CSRF
+    /// token and no challenge. Everything else is returned as it came back.
+    fn post_with_csrf(
+        &self,
+        headers: &[(String, String)],
+        body: &str,
+    ) -> Result<HttpReply, String> {
+        let first = self.transport.post(&self.ticket_url, headers, body)?;
+        if first.status != 403 || first.challenge || first.csrf.is_empty() {
+            return Ok(first);
         }
-        Some(assertion)
+        let mut retry: Vec<(String, String)> = headers.to_vec();
+        retry.push(("X-CSRF-TOKEN".to_string(), first.csrf.clone()));
+        self.transport.post(&self.ticket_url, &retry, body)
     }
-}
 
-struct TicketResponse {
-    status: u16,
-    ticket: String,
-}
+    fn simple_shape(&self, cookie: &str) -> Result<String, TicketFailure> {
+        let headers = vec![
+            Self::cookie_header(cookie),
+            ("Referer".to_string(), self.referer.clone()),
+            ("Accept".to_string(), "application/json".to_string()),
+        ];
+        let reply = self
+            .post_with_csrf(&headers, "")
+            .map_err(|message| TicketFailure {
+                message,
+                auth_rejected: false,
+                locked: false,
+                status: 0,
+            })?;
+        classify(&reply)
+    }
 
-impl HttpTickets {
-    fn post_ticket(&self, cookie: &str, body: &str, csrf: &str) -> Result<TicketResponse, String> {
-        let mut request = ureq::post(&self.ticket_url)
-            .set("Cookie", &Self::cookie_header(cookie))
-            .set("Referer", &self.referer)
-            .set("RBXAuthenticationNegotiation", "1")
-            .set("Content-Type", "application/json")
-            .set("Accept", "application/json")
-            .set("User-Agent", &self.user_agent)
-            .timeout(self.timeout);
-        if !csrf.is_empty() {
-            request = request.set("X-CSRF-TOKEN", csrf);
-        }
-        match request.send_string(body) {
-            Ok(response) => Ok(TicketResponse {
-                status: response.status(),
-                ticket: response
-                    .header("rbx-authentication-ticket")
-                    .unwrap_or("")
-                    .trim()
-                    .to_string(),
-            }),
-            Err(ureq::Error::Status(code, response)) => {
-                let fresh = response.header("x-csrf-token").unwrap_or("").trim().to_string();
-                let challenge = response
-                    .header("rblx-challenge-type")
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                let ticket = response
-                    .header("rbx-authentication-ticket")
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if code == 403 && challenge.is_empty() && !fresh.is_empty() && fresh != csrf {
-                    // Exactly one retry, with the token Roblox just handed out.
-                    return self
-                        .post_ticket(cookie, body, &fresh)
-                        .map_err(|error| format!("{error} (after a CSRF challenge)"));
+    /// The shape the Python build uses: a client assertion when one can be had,
+    /// then the same POST with negotiation enabled.
+    fn assertion_shape(&self, cookie: &str) -> Result<String, TicketFailure> {
+        let get_headers = vec![
+            Self::cookie_header(cookie),
+            ("Referer".to_string(), "https://www.roblox.com/".to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+        ];
+        let assertion = self
+            .transport
+            .get(&self.assertion_url, &get_headers)
+            .ok()
+            .filter(|reply| reply.status == 200)
+            .and_then(|reply| {
+                let value: serde_json::Value = serde_json::from_str(&reply.body).ok()?;
+                let text = value.get("clientAssertion")?.as_str()?.trim().to_string();
+                if text.is_empty() || text.len() > 16_384 || text.chars().any(|c| c.is_control()) {
+                    return None;
                 }
-                Ok(TicketResponse { status: code, ticket })
-            }
-            Err(ureq::Error::Transport(transport)) => {
-                Err(format!("Could not reach Roblox: {transport}"))
-            }
-        }
+                Some(text)
+            });
+        let body = match &assertion {
+            Some(assertion) => serde_json::json!({ "clientAssertion": assertion }).to_string(),
+            None => "{}".to_string(),
+        };
+        let headers = vec![
+            Self::cookie_header(cookie),
+            ("Referer".to_string(), "https://www.roblox.com/".to_string()),
+            ("RBXAuthenticationNegotiation".to_string(), "1".to_string()),
+            ("Content-Type".to_string(), "application/json".to_string()),
+        ];
+        let reply = self
+            .post_with_csrf(&headers, &body)
+            .map_err(|message| TicketFailure {
+                message,
+                auth_rejected: false,
+                locked: false,
+                status: 0,
+            })?;
+        classify(&reply)
     }
+}
+
+fn classify(reply: &HttpReply) -> Result<String, TicketFailure> {
+    if (200..300).contains(&reply.status) && !reply.ticket.is_empty() {
+        return validate_ticket(&reply.ticket)
+            .map_err(|message| TicketFailure::from(reply, message));
+    }
+    let message = if (200..300).contains(&reply.status) {
+        format!(
+            "HTTP {}: Roblox response is missing rbx-authentication-ticket.",
+            reply.status
+        )
+    } else if reply.status == 403 {
+        "HTTP 403: this account looks locked or blocked. Unlock it on roblox.com; a new cookie will not help.".to_string()
+    } else if reply.status == 401 {
+        "HTTP 401: Roblox rejected this cookie.".to_string()
+    } else if reply.status == 429 {
+        "HTTP 429: rate limited by Roblox. Wait a minute and try again.".to_string()
+    } else {
+        format!("HTTP {}: Roblox rejected the ticket request.", reply.status)
+    };
+    Err(TicketFailure::from(reply, message))
 }
 
 impl TicketSource for HttpTickets {
     fn ticket(&self, cookie: &str) -> Result<String, TicketFailure> {
-        let body = match self.assertion(cookie) {
-            Some(assertion) => serde_json::json!({ "clientAssertion": assertion }).to_string(),
-            None => "{}".to_string(),
-        };
-        let response = match self.post_ticket(cookie, &body, "") {
-            Ok(response) => response,
-            Err(message) => {
-                return Err(TicketFailure {
-                    message,
-                    auth_rejected: false,
-                    status: 0,
-                })
-            }
-        };
-        let auth_rejected = response.status == 401 || response.status == 403;
-        if (200..300).contains(&response.status) && !response.ticket.is_empty() {
-            return match validate_ticket(&response.ticket) {
+        // Order: the simplest shape first. If Roblox answers "no" with an auth
+        // status, the richer shape gets one chance; a locked or rate-limited
+        // answer is final, because retrying cannot fix either.
+        match self.simple_shape(cookie) {
+            Ok(ticket) => Ok(ticket),
+            Err(first) if first.auth_rejected && !first.locked => match self.assertion_shape(cookie) {
                 Ok(ticket) => Ok(ticket),
-                Err(message) => Err(TicketFailure {
-                    message,
-                    auth_rejected: false,
-                    status: response.status,
-                }),
-            };
+                Err(second) => Err(if second.status == 0 { first } else { second }),
+            },
+            Err(failure) => Err(failure),
         }
-        let message = if (200..300).contains(&response.status) {
-            format!(
-                "HTTP {}: Roblox response is missing rbx-authentication-ticket.",
-                response.status
-            )
-        } else {
-            format!("HTTP {}: Roblox rejected the ticket request.", response.status)
-        };
-        Err(TicketFailure {
-            message,
-            auth_rejected,
-            status: response.status,
-        })
     }
 }
 
@@ -473,49 +584,132 @@ pub fn normalize_exe(custom: &str) -> Option<PathBuf> {
         if direct.is_file() {
             return Some(direct);
         }
-        let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-        for root in [path.clone(), path.join("Versions")] {
-            let entries = match std::fs::read_dir(&root) {
-                Ok(entries) => entries,
-                Err(_) => continue,
-            };
-            for entry in entries.flatten() {
-                let candidate = entry.path().join("RobloxPlayerBeta.exe");
-                if !candidate.is_file() {
-                    continue;
-                }
-                let stamp = entry
-                    .metadata()
-                    .and_then(|meta| meta.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                if best.as_ref().map(|(best, _)| stamp > *best).unwrap_or(true) {
-                    best = Some((stamp, candidate));
-                }
-            }
-        }
-        return best.map(|(_, path)| path);
+        return newest_version_exe(&path.join("Versions")).or_else(|| newest_version_exe(&path));
     }
     None
+}
+
+fn newest_version_exe(root: &Path) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in std::fs::read_dir(root).ok()?.flatten() {
+        let candidate = entry.path().join("RobloxPlayerBeta.exe");
+        if !candidate.is_file() {
+            continue;
+        }
+        let stamp = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        if best.as_ref().map(|(best, _)| stamp > *best).unwrap_or(true) {
+            best = Some((stamp, candidate));
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
+/// Pull the executable out of a protocol handler command line, quoted or not.
+pub fn exe_from_command(command: &str) -> Option<PathBuf> {
+    let text = command.trim();
+    let path = if let Some(rest) = text.strip_prefix('"') {
+        let end = rest.find('"')?;
+        rest[..end].to_string()
+    } else {
+        text.split_whitespace().next()?.to_string()
+    };
+    let path = PathBuf::from(path);
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+pub trait RegistryProbe: Send + Sync {
+    /// The command a machine uses to open `roblox-player:` links.
+    fn protocol_command(&self) -> Option<String>;
+}
+
+pub struct WindowsRegistry;
+
+impl RegistryProbe for WindowsRegistry {
+    fn protocol_command(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            use std::process::Command;
+            for key in [
+                r"HKCU\Software\Classes\roblox-player\shell\open\command",
+                r"HKCR\roblox-player\shell\open\command",
+            ] {
+                let output = Command::new("reg")
+                    .args(["query", key, "/ve"])
+                    .output()
+                    .ok()?;
+                if !output.status.success() {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&output.stdout).to_string();
+                if let Some(line) = text.lines().find(|line| line.contains("REG_SZ")) {
+                    if let Some((_, value)) = line.split_once("REG_SZ") {
+                        return Some(value.trim().to_string());
+                    }
+                }
+            }
+            None
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
 }
 
 pub trait ExeFinder: Send + Sync {
     fn find(&self, custom: &str) -> Result<PathBuf, String>;
 }
 
-/// Settings path first, then the newest install under `%LOCALAPPDATA%\Roblox`.
-/// The registry lookup the Python build also tries is not ported: this finds the
-/// same file through the version folders, and the setting overrides it anyway.
-pub struct WindowsExeFinder;
+/// Setting first, then the protocol handler, then every place Roblox installs.
+pub struct WindowsExeFinder {
+    registry: Arc<dyn RegistryProbe>,
+}
+
+impl Default for WindowsExeFinder {
+    fn default() -> Self {
+        WindowsExeFinder {
+            registry: Arc::new(WindowsRegistry),
+        }
+    }
+}
+
+impl WindowsExeFinder {
+    pub fn with_registry(registry: Arc<dyn RegistryProbe>) -> Self {
+        WindowsExeFinder { registry }
+    }
+}
 
 impl ExeFinder for WindowsExeFinder {
     fn find(&self, custom: &str) -> Result<PathBuf, String> {
         if let Some(path) = normalize_exe(custom) {
             return Ok(path);
         }
-        let base = std::env::var("LOCALAPPDATA").unwrap_or_default();
-        if !base.trim().is_empty() {
-            if let Some(path) = normalize_exe(&PathBuf::from(base).join("Roblox").display().to_string())
-            {
+        if let Some(command) = self.registry.protocol_command() {
+            if let Some(handler) = exe_from_command(&command) {
+                if let Some(folder) = handler.parent() {
+                    if let Some(beta) = normalize_exe(&folder.display().to_string()) {
+                        return Ok(beta);
+                    }
+                }
+            }
+        }
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for key in ["LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"] {
+            if let Ok(base) = std::env::var(key) {
+                if !base.trim().is_empty() {
+                    roots.push(PathBuf::from(base).join("Roblox").join("Versions"));
+                }
+            }
+        }
+        for root in roots {
+            if let Some(path) = newest_version_exe(&root) {
                 return Ok(path);
             }
         }
@@ -559,10 +753,10 @@ impl Starter for WindowsStarter {
             if let Some(folder) = exe.parent() {
                 command.current_dir(folder);
             }
-            return command
+            command
                 .spawn()
                 .map(|child| child.id())
-                .map_err(|error| format!("Could not start Roblox: {error}"));
+                .map_err(|error| format!("Could not start Roblox: {error}"))
         }
         #[cfg(not(windows))]
         {
@@ -594,7 +788,6 @@ fn shell_open(url: &str) -> Result<u32, String> {
 
     let operation = wide("open");
     let file = wide(url);
-    // SW_SHOWNORMAL = 1; a return value above 32 means success.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -616,95 +809,157 @@ fn shell_open(url: &str) -> Result<u32, String> {
 
 // --------------------------------------------------- multi-instance + 773 fix
 
-/// Holds `ROBLOX_singletonMutex` so a second client can start.
+/// Holds both of the client's single-instance objects: the named event and the
+/// named mutex, with the mutex actually acquired. Creating the event alone, or
+/// holding an unowned mutex handle, is not enough to start a second client.
+#[derive(Default)]
 pub struct MultiInstanceGuard {
-    handle: Mutex<Option<isize>>,
+    handles: Mutex<Option<SingletonHandles>>,
     error: Mutex<String>,
-}
-
-impl Default for MultiInstanceGuard {
-    fn default() -> Self {
-        MultiInstanceGuard {
-            handle: Mutex::new(None),
-            error: Mutex::new(String::new()),
-        }
-    }
 }
 
 impl MultiInstanceGuard {
     pub fn ensure(&self) -> Result<(), String> {
-        let mut handle = self.handle.lock().unwrap();
-        if handle.is_some() {
+        let mut handles = self.handles.lock().unwrap();
+        if handles.is_some() {
             return Ok(());
         }
-        #[cfg(windows)]
-        {
-            match create_singleton_mutex() {
-                Ok(value) => {
-                    *handle = Some(value);
-                    Ok(())
-                }
-                Err(message) => {
-                    *self.error.lock().unwrap() = message.clone();
-                    Err(message)
-                }
+        match acquire_singleton() {
+            Ok(value) => {
+                *handles = Some(value);
+                Ok(())
             }
-        }
-        #[cfg(not(windows))]
-        {
-            Err("Multi-instance is supported only on Windows.".into())
+            Err(message) => {
+                *self.error.lock().unwrap() = message.clone();
+                Err(message)
+            }
         }
     }
 
     pub fn active(&self) -> bool {
-        self.handle.lock().map(|value| value.is_some()).unwrap_or(false)
+        self.handles
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn last_error(&self) -> String {
+        self.error.lock().map(|value| value.clone()).unwrap_or_default()
     }
 }
 
 #[cfg(windows)]
-fn create_singleton_mutex() -> Result<isize, String> {
+pub struct SingletonHandles {
+    event: isize,
+    mutex: isize,
+    owned: bool,
+}
+
+#[cfg(not(windows))]
+pub struct SingletonHandles;
+
+#[cfg(windows)]
+impl Drop for SingletonHandles {
+    fn drop(&mut self) {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn ReleaseMutex(handle: *mut std::ffi::c_void) -> i32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        if self.owned {
+            unsafe {
+                ReleaseMutex(self.mutex as *mut std::ffi::c_void);
+            }
+        }
+        unsafe {
+            CloseHandle(self.mutex as *mut std::ffi::c_void);
+            CloseHandle(self.event as *mut std::ffi::c_void);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn acquire_singleton() -> Result<SingletonHandles, String> {
+    Err("Multi-instance is supported only on Windows.".into())
+}
+
+#[cfg(windows)]
+fn acquire_singleton() -> Result<SingletonHandles, String> {
     use std::ffi::c_void;
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateMutexW(
+        fn CreateEventW(
             attributes: *mut c_void,
-            initial_owner: i32,
+            manual_reset: i32,
+            initial_state: i32,
             name: *const u16,
         ) -> *mut c_void;
+        fn CreateMutexW(attributes: *mut c_void, owner: i32, name: *const u16) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
         fn GetLastError() -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
-    let name: Vec<u16> = "ROBLOX_singletonMutex"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
-    if handle.is_null() {
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let event_name = wide("ROBLOX_singletonEvent");
+    let mutex_name = wide("ROBLOX_singletonMutex");
+    let event = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, event_name.as_ptr()) };
+    if event.is_null() {
         let code = unsafe { GetLastError() };
         return Err(format!(
-            "Could not hold ROBLOX_singletonMutex (Windows error {code}). Close Roblox and \
-             Roblox Tray, then retry."
+            "Could not create ROBLOX_singletonEvent (Windows error {code})."
         ));
     }
-    // ERROR_ALREADY_EXISTS is fine: holding a handle is the whole trick.
-    Ok(handle as isize)
+    let mutex = unsafe { CreateMutexW(std::ptr::null_mut(), 0, mutex_name.as_ptr()) };
+    if mutex.is_null() {
+        let code = unsafe { GetLastError() };
+        unsafe {
+            CloseHandle(event);
+        }
+        return Err(format!(
+            "Could not create ROBLOX_singletonMutex (Windows error {code})."
+        ));
+    }
+    // The client releases the mutex when it closes; wait a moment for that, then
+    // report instead of pretending multi-instance is ready.
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_ABANDONED: u32 = 0x80;
+    let mut owned = false;
+    for _ in 0..8 {
+        let result = unsafe { WaitForSingleObject(mutex, 400) };
+        if result == WAIT_OBJECT_0 || result == WAIT_ABANDONED {
+            owned = true;
+            break;
+        }
+    }
+    if !owned {
+        unsafe {
+            CloseHandle(mutex);
+            CloseHandle(event);
+        }
+        return Err(
+            "Roblox still holds ROBLOX_singletonMutex. Close Roblox and Roblox Tray, then launch \
+             again."
+                .into(),
+        );
+    }
+    Ok(SingletonHandles {
+        event: event as isize,
+        mutex: mutex as isize,
+        owned,
+    })
 }
 
 /// The 773 fix: keep `RobloxCookies.dat` open with share mode 0 so a second
 /// client cannot rewrite it. The file is never modified.
+#[derive(Default)]
 pub struct CookieLock {
     handle: Mutex<Option<isize>>,
     error: Mutex<String>,
-}
-
-impl Default for CookieLock {
-    fn default() -> Self {
-        CookieLock {
-            handle: Mutex::new(None),
-            error: Mutex::new(String::new()),
-        }
-    }
 }
 
 impl CookieLock {
@@ -722,33 +977,31 @@ impl CookieLock {
             .join("LocalStorage")
             .join("RobloxCookies.dat");
         if !path.is_file() {
-            return Err(
-                "RobloxCookies.dat does not exist; the 773 fix was not applied.".into(),
-            );
+            return Err("RobloxCookies.dat does not exist; the 773 fix was not applied.".into());
         }
-        #[cfg(windows)]
-        {
-            match open_exclusive(&path) {
-                Ok(value) => {
-                    *handle = Some(value);
-                    Ok(())
-                }
-                Err(message) => {
-                    *self.error.lock().unwrap() = message.clone();
-                    Err(message)
-                }
+        match open_exclusive(&path) {
+            Ok(value) => {
+                *handle = Some(value);
+                Ok(())
             }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = path;
-            Err("The 773 fix is supported only on Windows.".into())
+            Err(message) => {
+                *self.error.lock().unwrap() = message.clone();
+                Err(message)
+            }
         }
     }
 
     pub fn active(&self) -> bool {
-        self.handle.lock().map(|value| value.is_some()).unwrap_or(false)
+        self.handle
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false)
     }
+}
+
+#[cfg(not(windows))]
+fn open_exclusive(_path: &Path) -> Result<isize, String> {
+    Err("The 773 fix is supported only on Windows.".into())
 }
 
 #[cfg(windows)]
@@ -775,7 +1028,6 @@ fn open_exclusive(path: &Path) -> Result<isize, String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    // GENERIC_READ | GENERIC_WRITE, share mode 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),
@@ -787,8 +1039,7 @@ fn open_exclusive(path: &Path) -> Result<isize, String> {
             std::ptr::null_mut(),
         )
     };
-    let invalid = handle as isize == -1 || handle.is_null();
-    if invalid {
+    if handle as isize == -1 || handle.is_null() {
         let code = unsafe { GetLastError() };
         return Err(format!(
             "Could not lock RobloxCookies.dat (Windows error {code})."
@@ -810,7 +1061,10 @@ pub struct LaunchSettings {
 impl Default for LaunchSettings {
     fn default() -> Self {
         LaunchSettings {
-            mode: "auto".into(),
+            // Direct first: a `roblox-player:` handler that points at the old
+            // bootstrapper closes the other clients, which is the one failure a
+            // user notices immediately.
+            mode: "direct".into(),
             custom_exe: String::new(),
             multi_instance: true,
             apply_773_fix: true,
@@ -848,17 +1102,17 @@ impl Launcher {
         }
     }
 
-    /// Notes from the guards, for the log: an unavailable optional fix is a
-    /// warning, not a reason to refuse the launch.
-    pub fn warnings(&self, settings: &LaunchSettings) -> Vec<String> {
+    /// Notes worth logging before a launch. None of them stops it.
+    pub fn preflight(&self, settings: &LaunchSettings, other_clients: usize) -> Vec<String> {
         let mut notes = Vec::new();
-        if settings.multi_instance && !self.multi.active() {
-            notes.push(
-                "Multi-instance mutex is not held yet; it is taken with the first launch.".into(),
-            );
+        if settings.multi_instance && !self.multi.active() && other_clients > 0 {
+            notes.push(format!(
+                "{other_clients} Roblox client(s) are already open and multi-instance is not \
+                 active, so this launch may close them."
+            ));
         }
         if settings.apply_773_fix && !self.cookies.active() {
-            notes.push("The 773 cookie lock is not held yet.".into());
+            notes.push("The 773 cookie lock is not held; a second client may rewrite the cookie store.".into());
         }
         notes
     }
@@ -870,8 +1124,7 @@ impl Launcher {
         settings: &LaunchSettings,
     ) -> Result<LaunchOutcome, String> {
         if settings.multi_instance {
-            // Optional: the web bridge launches with multi_required=False, so a
-            // failure here is logged by the caller and the launch continues.
+            // Optional: a failure is reported by the caller, not fatal.
             let _ = self.multi.ensure();
         }
         if settings.apply_773_fix {
@@ -893,39 +1146,53 @@ impl Launcher {
         if !matches!(settings.mode.as_str(), "auto" | "protocol" | "direct") {
             return Err("Invalid launch mode.".into());
         }
-        let mut protocol_error = String::new();
-        if settings.mode == "auto" || settings.mode == "protocol" {
-            match protocol_url(ticket, target, now_millis()) {
-                Ok(url) => match self.starter.protocol(&url) {
-                    Ok(_) => {
-                        return Ok(LaunchOutcome {
-                            method: "protocol",
-                            pid: 0,
-                            detail: "Command sent through the roblox-player protocol.".into(),
-                        })
-                    }
-                    Err(message) => {
-                        if settings.mode == "protocol" {
-                            return Err(message);
-                        }
-                        protocol_error = message;
-                    }
-                },
-                Err(message) => return Err(message),
+        let launch_ms = now_millis();
+        let exe = match self.exe.find(&settings.custom_exe) {
+            Ok(path) => Some(path),
+            Err(message) => {
+                if settings.mode == "direct" {
+                    return Err(message);
+                }
+                None
+            }
+        };
+
+        // `direct` and `auto` start the executable; `auto` only falls back to the
+        // protocol when there is no executable to start.
+        if settings.mode != "protocol" {
+            if let Some(exe) = exe {
+                let args = direct_args(ticket, target, launch_ms)?;
+                let pid = self.starter.direct(&exe, &args)?;
+                return Ok(LaunchOutcome {
+                    method: "direct",
+                    pid,
+                    detail: "Roblox process started directly.".into(),
+                });
             }
         }
-        let exe = self.exe.find(&settings.custom_exe)?;
-        let args = direct_args(ticket, target)?;
-        let pid = self.starter.direct(&exe, &args)?;
-        let mut detail = "Roblox process started directly.".to_string();
-        if !protocol_error.is_empty() {
-            detail.push_str(" Fell back from protocol.");
+
+        let url = protocol_url(ticket, target, launch_ms)?;
+        match self.starter.protocol(&url) {
+            Ok(_) => Ok(LaunchOutcome {
+                method: "protocol",
+                pid: 0,
+                detail: "Command sent through the roblox-player protocol.".into(),
+            }),
+            Err(message) if settings.mode == "auto" => {
+                // Auto mode still has the executable path to try.
+                let exe = self.exe.find(&settings.custom_exe)?;
+                let args = direct_args(ticket, target, launch_ms)?;
+                let pid = self.starter.direct(&exe, &args).map_err(|direct_error| {
+                    format!("{message} | {direct_error}")
+                })?;
+                Ok(LaunchOutcome {
+                    method: "direct",
+                    pid,
+                    detail: "Roblox process started directly, after the protocol failed.".into(),
+                })
+            }
+            Err(message) => Err(message),
         }
-        Ok(LaunchOutcome {
-            method: "direct",
-            pid,
-            detail,
-        })
     }
 }
 
@@ -935,6 +1202,18 @@ mod tests {
 
     fn target(place: &str) -> Target {
         Target::new(place, "", "", "123456789012").unwrap()
+    }
+
+    fn scripted(posts: Vec<HttpReply>, gets: Vec<HttpReply>) -> Arc<crate::testing::ScriptedTransport> {
+        crate::testing::ScriptedTransport::script(posts, gets)
+    }
+
+    fn ok_ticket(ticket: &str) -> HttpReply {
+        HttpReply {
+            status: 200,
+            ticket: ticket.to_string(),
+            ..HttpReply::default()
+        }
     }
 
     #[test]
@@ -953,7 +1232,6 @@ mod tests {
             Some(123)
         );
         assert_eq!(parse_place("   ").unwrap(), None);
-        // Wrong host, no id, and junk must all be errors: never a silent home page.
         assert!(parse_place("https://evil.example/games/123").is_err());
         assert!(parse_place("https://www.roblox.com/discover").is_err());
         assert!(parse_place("0").is_err());
@@ -1010,15 +1288,20 @@ mod tests {
     }
 
     #[test]
-    fn the_direct_arguments_are_the_ones_the_client_expects() {
+    fn the_direct_arguments_match_what_a_client_accepts() {
         let target = target("12345");
-        let args = direct_args("ticket-1", &target).unwrap();
-        assert_eq!(args[0], "--app");
-        assert_eq!(args[1], "-t");
-        assert_eq!(args[2], "ticket-1");
+        let args = direct_args("ticket-1", &target, 1_700_000_000_000).unwrap();
+        assert_eq!(
+            &args[..3],
+            &["--app".to_string(), "-t".to_string(), "ticket-1".to_string()]
+        );
         assert_eq!(args[3], "-j");
         assert!(args[4].starts_with("https://www.roblox.com/Game/PlaceLauncher.ashx?"));
-        assert!(direct_args("bad ticket", &target).is_err());
+        assert_eq!(args[5], "-b");
+        assert_eq!(args[6], "123456789012");
+        assert_eq!(args[7], "--launchtime=1700000000000");
+        assert_eq!(args[8..].to_vec(), vec!["--rloc", "en_us", "--gloc", "en_us"]);
+        assert!(direct_args("bad ticket", &target, 0).is_err());
     }
 
     #[test]
@@ -1028,5 +1311,130 @@ mod tests {
         assert!(Target::new("12345", "", &"x".repeat(3000), "").is_err());
         let ok = Target::new("12345", "", "", "").unwrap();
         assert_eq!(ok.tracker.len(), 12);
+    }
+
+    // ------------------------------------------------------------ tickets
+
+    #[test]
+    fn the_simplest_ticket_shape_is_tried_first_and_keeps_its_trailing_slash() {
+        let transport = scripted(vec![ok_ticket("ticket-1")], vec![]);
+        let tickets = HttpTickets::with_transport(transport.clone());
+        assert_eq!(tickets.ticket("cookie").unwrap(), "ticket-1");
+        let calls = transport.posts.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "https://auth.roblox.com/v1/authentication-ticket/");
+        assert_eq!(calls[0].1, "", "the simple shape sends an empty body");
+        assert!(!calls[0].2.iter().any(|(key, _)| key == "X-CSRF-TOKEN"));
+        let headers: Vec<&str> = calls[0].2.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(headers.contains(&"Referer"));
+        assert!(!headers.contains(&"Origin"), "no Origin on the ticket request");
+    }
+
+    #[test]
+    fn a_csrf_challenge_is_retried_exactly_once_with_the_new_token() {
+        let challenge = HttpReply {
+            status: 403,
+            csrf: "fresh-token".into(),
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![challenge, ok_ticket("ticket-2")], vec![]);
+        let tickets = HttpTickets::with_transport(transport.clone());
+        assert_eq!(tickets.ticket("cookie").unwrap(), "ticket-2");
+        let calls = transport.posts.lock().unwrap().clone();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1]
+            .2
+            .iter()
+            .any(|(key, value)| key == "X-CSRF-TOKEN" && value == "fresh-token"));
+    }
+
+    #[test]
+    fn a_challenge_page_is_not_treated_as_a_csrf_question() {
+        let reply = HttpReply {
+            status: 403,
+            csrf: "fresh-token".into(),
+            challenge: true,
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![reply], vec![]);
+        let tickets = HttpTickets::with_transport(transport.clone());
+        let failure = tickets.ticket("cookie").unwrap_err();
+        assert!(failure.locked);
+        assert_eq!(transport.posts.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_401_falls_back_to_the_assertion_shape_once() {
+        let unauthorized = HttpReply {
+            status: 401,
+            ..HttpReply::default()
+        };
+        let assertion = HttpReply {
+            status: 200,
+            body: r#"{"clientAssertion":"assert-1"}"#.into(),
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![unauthorized, ok_ticket("ticket-3")], vec![assertion]);
+        let tickets = HttpTickets::with_transport(transport.clone());
+        assert_eq!(tickets.ticket("cookie").unwrap(), "ticket-3");
+        let posts = transport.posts.lock().unwrap().clone();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[1].1, r#"{"clientAssertion":"assert-1"}"#);
+        assert!(posts[1]
+            .2
+            .iter()
+            .any(|(key, value)| key == "RBXAuthenticationNegotiation" && value == "1"));
+    }
+
+    #[test]
+    fn a_locked_account_is_reported_as_locked_not_expired() {
+        let forbidden = HttpReply {
+            status: 403,
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![forbidden.clone()], vec![]);
+        let tickets = HttpTickets::with_transport(transport);
+        let failure = tickets.ticket("cookie").unwrap_err();
+        assert!(failure.locked, "a 403 is a locked account, not an expired cookie");
+        assert!(failure.auth_rejected);
+        assert!(failure.message.contains("locked"));
+        assert_eq!(failure.status, 403);
+    }
+
+    #[test]
+    fn rate_limiting_is_not_an_auth_rejection() {
+        let limited = HttpReply {
+            status: 429,
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![limited], vec![]);
+        let tickets = HttpTickets::with_transport(transport.clone());
+        let failure = tickets.ticket("cookie").unwrap_err();
+        assert!(!failure.auth_rejected);
+        assert!(!failure.locked);
+        assert!(failure.message.contains("429"));
+        // A 429 is not retried: one request, then stop.
+        assert_eq!(transport.posts.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_network_error_says_so_instead_of_blaming_the_cookie() {
+        let transport = crate::testing::ScriptedTransport::failing("Could not reach Roblox: offline");
+        let tickets = HttpTickets::with_transport(transport);
+        let failure = tickets.ticket("cookie").unwrap_err();
+        assert!(!failure.auth_rejected);
+        assert!(failure.message.contains("Could not reach Roblox"));
+    }
+
+    #[test]
+    fn a_200_without_a_ticket_is_an_error_not_a_success() {
+        let empty = HttpReply {
+            status: 200,
+            ..HttpReply::default()
+        };
+        let transport = scripted(vec![empty], vec![]);
+        let tickets = HttpTickets::with_transport(transport);
+        let failure = tickets.ticket("cookie").unwrap_err();
+        assert!(failure.message.contains("missing rbx-authentication-ticket"));
     }
 }

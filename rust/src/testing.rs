@@ -7,11 +7,12 @@
 #![doc(hidden)]
 
 use serde_json::{Map, Value};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::crypto::{Crypto, DevCrypto};
-use crate::launch::{ExeFinder, Starter, TicketFailure, TicketSource};
+use crate::launch::{ExeFinder, HttpReply, Starter, TicketFailure, TicketSource, Transport};
 use crate::roblox::{RobloxApi, Status, Validation};
 use crate::sessions::{RobloxProcess, SessionBackend};
 use std::path::{Path, PathBuf};
@@ -217,5 +218,76 @@ impl ExeFinder for FakeExe {
             return Ok(PathBuf::from("C:/fake/RobloxPlayerBeta.exe"));
         }
         Ok(PathBuf::from(custom))
+    }
+}
+
+/// A transport that answers from a script, so the ticket exchange (CSRF retry,
+/// fallback shape, locked/rate-limited handling) is tested without a network.
+pub struct ScriptedTransport {
+    /// Every POST: (url, body, headers).
+    pub posts: Mutex<Vec<(String, String, Vec<(String, String)>)>>,
+    /// Every GET: (url, headers).
+    pub gets: Mutex<Vec<(String, Vec<(String, String)>)>>,
+    post_replies: Mutex<VecDeque<HttpReply>>,
+    get_replies: Mutex<VecDeque<HttpReply>>,
+    failure: Option<String>,
+}
+
+impl ScriptedTransport {
+    pub fn script(posts: Vec<HttpReply>, gets: Vec<HttpReply>) -> Arc<ScriptedTransport> {
+        Arc::new(ScriptedTransport {
+            posts: Mutex::new(Vec::new()),
+            gets: Mutex::new(Vec::new()),
+            post_replies: Mutex::new(posts.into()),
+            get_replies: Mutex::new(gets.into()),
+            failure: None,
+        })
+    }
+
+    pub fn failing(message: &str) -> Arc<ScriptedTransport> {
+        Arc::new(ScriptedTransport {
+            posts: Mutex::new(Vec::new()),
+            gets: Mutex::new(Vec::new()),
+            post_replies: Mutex::new(VecDeque::new()),
+            get_replies: Mutex::new(VecDeque::new()),
+            failure: Some(message.to_string()),
+        })
+    }
+}
+
+impl Transport for ScriptedTransport {
+    fn post(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: &str,
+    ) -> Result<HttpReply, String> {
+        self.posts
+            .lock()
+            .unwrap()
+            .push((url.to_string(), body.to_string(), headers.to_vec()));
+        if let Some(message) = &self.failure {
+            return Err(message.clone());
+        }
+        self.post_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| "scripted transport ran out of POST replies".to_string())
+    }
+
+    fn get(&self, url: &str, headers: &[(String, String)]) -> Result<HttpReply, String> {
+        self.gets
+            .lock()
+            .unwrap()
+            .push((url.to_string(), headers.to_vec()));
+        if let Some(message) = &self.failure {
+            return Err(message.clone());
+        }
+        self.get_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| "scripted transport ran out of GET replies".to_string())
     }
 }

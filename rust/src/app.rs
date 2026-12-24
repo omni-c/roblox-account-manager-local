@@ -764,6 +764,10 @@ impl App {
             Err(error) => return failure(error),
         };
         let settings = self.launch_settings();
+        let other_clients = self.inner.lock().unwrap().sessions.len();
+        for note in launcher.preflight(&settings, other_clients) {
+            self.log("warning", &note);
+        }
         self.inner
             .lock()
             .unwrap()

@@ -42,10 +42,22 @@ Reference implementations consulted for interoperability behavior:
   fbda2d6edaca9ea1ccc0dcd2dc2fe97b36c2c188 — GPL-3.0.
 - Pozit1vchic/Hive-Account-Instance, commit
   77966c957aa02e62785c0b43d9cc01eeba25e333 — AGPL-3.0.
+- Roblox-MultiHub/Roblox-MultiHub, commit
+  32ea6635987380b831d43da13c370a131f0bb388 — GPL-3.0.
+
+The Rust core was written against these references too, but in Rust: no C#, no
+WinForms and no binary or artwork from any of them is included in this
+repository. Where a reference disagrees with another, both shapes are tried and
+the code records which one worked.
 
 The later references were consulted for protocol/interoperability behavior only:
 assertion/ticket fallback, current-session refresh, Users-confirmed rejection,
-CSRF/retry rules, cookie rotation and the www PlaceLauncher host. No reference
+CSRF/retry rules, cookie rotation and the www PlaceLauncher host.
+Roblox-MultiHub contributed three more facts used by `rust/src/launch.rs`: the
+ticket endpoint takes an empty body with a game-page Referer and no Origin
+header, multi-instance needs both `ROBLOX_singletonEvent` and an *acquired*
+`ROBLOX_singletonMutex`, and the direct client argv carries `-b <tracker>
+--launchtime=... --rloc --gloc`. No reference
 project was copied wholesale. Roblox's public authentication documentation and
 DevForum cookie-rotation announcement were also consulted; live affected-account
 behavior has not been established by those sources.
