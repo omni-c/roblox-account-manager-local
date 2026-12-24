@@ -165,6 +165,7 @@ impl FakeTickets {
             ticket: Err(TicketFailure {
                 message: "HTTP 401: Roblox rejected the ticket request.".to_string(),
                 auth_rejected: true,
+                locked: false,
                 status: 401,
             }),
         })
