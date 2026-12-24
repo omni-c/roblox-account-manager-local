@@ -50,7 +50,48 @@ class PageWatchdogTests(unittest.TestCase):
         web_login_helper._watch_page_loading(
             window, loaded, stop, states.append, first_wait=0.01)
         window.load_url.assert_not_called()
-        self.assertEqual(states, [])
+        self.assertEqual(states, ["loaded"])
+
+    def test_watchdog_waits_for_app_ready_after_document_load(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        loaded.set()
+        stop = threading.Event()
+        states = []
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append, first_wait=0.01,
+            ready_wait=1.0, ready_poll=0.01, is_ready=lambda: True)
+        window.load_url.assert_not_called()
+        self.assertEqual(states, ["loaded"])
+
+    def test_watchdog_reloads_when_document_loads_but_form_never_appears(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        loaded.set()
+        stop = threading.Event()
+        states = []
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append, first_wait=0.01,
+            max_reloads=1, ready_wait=0.03, ready_poll=0.01,
+            is_ready=lambda: False)
+        self.assertEqual(window.load_url.call_count, 1)
+        self.assertEqual(states, ["loading", "stalled"])
+
+    def test_watchdog_falls_back_to_document_when_js_unavailable(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        loaded.set()
+        stop = threading.Event()
+        states = []
+
+        def broken_js():
+            raise RuntimeError("js bridge down")
+
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append, first_wait=0.01,
+            ready_wait=5.0, ready_poll=0.001, is_ready=broken_js)
+        window.load_url.assert_not_called()
+        self.assertEqual(states, ["loaded"])
 
     def test_manager_page_state_reads_helper_file(self):
         with tempfile.TemporaryDirectory() as temp:

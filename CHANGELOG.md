@@ -2,8 +2,19 @@
 
 ## Publication boundary
 
-- **v1.4.1 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.5.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.5.0 — 2026-12-24
+
+### Added
+
+- **Burst-load proxy ranking.** Finalists are now also tested with six parallel roblox.com GETs (each on its own tunnel) — the same concurrency profile as Chromium loading the login SPA. Proxies that accept a single GET but collapse under parallel load (the classic "HTML arrives, login form never appears" failure) are ranked below proxies that sustain full page loads; ranking still never hard-rejects a slow-but-working exit when it is the only option.
+- **WebView2 readiness watchdog.** The login helper now waits for the actual login form (password field present via JS) after the document loads, instead of trusting the document `loaded` event alone. If the SPA stalls through a slow upstream, the page reloads automatically (up to three times) and the dialog keeps showing "loading" instead of a false "page loaded"; if the JS bridge is unavailable it falls back to the document signal.
+
+### Fixed
+
+- **Bridge resource churn.** When Chromium cancels a request, the loopback bridge now shuts down the upstream socket immediately instead of leaving the return-direction pump thread blocked for up to 30 s, and the listen backlog is doubled — heavy parallel page loads no longer accumulate zombie threads/sockets.
 
 ## v1.4.1 — 2026-12-24
 

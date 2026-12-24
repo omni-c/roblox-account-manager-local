@@ -349,7 +349,7 @@ class LocalBridgeProxy:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", 0))
-        server.listen(128)
+        server.listen(256)
         server.settimeout(0.5)
         self._server = server
         self._stopped.clear()
@@ -467,7 +467,14 @@ class LocalBridgeProxy:
                                 name="ram-sg-bridge-back", daemon=True)
         back.start()
         _pump(client, upstream, client_leftover)
-        back.join(timeout=30)
+        # Client đã đóng/hủy (Chromium hủy request rất thường xuyên khi tải
+        # trang): đóng upstream ngay để luồng chiều về thoát tức thì thay vì
+        # treo giữ socket + thread tới 30 giây mỗi lần.
+        try:
+            upstream.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        back.join(timeout=2)
 
 
 _bridge_lock = threading.Lock()
@@ -786,7 +793,8 @@ def _read_http_head(rfile) -> tuple[int, dict[str, str]]:
     return status, headers
 
 
-def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0) -> float | None:
+def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0,
+                        path: str = "/") -> float | None:
     """Đo giây để tải thật trang chủ roblox.com qua ứng viên trên MỘT tunnel:
     CONNECT + TLS + GET / tới khi đọc xong headers và đoạn body đầu tiên.
 
@@ -809,8 +817,9 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0) -> float | No
         sock = context.wrap_socket(sock, server_hostname="www.roblox.com")
         sock.settimeout(timeout)
         rfile = sock.makefile("rb")
+        safe_path = path if path.startswith("/") else "/"
         request = (
-            "GET / HTTP/1.1\r\nHost: www.roblox.com\r\n"
+            f"GET {safe_path} HTTP/1.1\r\nHost: www.roblox.com\r\n"
             f"User-Agent: {_USER_AGENT}\r\nAccept: text/html\r\n\r\n"
         )
         sock.sendall(request.encode("utf-8", "ignore"))
@@ -839,6 +848,20 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0) -> float | No
                 pass
 
 
+
+def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> int:
+    """Đua tải song song 6 GET tới roblox.com qua cùng một proxy (mỗi GET một
+    tunnel riêng) như lúc trình duyệt tải trang login thật; trả số GET thành
+    công. Proxy chỉ chịu nổi một GET lẻ sẽ gục ở đây — nguyên nhân điển hình
+    của hiện tượng WebView2 nhận đủ HTML mà form đăng nhập không bao giờ
+    hiện vì các request song song bị treo/rớt."""
+    paths = ("/", "/login", "/favicon.ico", "/robots.txt", "/login", "/")
+    with ThreadPoolExecutor(max_workers=len(paths),
+                            thread_name_prefix="ram-sg-burst") as pool:
+        results = pool.map(
+            lambda path: _measure_roblox_get(parsed, timeout=timeout, path=path),
+            paths)
+        return sum(1 for elapsed in results if elapsed is not None)
 
 def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
     """Kiểm tra nhanh một proxy còn tải thật được roblox.com không (ms).
@@ -931,40 +954,50 @@ def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
     return measured
 
 
+def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
+                        ) -> tuple[int, int, int, DiscoveredProxy] | None:
+    """Xác minh một ứng viên: đường ra thật phải ở Singapore, roblox.com trả
+    lời được, và chịu nổi đợt tải song song. Trả khóa xếp hạng
+    (-burst_successes, latency_ms, thứ tự đợt, proxy) hoặc None."""
+    elapsed, order, candidate = item
+    try:
+        result = test_proxy_route(candidate.url, timeout=_SG_VERIFY_TIMEOUT)
+    except Exception:  # noqa: BLE001 - ứng viên này rớt vòng xác minh
+        return None
+    if not result.ok or result.country_code.upper() != "SG":
+        return None
+    burst_successes = _burst_check(candidate)
+    proxy = DiscoveredProxy(
+        url=candidate.url,
+        latency_ms=int(elapsed * 1000) or result.latency_ms,
+        exit_ip=result.exit_ip,
+        country_code="SG",
+        checked_at=time.time(),
+    )
+    return -burst_successes, proxy.latency_ms, order, proxy
+
+
 def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                          ) -> list[DiscoveredProxy]:
-    """Xác minh song song các ứng viên nhanh nhất: đường ra thật phải ở
-    Singapore và roblox.com phải trả lời được. Không loại ứng viên theo trần
-    độ trễ cứng — kết quả sắp xếp theo thời gian GET thật tăng dần (người
-    thắng đầu tiên, còn lại là pool dự phòng), nên proxy chậm vẫn thắng khi
-    đó là lựa chọn dùng được duy nhất."""
-    verified: list[DiscoveredProxy] = []
+    """Xác minh song song các ứng viên nhanh nhất và xếp hạng theo khả năng
+    tải trang thật: càng nhiều GET song song thành công càng tốt, rồi tới
+    thời gian GET đơn. Không loại ứng viên chậm-nhưng-dùng-được — chúng chỉ
+    xếp sau; người thắng đầu danh sách, còn lại là pool dự phòng."""
     if not finalists:
-        return verified
+        return []
+    ranked: list[tuple[int, int, int, DiscoveredProxy]] = []
     with ThreadPoolExecutor(max_workers=len(finalists),
                             thread_name_prefix="ram-sg-verify") as pool:
-        futures = {
-            pool.submit(test_proxy_route, candidate.url,
-                        timeout=_SG_VERIFY_TIMEOUT): (elapsed, candidate)
-            for elapsed, _order, candidate in finalists
-        }
+        futures = {pool.submit(_verify_sg_finalist, item): item for item in finalists}
         for future in as_completed(futures):
-            elapsed, candidate = futures[future]
             try:
-                result = future.result()
+                outcome = future.result()
             except Exception:  # noqa: BLE001, S112 - ứng viên này rớt vòng xác minh
                 continue
-            if not result.ok or result.country_code.upper() != "SG":
-                continue
-            verified.append(DiscoveredProxy(
-                url=candidate.url,
-                latency_ms=int(elapsed * 1000) or result.latency_ms,
-                exit_ip=result.exit_ip,
-                country_code="SG",
-                checked_at=time.time(),
-            ))
-    verified.sort(key=lambda item: item.latency_ms)
-    return verified
+            if outcome is not None:
+                ranked.append(outcome)
+    ranked.sort(key=lambda item: item[:3])
+    return [entry for *_rank, entry in ranked]
 
 
 def discover_singapore_proxy(deadline_seconds: float = 60.0,

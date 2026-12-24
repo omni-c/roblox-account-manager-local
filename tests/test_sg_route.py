@@ -566,7 +566,7 @@ class AutoDiscoveryTests(unittest.TestCase):
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, timeout=6.0):
+        def measure(parsed, timeout=8.0, path="/"):
             # Unique fastest so the winner never depends on thread timing.
             return 0.05 if (parsed.is_socks and parsed.port == 18080) else 0.30
 
@@ -615,7 +615,7 @@ class AutoDiscoveryTests(unittest.TestCase):
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, timeout=8.0):
+        def measure(parsed, timeout=8.0, path="/"):
             # 18080 is listed first, but its real GET is the slower one.
             return 0.05 if parsed.port == 18081 else 0.30
 
@@ -642,7 +642,7 @@ class AutoDiscoveryTests(unittest.TestCase):
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, timeout=8.0):
+        def measure(parsed, timeout=8.0, path="/"):
             return 9.0
 
         route_result = RouteTestResult(
@@ -676,7 +676,7 @@ class AutoDiscoveryTests(unittest.TestCase):
         import ram_app.network_route as nr
         from ram_app.network_route import RouteTestResult
 
-        def measure(parsed, timeout=6.0):
+        def measure(parsed, timeout=8.0, path="/"):
             return 0.05
 
         route_result = RouteTestResult(
