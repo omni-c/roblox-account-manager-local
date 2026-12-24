@@ -797,18 +797,24 @@ def discover_singapore_proxy(deadline_seconds: float = 35.0,
             "Try again later or use your own Singapore proxy.")
     if progress is not None:
         progress(f"{len(singapore)} Singapore exits. Measuring speed to roblox.com...")
-    measured: list[tuple[float, ParsedProxy]] = []
+    measured: list[tuple[float, int, ParsedProxy]] = []
     with ThreadPoolExecutor(max_workers=16, thread_name_prefix="ram-sg-speed") as pool:
-        futures = {pool.submit(_measure_tunnel, c): c for c in singapore[:48]}
+        futures = {
+            pool.submit(_measure_tunnel, c): (order, c)
+            for order, c in enumerate(singapore[:48])
+        }
         for future in as_completed(futures):
             if time.monotonic() > deadline:
                 break
             try:
-                measured.append((future.result(), futures[future]))
+                order, candidate = futures[future]
+                measured.append((future.result(), order, candidate))
             except Exception:  # noqa: BLE001, S112 - ứng viên chết/rớt vòng đo này
                 continue
-    measured.sort(key=lambda item: item[0])
-    for elapsed, candidate in measured[:4]:
+    # Tie-break equal latencies by list order so the winner is deterministic
+    # instead of depending on thread completion order.
+    measured.sort(key=lambda item: (item[0], item[1]))
+    for elapsed, _order, candidate in measured[:4]:
         result = test_proxy_route(candidate.url, timeout=10.0)
         if result.ok and result.country_code.upper() == "SG":
             if progress is not None:

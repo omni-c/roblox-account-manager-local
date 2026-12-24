@@ -568,7 +568,8 @@ class AutoDiscoveryTests(unittest.TestCase):
 
         def measure(parsed, target_host="www.roblox.com", target_port=443,
                     timeout=4.0):
-            return 0.05 if parsed.port == 18080 else 0.30
+            # Unique fastest so the winner never depends on thread timing.
+            return 0.05 if (parsed.is_socks and parsed.port == 18080) else 0.30
 
         route_result = RouteTestResult(
             ok=True, exit_ip="203.0.113.1", country_code="SG",
