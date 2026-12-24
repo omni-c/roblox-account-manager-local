@@ -2,8 +2,18 @@
 
 ## Publication boundary
 
-- **v1.2.2 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.2.3 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.3 — 2026-12-24
+
+### Fixed
+
+- **Frozen EXE lost the `idna` codec**, so every HTTPS request (session checks, ticket fetch, refresh) failed with `LookupError: unknown encoding: idna` in the packaged build while source runs stayed green. The PyInstaller spec now bundles the whole `encodings` package, `main.py` imports `encodings.idna` statically, transport failures surface as a clean "missing codec in this build" network error, and release builds must pass the new `RobloxAccountManager.exe --self-check` gate before publishing. Classification is unchanged where it matters: a transport failure is inconclusive (last-known status preserved), never proof of expiry — authoritative expiry still requires the identity endpoint's 401 / cookie invalidation with provenance, so previously stuck accounts revalidate conclusively on the next check.
+
+### Added
+
+- **Rust core standardized into this tree** (`rust/`, crate `ram-core` 1.2.3, adopted from the parallel Rust port): same `accounts.json`/`settings.json` storage and `dpapi:` cookie format (no migration step), loopback HTTP bridge serving the bundled web UI (`ram_app/webui/`). CI gains a `rust-core` job (build all targets, `cargo test`, release build on `windows-latest`), and the release ships `ram-core-1.2.3-windows-x64.zip` (binary + web UI) with a SHA-256 sidecar next to the primary Python EXE. Launching a client and Web login are not ported to Rust yet and answer "not ported" instead of doing nothing; the Python/Tk app remains the primary executable this release.
 
 ## v1.2.2 — 2026-12-24
 

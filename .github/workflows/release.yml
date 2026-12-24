@@ -74,6 +74,22 @@ jobs:
           $proc = Start-Process -FilePath $exe -ArgumentList "--version" -Wait -PassThru
           Write-Host "EXE --version exit=$($proc.ExitCode) size=$size"
           if ($proc.ExitCode -ne 0) { throw "Built EXE --version exited $($proc.ExitCode)" }
+          # Regression gate for the frozen-build idna loss: every HTTPS
+          # request needs the idna codec http.client loads at runtime.
+          $check = Start-Process -FilePath $exe -ArgumentList "--self-check" -Wait -PassThru
+          Write-Host "EXE --self-check exit=$($check.ExitCode)"
+          if ($check.ExitCode -ne 0) { throw "Built EXE --self-check exited $($check.ExitCode)" }
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build ram-core (Rust)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path rust\Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --manifest-path rust\Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package release assets
         shell: pwsh
@@ -86,6 +102,12 @@ jobs:
           $hash = (Get-FileHash .\dist\RobloxAccountManager.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  RobloxAccountManager.exe" | Set-Content -Path "dist\RAM-$version-windows-x64.exe.sha256" -Encoding ascii
           git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD
+          New-Item -ItemType Directory -Force dist\ram-core | Out-Null
+          Copy-Item rust\target\release\ram-core.exe dist\ram-core\
+          Copy-Item -Recurse ram_app\webui dist\ram-core\webui
+          Compress-Archive -Path dist\ram-core\* -DestinationPath "dist\ram-core-$version-windows-x64.zip" -Force
+          $coreHash = (Get-FileHash .\dist\ram-core\ram-core.exe -Algorithm SHA256).Hash.ToLower()
+          "$coreHash  ram-core.exe" | Set-Content -Path "dist\ram-core-$version-windows-x64.exe.sha256" -Encoding ascii
           Get-ChildItem dist\*.zip, dist\*.sha256, dist\*.exe | Select-Object Name, Length
 
       - name: Upload build artifacts (kept even if a gate fails)
@@ -98,6 +120,8 @@ jobs:
             dist/RAM-*-windows-x64.zip
             dist/RAM-*-source.zip
             dist/RAM-*-windows-x64.exe.sha256
+            dist/ram-core-*-windows-x64.zip
+            dist/ram-core-*-windows-x64.exe.sha256
           if-no-files-found: warn
           retention-days: 14
 
@@ -112,7 +136,9 @@ jobs:
             "dist\RobloxAccountManager.exe",
             "dist\RAM-$version-windows-x64.exe.sha256",
             "dist\RAM-$version-windows-x64.zip",
-            "dist\RAM-$version-source.zip"
+            "dist\RAM-$version-source.zip",
+            "dist\ram-core-$version-windows-x64.zip",
+            "dist\ram-core-$version-windows-x64.exe.sha256"
           )
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

@@ -27,8 +27,8 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.2.2') {
-            Write-Error "Expected 1.2.2, got: $version"
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.2.3') {
+            Write-Error "Expected 1.2.3, got: $version"
             exit 1
           }
       - name: Complete test suite
@@ -40,3 +40,18 @@ jobs:
             Where-Object { $_.FullName -notmatch '\\(build|dist|\.git)\\' }
           $hits = Select-String -Path $files.FullName -Pattern 'AKIA[0-9A-Z]{16}', '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
           if ($hits) { $hits | Format-Table; exit 1 }
+
+  rust-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build all targets
+        working-directory: rust
+        run: cargo build --all-targets
+      - name: Test ram-core
+        working-directory: rust
+        run: cargo test
+      - name: Build release binary
+        working-directory: rust
+        run: cargo build --release

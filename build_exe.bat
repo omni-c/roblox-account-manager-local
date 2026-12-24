@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Build Roblox Account Manager v1.2.2
+title Build Roblox Account Manager v1.2.3
 cd /d "%~dp0"
 
 echo ============================================
@@ -33,7 +33,7 @@ python -m ruff check .
 if errorlevel 1 goto :test_error
 python -m unittest discover -s tests
 if errorlevel 1 goto :test_error
-python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.2.2' else 1)"
+python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.2.3' else 1)"
 if errorlevel 1 goto :test_error
 python main.py --version
 if errorlevel 1 goto :test_error
@@ -51,7 +51,7 @@ echo.
 echo ============================================
 echo  DONE: dist\RobloxAccountManager.exe
 echo  Verify the exact artifact before release:
-echo    dist\RobloxAccountManager.exe --version  (expected: 1.2.2)
+echo    dist\RobloxAccountManager.exe --version  (expected: 1.2.3)
 echo    Get-FileHash .\dist\RobloxAccountManager.exe -Algorithm SHA256
 echo  Web login requires WebView2 Runtime and .NET Framework 4.7.2+.
 echo  A successful build is not Windows/Roblox certification.
