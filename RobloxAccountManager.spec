@@ -3,7 +3,11 @@
 import glob
 import os
 
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+)
 
 
 datas = [("THIRD_PARTY_NOTICES.txt", ".")]
@@ -19,7 +23,12 @@ a = Analysis(
     pathex=[],
     binaries=binaries,
     datas=datas,
+    # http.client/SSL encode URL hosts with the idna codec at runtime.
+    # Codec modules load lazily, so static analysis misses them and the
+    # frozen EXE then fails EVERY request with LookupError("unknown
+    # encoding: idna"). Bundle the whole encodings package explicitly.
     hiddenimports=[
+        "encodings.idna",
         "clr",
         "clr_loader",
         "pythonnet",
@@ -28,7 +37,7 @@ a = Analysis(
         "ram_app.i18n",
         "ram_app.customization",
         "ram_app.settings_dialog",
-    ],
+    ] + collect_submodules("encodings"),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

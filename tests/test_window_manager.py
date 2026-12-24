@@ -15,7 +15,15 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
-from ram_app.core import AccountStore, LaunchTarget, SecurityError, build_direct_args
+from ram_app.core import (
+    AccountStore,
+    HttpResult,
+    LaunchTarget,
+    RobloxAPI,
+    SecurityError,
+    build_direct_args,
+    transport_self_check,
+)
 from ram_app.window_manager import (
     GWL_STYLE,
     SW_MINIMIZE,
@@ -582,6 +590,53 @@ class SettingsIntegrationTests(unittest.TestCase):
             exe.write_bytes(b"MZ")
             args = build_direct_args(str(exe), "ticket", LaunchTarget(None, "", "", "tracker"))
         self.assertEqual(args[-2:], ["-b", "tracker"])
+
+
+FAKE_COOKIE = "_|WARNING:-DO-NOT-SHARE-THIS.--" + "x" * 48
+
+
+class TransportRobustnessTests(unittest.TestCase):
+    def test_transport_self_check_passes_in_source(self):
+        ok, detail = transport_self_check()
+        self.assertTrue(ok, detail)
+        self.assertIn("idna", detail)
+
+    def test_spec_bundles_encodings_for_frozen_builds(self):
+        # Regression guard: http.client encodes hosts via the idna codec at
+        # runtime; a frozen build without encodings.idna fails every request.
+        spec = (Path(__file__).resolve().parent.parent
+                / "RobloxAccountManager.spec").read_text(encoding="utf-8")
+        self.assertIn("encodings.idna", spec)
+        self.assertIn('collect_submodules("encodings")', spec)
+        main = (Path(__file__).resolve().parent.parent / "main.py").read_text(encoding="utf-8")
+        self.assertIn("import encodings.idna", main)
+
+    def test_lookup_error_maps_to_clean_transport_failure(self):
+        class BrokenOpener:
+            def open(self, *_args, **_kwargs):
+                raise LookupError("unknown encoding: idna")
+
+        api = RobloxAPI()
+        with mock.patch("ram_app.core.urllib.request.build_opener",
+                        return_value=BrokenOpener()):
+            result = api._request(
+                "GET", "https://users.roblox.com/v1/users/authenticated",
+                cookie=FAKE_COOKIE)
+        self.assertEqual(result.status, 0)
+        self.assertIn("missing codec", result.error)
+
+    def test_broken_transport_never_marks_session_expired(self):
+        class BrokenTransportAPI(RobloxAPI):
+            def _request(self, method, url, **_kwargs):
+                return HttpResult(
+                    error="Network request failed (unknown encoding: idna); "
+                          "missing codec in this build.",
+                    url=url)
+
+        result = BrokenTransportAPI().validate_cookie_stable(FAKE_COOKIE)
+        self.assertEqual(result.status, "unknown")
+        self.assertFalse(result.ok)
+        self.assertIsNone(result.user)
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY") or sys.platform.startswith("win"),

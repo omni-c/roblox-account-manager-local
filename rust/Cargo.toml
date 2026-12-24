@@ -1,0 +1,26 @@
+[package]
+name = "ram-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Rust core for Roblox Account Manager: the same local bridge the web UI talks to"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "ram-core"
+path = "src/main.rs"
+
+[dependencies]
+# JSON is the only thing the bridge speaks; keeping the dependency set this small
+# keeps the binary small and the supply chain boring.
+serde_json = "1"
+# Blocking HTTP client for talking to Roblox. No async runtime on purpose.
+ureq = "2.10"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

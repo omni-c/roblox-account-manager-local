@@ -12,6 +12,7 @@ Module này không chứa code C#/Rust của hai dự án; đây là implementat
 from __future__ import annotations
 
 import base64
+import codecs
 import ctypes
 import email.utils
 import json
@@ -46,7 +47,7 @@ from .customization import (
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -1194,6 +1195,32 @@ def _is_auth_error(result: HttpResult) -> bool:
     ))
 
 
+def transport_self_check() -> tuple[bool, str]:
+    """Probe the codecs every HTTPS request needs (idna host encoding).
+
+    http.client encodes URL hosts with the idna codec at runtime. A frozen
+    build that misses encodings.idna fails every request with
+    LookupError("unknown encoding: idna") while source runs stay green, so
+    release builds run this check (``--self-check``) before publishing.
+    Returns (ok, detail); detail is safe to print/log.
+    """
+    problems: list[str] = []
+    for encoding in ("idna", "utf-8", "ascii"):
+        try:
+            codecs.lookup(encoding)
+        except LookupError:
+            problems.append(f"missing codec: {encoding}")
+    for host in ("auth.roblox.com", "users.roblox.com", "www.roblox.com"):
+        try:
+            if host.encode("idna").decode("ascii") != host:
+                problems.append(f"idna round-trip mismatch: {host}")
+        except (LookupError, UnicodeError) as exc:
+            problems.append(f"idna encode failed for {host}: {safe_exception(exc)}")
+    if problems:
+        return False, "; ".join(problems)
+    return True, "transport codecs OK (idna/utf-8/ascii)"
+
+
 class RobloxAPI:
     def __init__(self, timeout: float = 15.0, attempts: int = 3,
                  sleep: Callable[[float], None] = time.sleep):
@@ -1227,6 +1254,12 @@ class RobloxAPI:
             if len(body) > MAX_BODY_BYTES:
                 body = b""
             return HttpResult(exc.code, list((exc.headers or {}).items()), body, "", url)
+        except LookupError as exc:
+            # A missing codec (classic frozen-build idna loss) must surface
+            # as a transport failure, never as an auth/expired signal.
+            return HttpResult(
+                error=f"Network request failed ({safe_exception(exc)}); "
+                      "missing codec in this build.", url=url)
         except Exception as exc:
             return HttpResult(error=safe_exception(exc), url=url)
 

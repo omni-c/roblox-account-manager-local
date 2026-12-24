@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import argparse
+
+# http.client encodes URL hosts with the idna codec at runtime; import it
+# statically so PyInstaller analysis bundles it into frozen builds.
+import encodings.idna  # noqa: F401
 import sys
 import tkinter as tk
 from tkinter import messagebox
@@ -33,11 +37,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Roblox Account Manager")
     parser.add_argument("--allow-insecure-dev", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="store_true")
+    parser.add_argument("--self-check", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.version:
         from ram_app.core import VERSION
         print(VERSION)
         return 0
+    if args.self_check:
+        from ram_app.core import transport_self_check
+        ok, detail = transport_self_check()
+        print(f"self-check: {detail}")
+        return 0 if ok else 1
 
     # Không bao giờ cho phép fallback plaintext trong frozen build.
     allow_insecure = bool(args.allow_insecure_dev and not getattr(sys, "frozen", False))
