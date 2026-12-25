@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import os
 import queue
+import random
 import subprocess
 import sys
 import threading
@@ -2770,7 +2771,9 @@ class App(tk.Tk):
                 self.post_event(
                     self._on_maintenance_result, account_id, name, result, generation,
                 )
-                self.maintenance_cancel.wait(1.0)
+                # Jittered spacing: a metronomic 1s cadence across many
+                # accounts is exactly the pattern rate limiters flag.
+                self.maintenance_cancel.wait(random.uniform(2.0, 5.0))
         finally:
             self.post_event(self._on_maintenance_worker_done, generation)
 
@@ -3141,7 +3144,9 @@ class App(tk.Tk):
                 "auto_refresh": self.settings.get("auto_refresh", "ask"),
                 "multi_required": multi_required,
                 "maintenance_due": due_for_maintenance,
-                "delay": float(self.settings.get("launch_delay", 2.0)),
+                # Jittered spacing: identical launch cadence across clients
+                # is a needless fingerprint; keep the user's delay as mean.
+                "delay": float(self.settings.get("launch_delay", 2.0)) * random.uniform(0.7, 1.4),
             })
             self.busy_stages[account_id] = "queued"
             self.launch_ids.add(account_id)
@@ -3235,8 +3240,12 @@ class App(tk.Tk):
                     if self.launch_cancel.is_set():
                         self.post_event(self._on_cancel_queued, request.account_id, generation)
                         continue
-                    if (outcome.get("status") != "valid"
-                            or not outcome.get("validated") or not outcome.get("cookie")):
+                    if (outcome.get("status") == "valid" and outcome.get("validated")
+                            and outcome.get("cookie")):
+                        # The main thread has already DPAPI-saved this exact validated
+                        # credential; only now may the ticket flow use it.
+                        request = replace(request, cookie=outcome["cookie"])
+                    elif outcome.get("auth_error") or not outcome.get("cookie"):
                         confirmed = bool(outcome.get("auth_error"))
                         result = LaunchResult(
                             False, request.account_id, "maintenance",
@@ -3246,9 +3255,16 @@ class App(tk.Tk):
                         )
                         self.post_event(self._on_launch_result, request.account_id, result, generation)
                         continue
-                    # The main thread has already DPAPI-saved this exact validated
-                    # credential; only now may the ticket flow use it.
-                    request = replace(request, cookie=outcome["cookie"])
+                    else:
+                        # Inconclusive maintenance (network/429/5xx/proxy blip)
+                        # must not block a launch whose stored session may be
+                        # perfectly fine: proceed with the stored credential
+                        # and let the ticket flow surface any real auth error.
+                        # Only a confirmed rejection aborts above.
+                        request = replace(request, cookie=outcome["cookie"])
+                        progress("maintenance",
+                                 "Session maintenance inconclusive (network); "
+                                 "launching with the stored session")
                 try:
                     # Không giữ network_lock khi chờ consent: prompt có thể mở tới 120 giây.
                     # Launch queue tự tuần tự; check/import vẫn dùng lock riêng.

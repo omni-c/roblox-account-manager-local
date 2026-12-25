@@ -421,6 +421,23 @@ class AntiAfkTests(unittest.TestCase):
         self.assertEqual(backend.keys, [0x20])
         self.assertEqual(backend.foreground, 1)  # restored after the pulse
 
+    def test_pulse_inter_window_sleep_is_jittered_within_bounds(self):
+        backend = FakeBackend()
+        sleeps = []
+        controller = AntiAfkController(
+            backend, sleep=sleeps.append, clock=lambda: 1000.0,
+            rng=__import__("random").Random(11))
+        windows = [WindowInfo(i, 10 + i) for i in (1, 2, 3, 4)]
+        for window in windows:
+            backend.rects[window.hwnd] = Rect(0, 0, 900, 700)
+        result = controller.pulse(windows, "space", 12, force=True)
+        self.assertEqual(result.pulsed, 4)
+        self.assertGreaterEqual(len(sleeps), 3)
+        for value in sleeps:
+            self.assertGreaterEqual(value, 0.05)
+            self.assertLessEqual(value, 0.35)
+        self.assertGreater(len(set(sleeps)), 1)  # not a metronome
+
     def test_pulse_zoom_presses_i_then_o(self):
         backend = FakeBackend()
         backend.rects[1] = Rect(0, 0, 900, 700)

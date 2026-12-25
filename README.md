@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.1.1
+# Roblox Account Manager (RAM) v1.2.0
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.1.1, targeting Windows x64 and ARM64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.2.0, targeting Windows x64 and ARM64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.1.1
+## What is included in v1.2.0
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -27,6 +27,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - Configurable accent color, font family/size, button style/padding, and animation speed.
 - A larger, validated Settings dialog with fixed footer and scrolling on small screens.
 - **Automatic `/v1` session maintenance is now opt-in (OFF by default for new/missing settings).** An explicit existing opt-in is preserved.
+- **Session maintenance is de-synchronized and failure-aware (v1.2.0):** accounts no longer all become due at once — first-ever maintenance is spread deterministically across the current 6-hour window by account id, recurring due times carry a stable per-account offset, the maintenance worker spaces accounts with jittered waits, and failures back off by kind (rate-limited → 45 min, network → 30 min, other → 15 min). The shared retry path honors `Retry-After` in numeric and HTTP-date form (up to 15 s). Launch-queue delays and anti-AFK inter-window gaps are jittered around your settings instead of firing on an exact metronome. Expiry marking stays strict: only an authoritative rejection of the exact stored cookie marks an account expired — network blips, 429s, 5xx, timeouts and parse failures stay inconclusive and keep your last-known status, and an inconclusive maintenance check no longer blocks launching with the stored session.
 - More robust details-scroll restoration after rebuilding a Tk canvas.
 - GitHub-oriented CI, security/contributing docs, release checklist, clean-source packaging, and reproducible test commands.
 - **Windows page (Windows only):** client window layout (auto/grid/fixed-size with measured Roblox minimum sizes, gap/margin/scale, multi-monitor and work-area support, optional borderless/always-on-top/account-named titles), per-client **anti-AFK** pulses (nudge/space/zoom with jitter; the window in use is skipped and focus/cursor are restored), CPU priority, memory trimming, graphics presets merged into `ClientAppSettings.json` (your other keys are preserved), FPS-cap and in-game-volume writers for Roblox's `GlobalBasicSettings` (written only on a real value change; pre-edit backups are kept in RAM's own folder, never inside Roblox's), and an opt-in crash watcher with bounded relaunches, cooldowns, and a mass-exit pause. Only windows RAM launched in the current session are ever touched; everything on this page is OFF by default.
@@ -65,7 +66,7 @@ RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Sin
 
 ## Install and first run
 
-**The current source package contains no EXE. Any separately supplied v1.1.1 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE. Any separately supplied v1.2.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 matching your machine (x64/ARM64) and the pinned requirements, then run the source checks in **Build from source**.
@@ -73,7 +74,7 @@ RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Sin
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the asset from the release (every asset carries a SHA-256 digest on the release page), run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.1.1.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the asset from the release (every asset carries a SHA-256 digest on the release page), run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.2.0.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -125,7 +126,7 @@ To build the Windows executable (onedir folder: EXE + `_internal`), run `build_e
 Expected version:
 
 ```text
-1.1.1
+1.2.0
 ```
 
 On Linux with a virtual display, the local source checks are:

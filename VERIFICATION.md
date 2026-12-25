@@ -1,14 +1,14 @@
-# Verification — v1.1.1 current source candidate (2026-12-25)
+# Verification — v1.2.0 current source candidate (2026-12-25)
 
 ## Status and publication boundary
 
-This document describes the **current `1.1.1` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
+This document describes the **current `1.2.0` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
 
 The source package contains exactly **53 reviewed files** and no EXE. Any separately supplied executable is an unsigned candidate tied only to its own exact SHA-256 and delivery guide.
 
 ## Current working-source evidence
 
-The v1.1.1 working source passed compilation, Ruff, **319 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.1.1` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
+The v1.2.0 working source passed compilation, Ruff, **324 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.2.0` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
 
 Exact duration and log paths are retained in external delivery evidence. Hash-specific clean-ZIP replay, static-packaging replay, recursive EXE inspection, and delivered-copy checks are **not asserted inside this source file**: editing this document changes the ZIP bytes, so those results belong in a separate guide tied to the final SHA-256 values.
 
@@ -37,10 +37,10 @@ python3 main.py --version
 The expected version output is:
 
 ```text
-1.1.1
+1.2.0
 ```
 
-## What the 319 tests cover
+## What the 324 tests cover
 
 - Exact credential host allowlists, assertion/ticket flow, bounded safe retries, one CSRF retry, current-session `/v2` renewal, redaction, fail-closed DPAPI storage, launch formatting, mutex/cookie-lock fakes, and queue/cancel safety.
 - `/v1` authenticated empty POST, current-value acceptance, exact newest-cookie validation, `/v1` versus `/v2` same-value distinction, and inconclusive network/429/5xx/CSRF handling.
@@ -63,7 +63,7 @@ These are synthetic fake-HTTP/fake-launcher/fake-window/Tk tests. They do not co
 - Source/docs/CI/build text is reviewed while generated outputs are excluded. No private key, AWS access-key pattern, real-looking cookie value, local account-data file, forbidden artifact, or symlink may be present. Test credentials must be explicitly synthetic.
 - Production review checks for `eval`/`exec`, `shell=True`, disabled TLS verification, and Python theme evaluation. Reviewed subprocess calls must use fixed argument arrays without a shell.
 - Static local import-closure review must reach all local application/helper modules. `RobloxAccountManager.spec` explicitly includes i18n/customization/settings modules and collects WebView2, Python.NET/clr_loader, and EdgeChromium assets. Static review is not EXE archive inspection.
-- `build_exe.bat` and CI require version `1.1.1`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
+- `build_exe.bat` and CI require version `1.2.0`; batch `goto` labels are checked statically. The batch file has not been executed on native Windows.
 - Recursive PyInstaller archive inspection, exact notices/licenses comparison, PE/unsigned-status checks, and `--version` on the exact delivered EXE are separate artifact gates recorded externally.
 
 ## Verification limitations
@@ -74,7 +74,7 @@ No real cookie, Roblox request, refresh consent, native Windows test, live bench
 
 Redaction covers named fields and known opaque formats, not arbitrary unknown credentials in free prose. Review every Activity export manually before sharing. Never publish cookies, passwords, tokens, tickets, CSRF values, client assertions, `accounts.json`, backups, WebView profiles, or unredacted account-identifying images.
 
-## Required before calling v1.1.1 release-verified
+## Required before calling v1.2.0 release-verified
 
 1. On clean Windows 10/11 x64 and ARM64 machines with Python 3.12 matching each architecture, rerun compilation, Ruff, all tests, and the exact version check; build from the reviewed clean source with `RobloxAccountManager.spec`/`build_exe.bat`.
 2. Record the exact executable's size and SHA-256; inspect its onefile archive for helper, maintenance, UI/core, i18n, theme, customization, EdgeChromium, Python.NET/clr_loader, and WebView2 assets. Run `--version` and helper dispatch on that exact hash and verify the delivered copy byte-for-byte.

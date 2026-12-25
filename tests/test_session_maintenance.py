@@ -299,6 +299,67 @@ class RotationMaintenanceTests(unittest.TestCase):
             account, COOKIE_OLD, crypto=crypto, now=NOW + timedelta(days=2),
         ))
 
+    def test_account_spread_is_deterministic_bounded_and_id_based(self):
+        maintenance = self.require_maintenance()
+        for account_id in ("acc-1", "acc-2", "acc-3", "zzz", "12345"):
+            first = maintenance._account_spread_seconds({"id": account_id}, 21600)
+            second = maintenance._account_spread_seconds({"id": account_id}, 21600)
+            self.assertEqual(first, second)
+            self.assertGreaterEqual(first, 0)
+            self.assertLess(first, 21600)
+        # No id / degenerate modulo: legacy immediate behavior preserved.
+        self.assertEqual(maintenance._account_spread_seconds({}, 21600), 0)
+        self.assertEqual(maintenance._account_spread_seconds({"id": "x"}, 0), 0)
+        self.assertEqual(maintenance._account_spread_seconds({"id": ""}, 21600), 0)
+
+    def test_first_maintenance_staggers_accounts_across_window(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        ids = [f"account-{i}" for i in range(12)]
+        interval = int(maintenance.MAINTENANCE_INTERVAL.total_seconds())
+        epoch = int(NOW.timestamp())
+        window_start = epoch - (epoch % interval)
+        start = datetime.fromtimestamp(window_start, tz=UTC)
+        due_at = {}
+        for account_id in ids:
+            account = {"id": account_id, "status": "valid", "cookie_meta_enc": ""}
+            moment = start
+            for _ in range(25):
+                if maintenance.maintenance_due(account, COOKIE_OLD, crypto=crypto, now=moment):
+                    due_at[account_id] = moment
+                    break
+                moment += timedelta(minutes=15)
+            self.assertIn(account_id, due_at)
+        # Not a thundering herd: distinct due instants across the cohort.
+        self.assertGreater(len(set(due_at.values())), 4)
+        # Legacy accounts without an id are due right at window start.
+        legacy = {"status": "valid", "cookie_meta_enc": ""}
+        self.assertTrue(maintenance.maintenance_due(
+            legacy, COOKIE_OLD, crypto=crypto, now=start))
+
+    def test_failed_maintenance_backoff_scales_with_http_status(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        expectations = {
+            429: maintenance.MAINTENANCE_RETRY_DELAY_RATE_LIMIT,
+            0: maintenance.MAINTENANCE_RETRY_DELAY_TRANSPORT,
+            500: maintenance.MAINTENANCE_RETRY_DELAY,
+        }
+        for status, delay in expectations.items():
+            account = {"cookie_meta_enc": ""}
+            result = maintenance.MaintenanceResult(
+                "unknown", cookie=COOKIE_OLD, http_status=status,
+                error="boom", maintained=False,
+            )
+            maintenance.write_maintenance_result_metadata(
+                crypto, account, COOKIE_OLD, result, now=NOW)
+            metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+            self.assertEqual(
+                metadata.get("retry_after"),
+                (NOW + delay).isoformat(timespec="seconds"),
+                f"http_status={status}",
+            )
+
 
 class WebCaptureValidationTests(unittest.TestCase):
     class Window:

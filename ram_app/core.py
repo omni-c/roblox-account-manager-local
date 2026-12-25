@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -1334,9 +1334,20 @@ class RobloxAPI:
     @staticmethod
     def _retry_delay(result: HttpResult, attempt: int) -> float:
         delay = 0.4 * (2 ** attempt)
-        retry_after = result.header("Retry-After")
+        retry_after = result.header("Retry-After").strip()
         if retry_after.isdigit():
-            delay = max(delay, min(5, int(retry_after)))
+            delay = max(delay, min(15, int(retry_after)))
+        elif retry_after:
+            # HTTP-date form of Retry-After; honor it within the same cap.
+            try:
+                when = email.utils.parsedate_to_datetime(retry_after)
+            except Exception:  # malformed header: keep plain backoff
+                when = None
+            if when is not None:
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                remaining = (when - datetime.now(UTC)).total_seconds()
+                delay = max(delay, min(15.0, max(0.0, remaining)))
         return delay
 
     def _validate_endpoint(self, url: str, cookie: str) -> tuple[HttpResult, dict | None, str]:

@@ -2294,7 +2294,9 @@ class AntiAfkController:
                 else:
                     failed.append(window.hwnd)
                     self._next_due[window.hwnd] = self.clock() + self._delay(interval_seconds)
-                self.sleep(0.05)
+                # Jittered gap between pokes so a multi-window pulse never
+                # looks like a metronome from the outside.
+                self.sleep(self.rng.uniform(0.05, 0.35))
         finally:
             try:
                 if (foreground and self.backend.is_window(foreground)

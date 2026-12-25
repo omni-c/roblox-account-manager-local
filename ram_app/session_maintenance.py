@@ -29,6 +29,8 @@ from .core import (
 
 MAINTENANCE_INTERVAL = timedelta(hours=6)
 MAINTENANCE_RETRY_DELAY = timedelta(minutes=15)
+MAINTENANCE_RETRY_DELAY_TRANSPORT = timedelta(minutes=30)
+MAINTENANCE_RETRY_DELAY_RATE_LIMIT = timedelta(minutes=45)
 MAINTENANCE_EXPIRY_SKEW = timedelta(minutes=5)
 METADATA_VERSION = 1
 _METADATA_FIELDS = ("maintained_at", "expires_at", "retry_after")
@@ -123,6 +125,20 @@ def clear_cookie_metadata(account: dict) -> None:
     account["cookie_meta_enc"] = ""
 
 
+def _account_spread_seconds(account: dict, modulo: int) -> int:
+    """Deterministic per-account offset in [0, modulo) seconds.
+
+    Derived from the stable account id (never the rotating cookie), so the
+    spread survives cookie rotation and restarts without stored state.
+    Accounts without an id spread to 0 (due immediately, legacy behavior).
+    """
+    raw = str(account.get("id") or "")
+    if not raw or modulo <= 0:
+        return 0
+    digest = hashlib.sha256(raw.encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big") % modulo
+
+
 def maintenance_due(account: dict, cookie: str, now: datetime | None = None,
                     crypto=None) -> bool:
     """Whether rotation maintenance is due for this exact account credential.
@@ -146,9 +162,32 @@ def maintenance_due(account: dict, cookie: str, now: datetime | None = None,
     if expires_at and expires_at <= moment + MAINTENANCE_EXPIRY_SKEW:
         return True
     maintained_at = _parse_time(metadata.get("maintained_at"))
+    interval_s = int(MAINTENANCE_INTERVAL.total_seconds())
     if maintained_at is None:
-        return True
-    return maintained_at <= moment - MAINTENANCE_INTERVAL
+        # First-ever maintenance for this account: spread deterministically
+        # across the current interval window (epoch-aligned). Enabling
+        # maintenance — or importing many accounts — therefore never fires
+        # every account at startup; each becomes due at its own offset.
+        epoch = int(moment.timestamp())
+        window_start = epoch - (epoch % interval_s)
+        return epoch >= window_start + _account_spread_seconds(account, interval_s)
+    # Recurring cadence plus a stable per-account offset (0-30 min) so a
+    # cohort maintained together does not become due together again.
+    offset = timedelta(seconds=_account_spread_seconds(account, 1800))
+    return maintained_at + MAINTENANCE_INTERVAL + offset <= moment
+
+
+def _retry_delay_for(result: MaintenanceResult) -> timedelta:
+    """Backoff before the next maintenance attempt, by failure kind.
+
+    Rate limiting gets the longest pause (retrying into a 429 only extends
+    it), transport failures a medium one, everything else the base delay.
+    """
+    if result.http_status == 429:
+        return MAINTENANCE_RETRY_DELAY_RATE_LIMIT
+    if result.http_status == 0:
+        return MAINTENANCE_RETRY_DELAY_TRANSPORT
+    return MAINTENANCE_RETRY_DELAY
 
 
 def write_maintenance_result_metadata(crypto, account: dict, cookie: str,
@@ -163,7 +202,7 @@ def write_maintenance_result_metadata(crypto, account: dict, cookie: str,
         crypto, account, cookie,
         maintained_at=_iso(moment) if maintained else "",
         expires_at=result.cookie_expires_at if same_cookie else "",
-        retry_after="" if maintained else _iso(moment + MAINTENANCE_RETRY_DELAY),
+        retry_after="" if maintained else _iso(moment + _retry_delay_for(result)),
     )
 
 

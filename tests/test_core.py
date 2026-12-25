@@ -496,6 +496,21 @@ class SequenceAPI(RobloxAPI):
 
 
 class ApiTests(unittest.TestCase):
+    def test_retry_delay_honors_http_date_retry_after(self):
+        import email.utils
+        from datetime import UTC, datetime, timedelta
+
+        soon = email.utils.format_datetime(
+            datetime.now(UTC) + timedelta(seconds=10), usegmt=True)
+        delay = RobloxAPI._retry_delay(http(429, [("Retry-After", soon)]), 0)
+        self.assertGreaterEqual(delay, 8.0)
+        self.assertLessEqual(delay, 15.0)
+        # Numeric Retry-After is capped at 15s; malformed falls back to backoff.
+        self.assertEqual(
+            RobloxAPI._retry_delay(http(429, [("Retry-After", "90")]), 0), 15)
+        self.assertEqual(
+            RobloxAPI._retry_delay(http(503, [("Retry-After", "soon")]), 0), 0.4)
+
     def test_ticket_flow_sends_assertion_body_headers_and_csrf_retry(self):
         api = SequenceAPI([
             json_http({"clientAssertion": "assertion-secret"}),

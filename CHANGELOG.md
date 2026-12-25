@@ -2,8 +2,20 @@
 
 ## Publication boundary
 
-- **v1.1.1 is the current version.** v1.0.0–v1.1.0 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.2.0 is the current version.** v1.1.1 is the previous public release; v1.0.0–v1.1.0 are earlier public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.0 — 2026-12-25
+
+### Changed
+
+- **Session maintenance is de-synchronized per account.** Enabling maintenance (or importing many accounts) previously made every due account fire within seconds of startup/toggle-on, and a cohort maintained together stayed due together every 6 hours — a uniform burst pattern. First-ever maintenance now spreads deterministically across the current 6-hour window by account id (SHA-256 of the stable id; accounts without an id keep the legacy immediate behavior), recurring due times add a stable per-account 0–30 minute offset, and the maintenance worker spaces accounts with jittered 2–5 s waits instead of a fixed 1 s metronome. The spread is derived from the id only, so it survives cookie rotation and restarts with no stored state.
+- **Failed maintenance backs off by failure kind.** A 429 now waits 45 minutes before the next attempt (retrying into a rate limit only extends it), a transport failure 30 minutes, and other failures keep the 15-minute base. The shared HTTP retry path also honors the HTTP-date form of `Retry-After` (previously only the numeric form, capped at 5 s; both forms now cap at 15 s), and malformed values fall back to plain exponential backoff.
+
+### Fixed
+
+- **An inconclusive maintenance result no longer blocks launching.** When session maintenance at launch hit a network problem, 429, or 5xx, the launch was aborted with `maintenance_failed` even though the stored session might be perfectly fine. Inconclusive outcomes now proceed with the stored credential and let the ticket flow surface any real authentication error; only a confirmed rejection of the exact stored cookie aborts the launch (with the existing relogin flow). Expiry classification itself is unchanged and was re-audited end to end: only an authoritative identity-endpoint rejection of the exact stored cookie marks an account expired — transport errors, 429/5xx, timeouts, parse failures, CSRF/challenges, legacy-endpoint results, ambiguous cookie scope, and rejection of only a replacement rotation all stay inconclusive and preserve last-known status and the stored cookie.
+- **Launch-queue and anti-AFK cadence is jittered.** The launch queue multiplied the configured inter-client delay by a fixed factor per client; it now jitters ×0.7–1.4 around your setting, and anti-AFK pulses use jittered 0.05–0.35 s inter-window gaps instead of a fixed 50 ms — less mechanical uniformity from automation that is already on your own machine. No detection evasion is claimed or attempted: RAM does not hide its files, processes, or traffic, and no network cadence change can guarantee an account will never be flagged.
 
 ## v1.1.1 — 2026-12-25
 
