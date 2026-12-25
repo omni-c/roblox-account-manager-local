@@ -2,106 +2,25 @@
 
 ## Publication boundary
 
-- **v1.6.0 is the current version.** Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.1 is the current version.** v1.0.0 is the previous public release; these are the only two public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
 
-## v1.6.0 — 2026-12-24
+## v1.0.1 — 2026-12-24
+
+### Added
+
+- **Optional Singapore network route (OFF by default — only for Vietnam users whose IP/ISP is blocked from roblox.com).** Custom mode accepts a user-pasted Singapore HTTP/SOCKS5 proxy. **Auto** mode discovers one itself: public proxy lists download in parallel, candidates are probed in fast rounds and kept only when geolocation confirms a Singapore exit, finalists are measured with real roblox.com GETs plus a six-way parallel burst-load test (the concurrency profile of a real Chromium page load), and the winner plus verified backups are cached as a small pool (`sg-route-cache.json`) that is raced on startup/refresh for instant failover. Discovery shows live per-stage progress under the WebView2 login dialog; slow-but-working exits are ranked rather than hard-rejected when nothing faster exists, and a cache older than 10 minutes is revalidated before WebView2 opens. RAM owns no Singapore server; certificate errors fail closed while proxied and a dead route stays a transport failure — never a false "Session expired".
+- **WebView2 login watchdog.** The login helper waits for the actual login form (password field via JS) instead of only the document loaded event, auto-reloads a stalled page up to three times (falling back to the document signal if JS is unavailable), and a page that still stalls triggers a background rediscovery that the running window picks up in place without reopening.
+- **Rust core** (`rust/`, crate `ram-core`): same on-disk format, CI-tested with `cargo test`, shipped as `ram-core-1.0.1-windows-x64.zip` alongside the primary Python EXE. Also included: the Windows page (client window layout, anti-AFK, CPU/memory/graphics helpers, crash watcher — all OFF by default).
 
 ### Changed
 
-- **Stable-port bridge with in-bridge upstream failover.** The loopback bridge now keeps one stable port for the entire route session and holds the whole verified pool (winner + backups) internally: each CONNECT/absolute-form request tries the preferred upstream first, then the backups in order (remembering whichever upstream last worked), instead of the bridge restarting on a new port whenever the winner changed — which stranded an already-open WebView2 window pointing at a dead listener (`ERR_TUNNEL_CONNECTION_FAILED`). API checks share the same bridge, so they fail over too. A page that ends up `stalled` in the login dialog also triggers a background rediscovery automatically; the running WebView2 window picks up the new pool in place without reopening.
+- **Stable-port bridge with in-bridge upstream failover.** The loopback bridge keeps one stable port for the entire route session and holds the whole verified pool (winner + backups) internally: each CONNECT/absolute-form request tries the preferred upstream first, then the backups in order (remembering whichever upstream last worked). When the winner changes the pool is updated in place — the bridge no longer restarts on a new port and strands the open WebView2 window on a dead listener. API session checks share the same bridge and fail over identically. When Chromium cancels a request the upstream socket is shut down immediately instead of blocking a pump thread.
+- The frozen Windows build is an onedir package with bundled Tcl/Tk data and the full `encodings` package; release builds must pass the `--self-check` codec gate, and transport failures surface as clean network errors (inconclusive, never proof of expiry).
 
 ### Fixed
 
 - Fixed `ERR_TUNNEL_CONNECTION_FAILED` / bridge 502 errors when the winning public proxy died or started refusing tunnels after discovery: tunnel opens now fail over to the verified backups inside the same bridge request instead of surfacing an error page.
-
-## v1.5.0 — 2026-12-24
-
-### Added
-
-- **Burst-load proxy ranking.** Finalists are now also tested with six parallel roblox.com GETs (each on its own tunnel) — the same concurrency profile as Chromium loading the login SPA. Proxies that accept a single GET but collapse under parallel load (the classic "HTML arrives, login form never appears" failure) are ranked below proxies that sustain full page loads; ranking still never hard-rejects a slow-but-working exit when it is the only option.
-- **WebView2 readiness watchdog.** The login helper now waits for the actual login form (password field present via JS) after the document loads, instead of trusting the document `loaded` event alone. If the SPA stalls through a slow upstream, the page reloads automatically (up to three times) and the dialog keeps showing "loading" instead of a false "page loaded"; if the JS bridge is unavailable it falls back to the document signal.
-
-### Fixed
-
-- **Bridge resource churn.** When Chromium cancels a request, the loopback bridge now shuts down the upstream socket immediately instead of leaving the return-direction pump thread blocked for up to 30 s, and the listen backlog is doubled — heavy parallel page loads no longer accumulate zombie threads/sockets.
-
-## v1.4.1 — 2026-12-24
-
-### Fixed
-
-- **Auto discovery no longer rejects every proxy on slow real-world networks.** v1.4.0's hard 6-second GET ceiling plus a two-GET keep-alive measurement rejected all candidates for users whose reachable Singapore proxies are slow (healthy in local tests, all rejected on real VN connections: "none stayed up through roblox.com"). Verification now measures a single browser-like GET (CONNECT + TLS + homepage headers/first body bytes) and *ranks* finalists by that real time instead of rejecting slow ones — a slow-but-working exit still wins when nothing faster exists, and the verified pool keeps the runners-up. Verify timeout is back to 10 s and the overall discovery deadline is 60 s.
-- **Live, honest route status in the login dialog.** Discovery progress now refreshes every 300 ms while waiting (previously the line froze displaying the stale cached proxy), the stale cache is no longer presented as the active route while searching, and opening Web login revalidates the cached pool first whenever the last validation is over 10 minutes old — instead of opening WebView2 against a possibly-dead cached exit.
-
-### Changed
-
-- `test_proxy_route` now reports the real roblox.com latency even when the answer is an HTTP error status (e.g. a Cloudflare 403 still proves reachability).
-
-## v1.4.0 — 2026-12-24
-
-### Changed
-
-- **Singapore auto-discovery rebuilt for speed (Settings → Network route → Auto).** Proxy lists now download in parallel (five sources), candidates are scanned in 240-proxy rounds that stop at the first successful round, and finalists are verified concurrently — a healthy route is normally found in a few seconds instead of tens of seconds, starting in the background right at app launch. Discovery progress is shown live under the WebView2 login dialog (loading lists → probing → Singapore exits → measuring roblox.com speed → verifying), localised in all five languages.
-
-### Added
-
-- **Real-download verification.** Candidates are now ranked by an actual roblox.com fetch through the tunnel (TLS + two GETs) instead of a CONNECT-only probe, and finalists whose real GET through `test_proxy_route` exceeds 6 s are rejected. "Half-dead" public proxies that accept CONNECT but crawl or stall mid-download — the classic cause of a WebView2 login page that never finishes loading — no longer win.
-- **Verified proxy pool + instant failover.** Discovery keeps up to three extra verified Singapore exits in `sg-route-cache.json`; startup, refresh ticks and dialog opens race the whole pool in parallel and use the first that answers, swapping in a backup immediately when the winner dies instead of rescanning from scratch. The login dialog also shows the WebView2 page-load state (loading/loaded/stalled) next to the route status.
-- **WebView2 page-load watchdog.** While the login window opens, the helper tracks the page `loaded` event and automatically reloads roblox.com/login up to three times if a slow upstream stalls the first load, reporting `stalled` afterwards instead of leaving a blank window.
-
-### Fixed
-
-- Flaky latency-tie handling in discovery: equal measured latencies are now tie-broken deterministically by candidate order (unit-test race on Windows CI).
-
-## v1.3.1 — 2026-12-24
-
-### Added
-
-- **Auto mode for the Singapore route ("always updated", Settings → Route mode → Auto).** Instead of pasting a proxy by hand, RAM now discovers one itself: it downloads public proxy lists, probes candidates, keeps only exits geolocation-confirmed as Singapore, measures CONNECT latency to roblox.com, verifies the winner's exit, then caches it on disk (`sg-route-cache.json`), revalidates it in the background, refreshes it when stale, and swaps automatically when it dies — so the WebView2 login always rides the fastest live Singapore exit found ("siêu mượt" without a system VPN). Custom mode from v1.3.0 is unchanged.
-- **Live route status under the WebView2 login dialog.** The login dialog now shows the current route directly below its controls and keeps it updated while open: proxy (password-redacted), exit IP/country, latency in ms, and the last-updated time (or OFF/searching/error states). In Auto mode with no fresh proxy cached, opening Web login first finds the fastest proxy and reports progress in the dialog instead of opening a direct window.
-- **Clear intended-use notice.** Settings, the login dialog, README and release notes now state plainly: only enable this feature if you are in Vietnam and Roblox/your ISP blocks your IP or roblox.com; it is not for changing account country/region or bypassing age verification. (`sg_route_mode` setting; new UI strings ship in all five languages.)
-
-### Changed
-
-- Route tests now also report measured latency (ms); while a route is active, WebView2 certificate errors fail closed instead of pywebview's default allow, so an untrusted upstream proxy cannot MITM the proxied login page.
-
-## v1.3.0 — 2026-12-24
-
-### Added
-
-- **Optional Singapore network route (Settings → Network route — Singapore proxy, default OFF).** Users whose ISP blocks the global roblox.com site previously had to run a system-wide VPN just to use Web login. Paste your own Singapore HTTP/HTTPS/SOCKS5 proxy and RAM now routes both the WebView2 login window **and** every API check/launch ticket through a loopback bridge (`ram_app/network_route.py`: HTTP CONNECT + absolute-form forwarding, SOCKS5 with optional auth, HTTP-proxy upstream with optional auth) to that proxy. The WebView gets `--proxy-server` via a narrowly-scoped patch of pywebview 6.2.1's hardcoded `AdditionalBrowserArguments` (fail-closed if the patch cannot apply — the window never silently falls back to a direct connection when the route is on), and the helper process receives the proxy via environment, never argv. A **Test route** button verifies the exit IP/country (Singapore or not) and whether roblox.com answers. RAM owns no Singapore server and ships no proxy of its own; the Roblox game client still connects directly, and proxy hosts are never sent credentials outside the existing HTTPS allowlist. A dead/unreachable route surfaces as an ordinary transport failure (`unknown`, last-known status preserved), never as proof of expiry. The proxy password is stored only in `settings.json` on this PC and is redacted from logs/messages. New settings strings ship in English, Vietnamese, Japanese, Korean, and Simplified Chinese; `--self-check` now also probes that the loopback bridge can start, and the Rust core gains the matching settings defaults.
-
-## v1.2.4 — 2026-12-24
-
-### Fixed
-
-- **Startup crash in the packaged EXE** (`pyi_rth_tkinter`: `Tcl data directory "..._MEIxxxxx\_tcl_data" not found`): the onefile build extracted to `%TEMP%` at launch and could lose its Tcl/Tk data to antivirus or temp cleanup. The build is now **onedir** (EXE + `_internal/` folder, nothing extracted at startup), Tcl/Tk data (`_tcl_data`/`_tk_data`) and `tcl86t.dll`/`tk86t.dll` are bundled explicitly in the spec, and the release workflow fails fast unless `_internal\_tcl_data` and `_internal\_tk_data` exist and the EXE passes `--version`/`--self-check` under a timeout guard (a startup error dialog can no longer hang or slip through). `--self-check` also probes a real Tcl interpreter and Pillow now.
-
-### Changed
-
-- Release layout: the Python app ships as `RAM-<ver>-windows-x64.zip` containing the onedir folder (run `RobloxAccountManager.exe` from the extracted folder and keep `_internal/` beside it) instead of a bare onefile EXE; the `.sha256` sidecar now hashes the zip. `build_exe.bat` echoes the new paths.
-
-## v1.2.3 — 2026-12-24
-
-### Fixed
-
-- **Frozen EXE lost the `idna` codec**, so every HTTPS request (session checks, ticket fetch, refresh) failed with `LookupError: unknown encoding: idna` in the packaged build while source runs stayed green. The PyInstaller spec now bundles the whole `encodings` package, `main.py` imports `encodings.idna` statically, transport failures surface as a clean "missing codec in this build" network error, and release builds must pass the new `RobloxAccountManager.exe --self-check` gate before publishing. Classification is unchanged where it matters: a transport failure is inconclusive (last-known status preserved), never proof of expiry — authoritative expiry still requires the identity endpoint's 401 / cookie invalidation with provenance, so previously stuck accounts revalidate conclusively on the next check.
-
-### Added
-
-- **Rust core standardized into this tree** (`rust/`, crate `ram-core` 1.2.3, adopted from the parallel Rust port): same `accounts.json`/`settings.json` storage and `dpapi:` cookie format (no migration step), loopback HTTP bridge serving the bundled web UI (`ram_app/webui/`). CI gains a `rust-core` job (build all targets, `cargo test`, release build on `windows-latest`), and the release ships `ram-core-1.2.3-windows-x64.zip` (binary + web UI) with a SHA-256 sidecar next to the primary Python EXE. Launching a client and Web login are not ported to Rust yet and answer "not ported" instead of doing nothing; the Python/Tk app remains the primary executable this release.
-
-## v1.2.2 — 2026-12-24
-
-### Added
-
-- **Windows page** (Windows only; inert elsewhere): a third workspace page for the clients RAM launched in the current session.
-  - Window layout: auto/grid/fixed-size placement with measured Roblox minimum window sizes (second-pass probe), gap/margin/scale, last-row stretching, multi-monitor and work-area targeting, manual/name/PID ordering, optional borderless windows (original styles restored on RAM close), always-on-top, and account-named titles. Windows overlap gracefully when Roblox will not shrink below its minimum.
-  - Anti-AFK: per-window scheduled pulses (5–19 minutes, default 12, jittered) with nudge (cursor-safe mouse move), space, or zoom actions. The foreground window is skipped, focus and cursor position are restored, and only RAM-tracked clients are pulsed.
-  - Performance: CPU priority for tracked clients, working-set memory trimming, graphics presets (default/light/lowcpu/lowest) merged into `ClientAppSettings.json` without clobbering unknown user keys, and FPS-cap / in-game-volume writers for `GlobalBasicSettings_*.xml` with readback verification and `.ram-backup` copies. Preset, cap, and volume re-apply automatically before launches.
-  - Opt-in auto-relaunch watcher: crashed clients relaunch to their last target with a per-account breaker (max tries, cooldown) and a 60-second pause after mass exits (Roblox updates). Direct launches now also carry `-b <browser-tracker-id>` so spawned processes can be matched back to accounts.
-  - All new settings default OFF (anti-AFK, auto-relaunch) or neutral (priority, preset, volume/FPS untouched); Windows-page strings ship in English, Vietnamese, Japanese, Korean, and Simplified Chinese.
-- `ram_app/window_manager.py`: platform-guarded Win32 backend (all `ctypes`, no new dependencies) behind a fakeable protocol; layout math, scheduling, adoption, breaker, and file writers are unit-tested with fakes (`tests/test_window_manager.py`).
 
 ## v1.0.0 — current source candidate (2026-12-21)
 
