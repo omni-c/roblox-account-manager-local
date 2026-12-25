@@ -914,9 +914,41 @@ class AutoDiscoveryTests(unittest.TestCase):
         with mock.patch.object(
                 nr, "_measure_roblox_get",
                 side_effect=lambda *args, **kwargs: next(values)):
-            successes, avg_ms = nr._burst_check(parsed)
+            successes, avg_ms, jitter_ms = nr._burst_check(parsed)
         self.assertEqual(successes, 4)
         self.assertEqual(avg_ms, 250)
+        # Deviations from the 250 ms mean are 150/50/50/150 -> MAD 100 ms.
+        self.assertEqual(jitter_ms, 100)
+
+    def test_finalist_ranking_prefers_smooth_burst(self):
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        steady = nr.parse_proxy_url("socks5://203.0.113.2:18081")
+        jittery = nr.parse_proxy_url("socks5://203.0.113.1:18080")
+        bursts = {jittery.host: (6, 250, 200), steady.host: (6, 260, 10)}
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.9", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=250,
+            message="OK")
+
+        def _rank(jittery_burst):
+            bursts[jittery.host] = jittery_burst
+            with mock.patch.object(
+                    nr, "test_proxy_route", return_value=route_result), \
+                    mock.patch.object(
+                        nr, "_burst_check",
+                        side_effect=lambda parsed, **kw: bursts[parsed.host]):
+                first = nr._verify_sg_finalist((0.25, 0, jittery))
+                second = nr._verify_sg_finalist((0.26, 1, steady))
+            ranked = sorted([first, second], key=lambda item: item[:5])
+            return ranked[0][-1].url
+
+        # Same burst count: steady (260 + 10) beats jittery (250 + 200)
+        # despite the slightly higher average burst latency.
+        self.assertEqual(_rank((6, 250, 200)), steady.url)
+        # Burst success count still dominates the smoothness score.
+        self.assertEqual(_rank((5, 100, 0)), steady.url)
 
     def test_discovery_tops_up_pool_across_chunks(self):
         import contextlib

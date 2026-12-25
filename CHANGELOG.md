@@ -2,8 +2,19 @@
 
 ## Publication boundary
 
-- **v1.0.5 is the current version.** v1.0.0–v1.0.4 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.6 is the current version.** v1.0.0–v1.0.5 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.6 — 2026-12-24
+
+### Changed
+
+- **Singapore route optimized for lowest latency and the smoothest load.** Discovery now verifies up to ten finalists per chunk and keeps collecting until at least five burst-verified exits exist; the cache keeps the winner plus up to nine backups. Finalists are ranked by a smoothness score — average burst latency plus burst jitter — so a steady exit beats a spiky one with the same average, which is what makes a browser page load feel smooth instead of stalling in bursts.
+- **Bridge reacts faster.** The preferred-upstream quick try now waits proportionally to its measured open time (0.5s floor instead of a hard 1s), a backup measured >15% faster is promoted to preferred sooner, and upstream tunnel sockets enable SO_KEEPALIVE (on top of TCP_NODELAY) so dead idle tunnels are detected instead of hanging.
+
+### Added
+
+- **Native Windows ARM64 builds.** The release workflow now builds on both `windows-latest` (x64) and `windows-11-arm` (ARM64) runners — Python app and Rust core — and a separate publish job attaches all nine assets (both architectures, checksums, source) to one release. CI also runs the Python suite and the Rust core on ARM64. On Snapdragon/Copilot+ PCs the ARM64 package runs natively instead of under x64 emulation.
 
 ## v1.0.5 — 2026-12-24
 

@@ -210,6 +210,10 @@ def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
     except OSError:
         pass
     try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:
+        pass
+    try:
         if parsed.scheme == "https":
             context = ssl.create_default_context()
             sock = context.wrap_socket(sock, server_hostname=parsed.host)
@@ -245,6 +249,10 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
     sock.settimeout(timeout)
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
     except OSError:
         pass
     try:
@@ -467,7 +475,7 @@ class LocalBridgeProxy:
                 preferred_ema = self._open_ema.get(self._preferred)
                 if best != self._preferred and (
                         preferred_ema is None
-                        or self._open_ema[best] < preferred_ema * 0.8):
+                        or self._open_ema[best] < preferred_ema * 0.85):
                     self._preferred = best
                 else:
                     self._preferred = index
@@ -500,8 +508,10 @@ class LocalBridgeProxy:
         with self._upstreams_lock:
             preferred_ema = self._open_ema.get(preferred)
         skip_phase_a = preferred_ema is not None and preferred_ema > _SLOW_PREFERRED_SECONDS
+        # Sàn chờ tỉ lệ theo EMA (0.5s): upstream đang nhanh thì phát hiện
+        # treo và đua ngay thay vì chờ cứng 1s như trước.
         phase_a_timeout = (
-            min(_PREFERRED_QUICK_TIMEOUT, max(1.0, preferred_ema * 2.0))
+            min(_PREFERRED_QUICK_TIMEOUT, max(0.5, preferred_ema * 2.0))
             if preferred_ema is not None else _PREFERRED_QUICK_TIMEOUT)
         if not skip_phase_a:
             opened_at = time.monotonic()
@@ -951,7 +961,15 @@ _SG_REFRESH_AGE_SECONDS = 45 * 60
 _SG_CANDIDATE_CAP = 1200
 _SG_DISCOVERY_CHUNK = 240
 _SG_MEASURE_MAX = 20
-_SG_VERIFY_MAX = 7
+_SG_VERIFY_MAX = 10
+# Ưu tiên độ trễ thấp và tải mượt nhất: chỉ dừng dò khi có ít nhất
+# _SG_POOL_TARGET proxy đã qua burst-verify; cache giữ winner + tối đa
+# _SG_CACHE_BACKUPS dự phòng để bridge luôn có đường nhanh thay thế.
+_SG_POOL_TARGET = 5
+_SG_CACHE_BACKUPS = 9
+# Tên public cho UI dùng (đồng bộ ngưỡng pool với discovery).
+SG_POOL_TARGET = _SG_POOL_TARGET
+SG_CACHE_BACKUPS = _SG_CACHE_BACKUPS
 _SG_FETCH_TIMEOUT = 8.0
 _SG_MEASURE_TIMEOUT = 8.0
 _SG_VERIFY_TIMEOUT = 10.0
@@ -1150,7 +1168,7 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0,
 
 
 
-def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> tuple[int, int]:
+def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> tuple[int, int, int]:
     """Đua tải song song 6 GET tới roblox.com qua cùng một proxy (mỗi GET một
     tunnel riêng) như lúc trình duyệt tải trang login thật; trả (số GET thành
     công, latency trung bình ms của các GET thành công, 0 nếu không có GET
@@ -1165,8 +1183,14 @@ def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> tuple[int, int]:
             lambda path: _measure_roblox_get(parsed, timeout=timeout, path=path),
             paths))
     successes = [elapsed for elapsed in results if elapsed is not None]
-    avg_ms = int(sum(successes) / len(successes) * 1000) if successes else 0
-    return len(successes), avg_ms
+    if not successes:
+        return 0, 0, 0
+    avg_s = sum(successes) / len(successes)
+    # Jitter = độ lệch tuyệt đối trung bình của các GET quanh mức trung bình:
+    # thấp là đường đều/"muot", trang tải ít khựng dù latency trung bình bằng nhau.
+    jitter_ms = int(
+        sum(abs(elapsed - avg_s) for elapsed in successes) / len(successes) * 1000)
+    return len(successes), int(avg_s * 1000), jitter_ms
 
 def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
     """Kiểm tra nhanh một proxy còn tải thật được roblox.com không (ms).
@@ -1260,7 +1284,7 @@ def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
 
 
 def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
-                        ) -> tuple[int, int, int, DiscoveredProxy] | None:
+                        ) -> tuple[int, int, int, int, int, DiscoveredProxy] | None:
     """Xác minh một ứng viên: đường ra thật phải ở Singapore, roblox.com trả
     lời được, và chịu nổi đợt tải song song. Trả khóa xếp hạng
     (-burst_successes, burst_avg_ms, latency_ms, thứ tự đợt, proxy) hoặc None."""
@@ -1271,7 +1295,7 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
         return None
     if not result.ok or result.country_code.upper() != "SG":
         return None
-    burst_successes, burst_avg_ms = _burst_check(candidate)
+    burst_successes, burst_avg_ms, burst_jitter_ms = _burst_check(candidate)
     proxy = DiscoveredProxy(
         url=candidate.url,
         latency_ms=int(elapsed * 1000) or result.latency_ms,
@@ -1279,7 +1303,10 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
         country_code="SG",
         checked_at=time.time(),
     )
-    return -burst_successes, burst_avg_ms or 10**9, proxy.latency_ms, order, proxy
+    # Điểm mượt = burst trung bình + jitter: đường nhanh nhưng đều thắng
+    # đường nhanh-xóc (latency lúc cao lúc thấp làm trang khựng khi tải).
+    smooth_score = (burst_avg_ms or 10**9) + burst_jitter_ms
+    return -burst_successes, smooth_score, burst_avg_ms or 10**9, proxy.latency_ms, order, proxy
 
 
 def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
@@ -1291,7 +1318,7 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
     người thắng đầu danh sách, còn lại là pool dự phòng."""
     if not finalists:
         return []
-    ranked: list[tuple[int, int, int, DiscoveredProxy]] = []
+    ranked: list[tuple[int, int, int, int, int, DiscoveredProxy]] = []
     with ThreadPoolExecutor(max_workers=len(finalists),
                             thread_name_prefix="ram-sg-verify") as pool:
         futures = {pool.submit(_verify_sg_finalist, item): item for item in finalists}
@@ -1302,7 +1329,7 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                 continue
             if outcome is not None:
                 ranked.append(outcome)
-    ranked.sort(key=lambda item: item[:4])
+    ranked.sort(key=lambda item: item[:5])
     return [entry for *_rank, entry in ranked]
 
 
@@ -1361,12 +1388,12 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
             if entry.url not in collected_urls:
                 collected_urls.add(entry.url)
                 collected.append(entry)
-        if len(collected) >= 3:
+        if len(collected) >= _SG_POOL_TARGET:
             break
-        # Pool còn mỏng (<3 đường đã burst-verify): còn đợt ứng viên và thời
-        # gian thì dò tiếp để tích thêm dự phòng, thay vì dừng lại với một
-        # proxy duy nhất — pool 1 con là nguyên nhân login chết khi con đó
-        # hỏng giữa phiên dù bridge failover hoạt động đúng.
+        # Pool còn mỏng (<_SG_POOL_TARGET đường đã burst-verify): còn đợt ứng
+        # viên và thời gian thì dò tiếp để tích thêm dự phòng nhanh/mượt, thay
+        # vì dừng lại với một proxy duy nhất — pool 1 con là nguyên nhân login
+        # chết khi con đó hỏng giữa phiên dù bridge failover hoạt động đúng.
     if collected:
         winner = collected[0]
         return DiscoveredProxy(
@@ -1468,7 +1495,7 @@ def _sg_cache_entry(proxy: DiscoveredProxy) -> dict:
 def save_sg_cache(path: Path, discovered: DiscoveredProxy) -> None:
     payload = _sg_cache_entry(discovered)
     payload["pool"] = [
-        _sg_cache_entry(proxy) for proxy in discovered.pool[:4]
+        _sg_cache_entry(proxy) for proxy in discovered.pool[:_SG_CACHE_BACKUPS]
         if clean_proxy_url(proxy.url)
     ]
     Path(path).write_text(
@@ -1482,7 +1509,7 @@ def save_sg_pool(path: Path, proxies) -> None:
     if not cleaned:
         return
     payload = _sg_cache_entry(cleaned[0])
-    payload["pool"] = [_sg_cache_entry(proxy) for proxy in cleaned[1:7]]
+    payload["pool"] = [_sg_cache_entry(proxy) for proxy in cleaned[1:_SG_CACHE_BACKUPS + 1]]
     Path(path).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

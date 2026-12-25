@@ -10,13 +10,26 @@ permissions:
 
 jobs:
   windows-source:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: matrix.arch == 'x64'
         with:
           python-version: '3.12'
           architecture: x64
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'arm64'
+        with:
+          python-version: '3.12'
       - name: Install pinned dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile
@@ -27,8 +40,8 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.0.5') {
-            Write-Error "Expected 1.0.5, got: $version"
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.0.6') {
+            Write-Error "Expected 1.0.6, got: $version"
             exit 1
           }
       - name: Complete test suite
@@ -54,7 +67,15 @@ jobs:
           if ($hits) { $hits | Format-Table; exit 1 }
 
   rust-core:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -1,17 +1,17 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Build Roblox Account Manager v1.0.5
+title Build Roblox Account Manager v1.0.6
 cd /d "%~dp0"
 
 echo ============================================
-echo  Roblox Account Manager - Windows x64 (onedir)
+echo  Roblox Account Manager - Windows x64/ARM64 (onedir)
 echo ============================================
 echo.
 
 python -c "import struct,sys; raise SystemExit(0 if sys.version_info[:2] == (3,12) and struct.calcsize('P') == 8 else 1)"
 if errorlevel 1 (
-  echo [ERROR] Install Python 3.12 x64 from python.org and select Add python.exe to PATH.
+  echo [ERROR] Install Python 3.12 matching this machine (x64 on Intel/AMD, ARM64 on Snapdragon/ARM) from python.org and select Add python.exe to PATH.
   pause
   exit /b 1
 )
@@ -33,7 +33,7 @@ python -m ruff check .
 if errorlevel 1 goto :test_error
 python -m unittest discover -s tests
 if errorlevel 1 goto :test_error
-python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.0.5' else 1)"
+python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.0.6' else 1)"
 if errorlevel 1 goto :test_error
 python main.py --version
 if errorlevel 1 goto :test_error
@@ -51,7 +51,7 @@ echo.
 echo ============================================
 echo  DONE: dist\RobloxAccountManager\RobloxAccountManager.exe (+ _internal folder beside it)
 echo  Verify the exact artifact before release:
-echo    dist\RobloxAccountManager\RobloxAccountManager.exe --version  (expected: 1.0.5)
+echo    dist\RobloxAccountManager\RobloxAccountManager.exe --version  (expected: 1.0.6)
 echo    Keep the _internal folder beside the EXE; do not move the EXE alone.
 echo  Web login requires WebView2 Runtime and .NET Framework 4.7.2+.
 echo  A successful build is not Windows/Roblox certification.
@@ -67,6 +67,6 @@ exit /b 1
 
 :pip_error
 echo.
-echo [ERROR] Could not install dependencies. Check Python x64, network access and pip.
+echo [ERROR] Could not install dependencies. Check Python x64/ARM64 matching this machine, network access and pip.
 pause
 exit /b 1

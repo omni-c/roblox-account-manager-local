@@ -1,9 +1,9 @@
 name: Release (Windows EXE + source)
 
-# Builds the Windows x64 executable on a real Windows runner, gates it,
-# hashes it, and publishes it together with the matching source archive.
-# Nothing here runs on Linux/macOS: PyInstaller cannot cross-compile a
-# Windows binary. RELEASE_NOTES.md becomes the GitHub Release body.
+# Builds the Windows x64 and ARM64 executables on matching real Windows
+# runners (PyInstaller cannot cross-compile), gates and hashes each arch,
+# then a separate publish job attaches every arch's assets plus the source
+# archive to one GitHub release. RELEASE_NOTES.md becomes the release body.
 
 on:
   push:
@@ -24,8 +24,16 @@ concurrency:
 
 jobs:
   release:
-    runs-on: windows-latest
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,10 +41,17 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python 3.12 (x64)
+        if: matrix.arch == 'x64'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           architecture: x64
+
+      - name: Set up Python 3.12 (ARM64)
+        if: matrix.arch == 'arm64'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Install dependencies
         run: |
@@ -128,46 +143,69 @@ jobs:
           New-Item -ItemType Directory -Force dist\release | Out-Null
           Copy-Item -Recurse dist\RobloxAccountManager\* dist\release\
           Copy-Item README.md, README.vi.md, CHANGELOG.md, VERIFICATION.md, CORE_NOTES.md, SECURITY.md, RELEASE_NOTES.md dist\release\
-          Compress-Archive -Path dist\release\* -DestinationPath "dist\RAM-$version-windows-x64.zip" -Force
-          $hash = (Get-FileHash .\dist\RAM-$version-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  RAM-$version-windows-x64.zip" | Set-Content -Path "dist\RAM-$version-windows-x64.zip.sha256" -Encoding ascii
-          git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD
+          Compress-Archive -Path dist\release\* -DestinationPath "dist\RAM-$version-windows-${{ matrix.arch }}.zip" -Force
+          $hash = (Get-FileHash .\dist\RAM-$version-windows-${{ matrix.arch }}.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  RAM-$version-windows-${{ matrix.arch }}.zip" | Set-Content -Path "dist\RAM-$version-windows-${{ matrix.arch }}.zip.sha256" -Encoding ascii
+          if ("${{ matrix.arch }}" -eq "x64") { git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD }
           New-Item -ItemType Directory -Force dist\ram-core | Out-Null
           Copy-Item rust\target\release\ram-core.exe dist\ram-core\
           Copy-Item -Recurse ram_app\webui dist\ram-core\webui
-          Compress-Archive -Path dist\ram-core\* -DestinationPath "dist\ram-core-$version-windows-x64.zip" -Force
+          Compress-Archive -Path dist\ram-core\* -DestinationPath "dist\ram-core-$version-windows-${{ matrix.arch }}.zip" -Force
           $coreHash = (Get-FileHash .\dist\ram-core\ram-core.exe -Algorithm SHA256).Hash.ToLower()
-          "$coreHash  ram-core.exe" | Set-Content -Path "dist\ram-core-$version-windows-x64.exe.sha256" -Encoding ascii
+          "$coreHash  ram-core.exe" | Set-Content -Path "dist\ram-core-$version-windows-${{ matrix.arch }}.exe.sha256" -Encoding ascii
           Get-ChildItem dist\*.zip, dist\*.sha256, dist\*.exe | Select-Object Name, Length
 
       - name: Upload build artifacts (kept even if a gate fails)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ram-windows-build
+          name: ram-windows-${{ matrix.arch }}-build
           path: |
-            dist/RAM-*-windows-x64.zip
+            dist/RAM-*-windows-${{ matrix.arch }}.zip
             dist/RAM-*-source.zip
-            dist/RAM-*-windows-x64.zip.sha256
-            dist/ram-core-*-windows-x64.zip
-            dist/ram-core-*-windows-x64.exe.sha256
+            dist/RAM-*-windows-${{ matrix.arch }}.zip.sha256
+            dist/ram-core-*-windows-${{ matrix.arch }}.zip
+            dist/ram-core-*-windows-${{ matrix.arch }}.exe.sha256
           if-no-files-found: warn
           retention-days: 14
+
+  publish:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all arch builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ram-windows-*-build
+          path: dist
+          merge-multiple: true
 
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
-          $tag = "v$version"
+          $tag = "${{ inputs.version }}"
+          if ($tag) { $tag = "v$tag" } else { $tag = $env:GITHUB_REF_NAME }
+          $version = $tag.TrimStart('v')
           $assets = @(
-            "dist\RAM-$version-windows-x64.zip.sha256",
-            "dist\RAM-$version-windows-x64.zip",
             "dist\RAM-$version-source.zip",
+            "dist\RAM-$version-windows-x64.zip",
+            "dist\RAM-$version-windows-x64.zip.sha256",
+            "dist\RAM-$version-windows-arm64.zip",
+            "dist\RAM-$version-windows-arm64.zip.sha256",
             "dist\ram-core-$version-windows-x64.zip",
-            "dist\ram-core-$version-windows-x64.exe.sha256"
+            "dist\ram-core-$version-windows-x64.exe.sha256",
+            "dist\ram-core-$version-windows-arm64.zip",
+            "dist\ram-core-$version-windows-arm64.exe.sha256"
           )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) { throw "Missing release asset: $asset" }
+          }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber

@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.0.5
+# Roblox Account Manager (RAM) v1.0.6
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.0.5, targeting Windows x64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.0.6, targeting Windows x64 and ARM64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.0.5
+## What is included in v1.0.6
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -30,6 +30,8 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - More robust details-scroll restoration after rebuilding a Tk canvas.
 - GitHub-oriented CI, security/contributing docs, release checklist, clean-source packaging, and reproducible test commands.
 - **Windows page (Windows only):** client window layout (auto/grid/fixed-size with measured Roblox minimum sizes, gap/margin/scale, multi-monitor and work-area support, optional borderless/always-on-top/account-named titles), per-client **anti-AFK** pulses (nudge/space/zoom with jitter; the window in use is skipped and focus/cursor are restored), CPU priority, memory trimming, graphics presets merged into `ClientAppSettings.json` (your other keys are preserved), FPS-cap and in-game-volume writers for Roblox's `GlobalBasicSettings` (with `.ram-backup`), and an opt-in crash watcher with bounded relaunches, cooldowns, and a mass-exit pause. Only windows RAM launched in the current session are ever touched; everything on this page is OFF by default.
+- **v1.0.6 optimizes the Singapore route for lowest latency and smoothness:** discovery verifies up to ten finalists, keeps collecting until at least five burst-verified exits exist, caches the winner plus up to nine backups, and ranks finalists by a smoothness score (average burst latency + burst jitter) so steady exits beat spiky ones; the bridge quick-try timeout now scales with measured open time (0.5s floor), promotes a >15%-faster backup sooner, and tunnel sockets use SO_KEEPALIVE alongside TCP_NODELAY.
+- **Native Windows ARM64 builds:** releases now ship `windows-arm64` packages (Python app + Rust core) built on ARM64 runners, alongside the x64 packages — Snapdragon/Copilot+ PCs run natively instead of under x64 emulation.
 - **v1.0.5 fixes frozen-build HTTPS:** the packaged EXE lost Python's `idna` codec, so every session check/launch failed with `unknown encoding: idna`. The spec now bundles the full `encodings` package, `main.py` has a `--self-check` codec gate that release builds must pass, and transport failures surface as clean network errors (inconclusive, never proof of expiry). This release also standardizes the in-progress **Rust core** (`rust/`, crate `ram-core`) into the tree: same on-disk format, CI-tested with `cargo test`, shipped as `ram-core-1.0.5-windows-x64.zip` (binary + bundled web UI) alongside the primary Python EXE.
 
 ## Session safety — read before enabling refresh
@@ -53,22 +55,22 @@ RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Sin
 
 ## Requirements
 
-- Windows 10/11 x64.
+- Windows 10/11 x64, or Windows 11 ARM64 (Snapdragon/Copilot+ PCs: use the `windows-arm64` package; the x64 package runs under emulation there but slower).
 - Roblox Player installed/launched at least once for launch features.
 - .NET Framework 4.7.2+ and Microsoft Edge WebView2 Runtime Evergreen for Web login.
-- For source builds: Python 3.12 x64 from python.org, with **Add python.exe to PATH** enabled.
+- For source builds: Python 3.12 matching your machine (x64 on Intel/AMD, ARM64 on ARM) from python.org, with **Add python.exe to PATH** enabled.
 
 ## Install and first run
 
-**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.0.5 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE or EXE SHA-256 sidecar. Any separately supplied v1.0.6 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
-2. Review `VERIFICATION.md`, install Python 3.12 x64 and the pinned requirements, then run the source checks in **Build from source**.
+2. Review `VERIFICATION.md`, install Python 3.12 matching your machine (x64/ARM64) and the pinned requirements, then run the source checks in **Build from source**.
 3. Start the reviewed source with `python main.py`. New installations start with automatic maintenance **OFF**.
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.5.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the EXE and its `.sha256` from the same release, run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.0.6.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -120,7 +122,7 @@ To build the Windows executable (onedir folder: EXE + `_internal`), run `build_e
 Expected version:
 
 ```text
-1.0.5
+1.0.6
 ```
 
 On Linux with a virtual display, the local source checks are:

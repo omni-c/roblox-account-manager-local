@@ -65,6 +65,8 @@ from .i18n import (
 )
 from .i18n import localize_tree as localize_widget_tree
 from .network_route import (
+    SG_CACHE_BACKUPS,
+    SG_POOL_TARGET,
     discover_singapore_proxy,
     ensure_bridge,
     ensure_bridge_pool,
@@ -1679,11 +1681,11 @@ class App(tk.Tk):
         }
 
     def _maybe_top_up_sg_pool(self, pool_size: int) -> None:
-        """Pool auto còn mỏng (<3 đường): hẹn một vòng dò đầy đủ ở nền để tìm
+        """Pool auto còn mỏng (<SG_POOL_TARGET đường): hẹn vòng dò ở nền để tìm
         thêm proxy dự phòng đã xác minh. Tối đa 3 lần/giờ để không dò vô hạn
         khi thực tế chỉ có một proxy sống; discovery đang chạy sẽ được
         single-flight bỏ qua nhẹ nhàng."""
-        if pool_size >= 3 or self._closing:
+        if pool_size >= SG_POOL_TARGET or self._closing:
             return
         now = time.time()
         stamps = [stamp for stamp in getattr(self, "_sg_topup_times", [])
@@ -1736,7 +1738,7 @@ class App(tk.Tk):
                             "country_code": entry.country_code,
                             "checked_at": float(entry.checked_at or 0),
                         }
-                        for entry in pool[1:7]
+                        for entry in pool[1:SG_CACHE_BACKUPS + 1]
                     ],
                 }
                 try:
