@@ -582,6 +582,30 @@ class BridgeTunnelTests(unittest.TestCase):
         self.assertEqual(bridge.parsed.url, "socks5://127.0.0.1:18081")
         self.assertEqual(counts["socks5://127.0.0.1:18081"], 2)
 
+    def test_bridge_prefers_fastest_recent_upstream(self):
+        # Upstream ưu tiên đo được là chậm (>0.7s): kết nối sau phải đua ngay
+        # và đường dự phòng nhanh thắng, rồi được đưa lên làm ưu tiên mặc định.
+        import ram_app.network_route as nr
+        bridge = LocalBridgeProxy(
+            "socks5://127.0.0.1:18080", ["socks5://127.0.0.1:18081"])
+        self.bridges.append(bridge)
+        good_sock, peer = socket.socketpair()
+        self.addCleanup(good_sock.close)
+        self.addCleanup(peer.close)
+
+        def fake_open(parsed, host, port, timeout=None):
+            time.sleep(0.85 if parsed.port == 18080 else 0.02)
+            return good_sock, b""
+
+        with mock.patch.object(nr, "_open_tunnel", side_effect=fake_open):
+            bridge._open_with_failover("127.0.0.1", 443)  # đo EMA của upstream chậm
+            started = time.monotonic()
+            sock, _leftover = bridge._open_with_failover("127.0.0.1", 443)
+            raced_elapsed = time.monotonic() - started
+        self.assertIs(sock, good_sock)
+        self.assertLess(raced_elapsed, 0.5)
+        self.assertEqual(bridge.parsed.port, 18081)
+
     def test_ensure_bridge_keeps_stable_port_and_pool(self):
         stop_route_bridge()
         url_a = "socks5://127.0.0.1:1080"
@@ -882,6 +906,17 @@ class AutoDiscoveryTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["content-length"], "5")
         self.assertEqual(headers["x-test"], "yes")
+
+    def test_burst_check_reports_average_latency(self):
+        import ram_app.network_route as nr
+        parsed = nr.parse_proxy_url("socks5://127.0.0.1:1080")
+        values = iter([0.1, 0.2, None, 0.3, None, 0.4])
+        with mock.patch.object(
+                nr, "_measure_roblox_get",
+                side_effect=lambda *args, **kwargs: next(values)):
+            successes, avg_ms = nr._burst_check(parsed)
+        self.assertEqual(successes, 4)
+        self.assertEqual(avg_ms, 250)
 
     def test_discovery_tops_up_pool_across_chunks(self):
         import contextlib

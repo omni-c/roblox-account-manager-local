@@ -110,6 +110,28 @@ class UiIntegrationTests(unittest.TestCase):
         self.app.update()
         return bool(predicate())
 
+    def test_login_dialog_fallback_opens_browser_after_wait(self):
+        from ram_app.dialogs import WebLoginDialog
+        dialog = object.__new__(WebLoginDialog)
+        dialog.closed = False
+        dialog.busy = True
+        dialog.owns_browser = False
+        dialog._route_open_fallback_job = "job-1"
+        dialog.app = mock.Mock()
+        dialog.exists = lambda: True
+        dialog._refresh_route_status = lambda: None
+        opened: list[bool] = []
+        dialog._open_browser = lambda: opened.append(True)
+        # Hết thời gian chờ validate: mở ngay bằng pool hiện có.
+        dialog._open_browser_after_wait()
+        self.assertEqual(opened, [True])
+        self.assertFalse(dialog.busy)
+        self.assertIsNone(dialog._route_open_fallback_job)
+        # Discovery xong sau đó: không mở cửa sổ thứ hai.
+        dialog.owns_browser = True
+        dialog._open_after_route(True, "")
+        self.assertEqual(opened, [True])
+
     def test_details_update_preserves_draft_and_skips_selection_only_rebuild(self):
         account = self.add_account()
         self.app.focus_account(account["id"])

@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.0.4 is the current version.** v1.0.0–v1.0.3 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.5 is the current version.** v1.0.0–v1.0.4 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.5 — 2026-12-24
+
+### Changed
+
+- **Page loads ride the fastest pool member, not the discovery winner.** The bridge tracks recent tunnel-open times per upstream (exponential moving average). When the preferred upstream measures slow (>0.7s to open), new connections skip the quick try and race the whole pool immediately, and the fastest recently measured upstream is promoted to preferred. A winner that has slowed down since discovery no longer drags every page load at its latency — with a faster backup in the pool this is a multiple-times speedup of the login page.
+- **Discovery ranks by burst speed.** Finalists with equal parallel-burst success are now ordered by their average burst GET latency (how fast a real browser page load through them completes), ahead of single-GET time.
+- **Login dialog opens within seconds.** When cache validation/full discovery runs long, the dialog opens WebView2 on the current bridge pool after 5 seconds while discovery continues in the background and updates the pool in place — instead of blocking on a full discovery round before the browser even starts. The bridge race and the error-page watchdog cover a pool that turns out to be dead.
 
 ## v1.0.4 — 2026-12-24
 

@@ -256,6 +256,7 @@ class WebLoginDialog(Dialog):
         self.alias_var = tk.StringVar(value=(account or {}).get("label", ""))
         self.entry(self.alias_var).pack(fill="x", pady=(3, 8))
         self._discovery_poll_job = None
+        self._route_open_fallback_job = None
         self._sg_stalled_refreshed = False
         self.result_var = tk.StringVar(value=self.tr("The login window has not been opened."))
         self.result_label = tk.Label(
@@ -434,15 +435,46 @@ class WebLoginDialog(Dialog):
             self.open_btn.configure(state="disabled")
             self._set_result(self.tr("Finding the fastest Singapore proxy..."), "muted")
             ensure(self._open_after_route)
+            self._cancel_route_open_fallback()
+            # Validate cache/dò đầy đủ có thể mất hàng chục giây: quá 5 giây
+            # thì mở WebView2 ngay bằng pool hiện tại — bridge đua pool,
+            # watchdog tải lại trang lỗi, discovery nền vẫn bổ sung pool
+            # tại chỗ. Người dùng không phải nhìn spinner chờ cả vòng dò.
+            self._route_open_fallback_job = self.app.after(
+                5000, self._open_browser_after_wait)
             self._refresh_route_status()
             self._schedule_route_refresh()
             return
         self._open_browser()
 
+    def _cancel_route_open_fallback(self) -> None:
+        job = getattr(self, "_route_open_fallback_job", None)
+        self._route_open_fallback_job = None
+        if job is not None:
+            try:
+                self.app.after_cancel(job)
+            except tk.TclError:
+                pass
+
+    def _open_browser_after_wait(self) -> None:
+        """Hết 5 giây chờ validate mà discovery chưa xong: mở WebView2 ngay
+        bằng pool bridge hiện có; callback sau đó chỉ làm tươi trạng thái."""
+        self._route_open_fallback_job = None
+        if self.closed or not self.exists() or self.owns_browser:
+            return
+        self.busy = False
+        self._open_browser()
+
     def _open_after_route(self, ok: bool, message: str) -> None:
         if self.closed or not self.exists():
             return
+        self._cancel_route_open_fallback()
         self._cancel_route_refresh()
+        if self.owns_browser:
+            # Fallback đã mở cửa sổ bằng pool cũ: không mở thêm cửa sổ nữa,
+            # chỉ làm tươi dòng trạng thái route.
+            self._refresh_route_status()
+            return
         self.busy = False
         self.open_btn.configure(state="normal")
         self._refresh_route_status()
@@ -524,7 +556,8 @@ class WebLoginDialog(Dialog):
         self.closed = True
         # Tk after callbacks retain the dialog and its StringVars. Cancel them
         # explicitly so teardown cannot run Variable.__del__ after root destroy.
-        for attribute in ("_auto_open_job", "_poll_job", "_discovery_poll_job"):
+        for attribute in ("_auto_open_job", "_poll_job", "_discovery_poll_job",
+                            "_route_open_fallback_job"):
             job = getattr(self, attribute)
             if job is not None:
                 try:

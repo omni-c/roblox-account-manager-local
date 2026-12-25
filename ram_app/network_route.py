@@ -41,6 +41,7 @@ _MAX_HEADER_BYTES = 65536
 _HANDSHAKE_TIMEOUT = 15.0
 _FAILOVER_TIMEOUT = 8.0
 _PREFERRED_QUICK_TIMEOUT = 3.0
+_SLOW_PREFERRED_SECONDS = 0.7
 _RACE_WAIT_TIMEOUT = 12.0
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
@@ -352,6 +353,7 @@ class LocalBridgeProxy:
         self._fail_streak = 0
         self._last_failure_notify = 0.0
         self._failure_callback = None
+        self._open_ema: dict[int, float] = {}
         self.set_upstreams([proxy_url, *fallback_urls])
 
     @property
@@ -432,6 +434,7 @@ class LocalBridgeProxy:
                 (index for index, proxy in enumerate(parsed_list)
                  if proxy.url == previous), 0)
             self._fail_streak = 0
+            self._open_ema = {}
 
     def _open_with_failover(self, target_host: str, target_port: int):
         """Mở tunnel tới đích qua pool upstream.
@@ -452,9 +455,22 @@ class LocalBridgeProxy:
             preferred = self._preferred
         last_error: Exception | None = None
 
-        def _remember(index: int) -> None:
+        def _remember(index: int, duration: float = 0.0) -> None:
             with self._upstreams_lock:
-                self._preferred = index
+                previous = self._open_ema.get(index)
+                self._open_ema[index] = (
+                    duration if previous is None else previous * 0.7 + duration * 0.3)
+                # Ưu tiên bám upstream nhanh nhất đo được gần đây (khi nhanh
+                # rõ rệt): proxy thắng lúc dò tìm có thể đã chậm đi, đường dự
+                # phòng nhanh hơn sẽ được đưa lên làm mặc định cho các kết nối sau.
+                best = min(self._open_ema, key=self._open_ema.get)
+                preferred_ema = self._open_ema.get(self._preferred)
+                if best != self._preferred and (
+                        preferred_ema is None
+                        or self._open_ema[best] < preferred_ema * 0.8):
+                    self._preferred = best
+                else:
+                    self._preferred = index
             self._record_tunnel_success()
 
         if len(upstreams) == 1:
@@ -463,6 +479,7 @@ class LocalBridgeProxy:
                     time.sleep(0.25)
                 elif attempt == 2:
                     time.sleep(0.75)
+                opened_at = time.monotonic()
                 try:
                     sock, leftover = _open_tunnel(
                         upstreams[preferred], target_host, target_port,
@@ -470,21 +487,32 @@ class LocalBridgeProxy:
                 except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
                     last_error = exc
                     continue
-                _remember(preferred)
+                _remember(preferred, time.monotonic() - opened_at)
                 return sock, leftover
             self._record_tunnel_failure()
             raise _UpstreamError(
                 "All Singapore upstreams failed to open a tunnel.") from last_error
 
-        # Pha A: upstream ưu tiên khỏe thì xong tại đây.
-        try:
-            sock, leftover = _open_tunnel(
-                upstreams[preferred], target_host, target_port,
-                timeout=_PREFERRED_QUICK_TIMEOUT)
-            _remember(preferred)
-            return sock, leftover
-        except Exception as exc:  # noqa: BLE001 - chuyển sang đua cả pool
-            last_error = exc
+        # Pha A: upstream ưu tiên khỏe thì xong tại đây. Nhưng nếu nó đo được
+        # là chậm (>0.7s mở tunnel), bỏ qua pha A và đua ngay: đường nhanh
+        # nhất trong pool sẽ mang tunnel cho mọi kết nối (trang login tải
+        # nhanh theo đường nhanh nhất, không bám proxy thắng cũ đã chậm).
+        with self._upstreams_lock:
+            preferred_ema = self._open_ema.get(preferred)
+        skip_phase_a = preferred_ema is not None and preferred_ema > _SLOW_PREFERRED_SECONDS
+        phase_a_timeout = (
+            min(_PREFERRED_QUICK_TIMEOUT, max(1.0, preferred_ema * 2.0))
+            if preferred_ema is not None else _PREFERRED_QUICK_TIMEOUT)
+        if not skip_phase_a:
+            opened_at = time.monotonic()
+            try:
+                sock, leftover = _open_tunnel(
+                    upstreams[preferred], target_host, target_port,
+                    timeout=phase_a_timeout)
+                _remember(preferred, time.monotonic() - opened_at)
+                return sock, leftover
+            except Exception as exc:  # noqa: BLE001 - chuyển sang đua cả pool
+                last_error = exc
 
         # Pha B: đua song song toàn bộ pool, cái nào nối được trước dùng luôn.
         order = [preferred] + [
@@ -496,20 +524,22 @@ class LocalBridgeProxy:
             stop = threading.Event()
 
             def _worker(index: int) -> None:
+                opened_at = time.monotonic()
                 try:
                     wsock, wleftover = _open_tunnel(
                         upstreams[index], target_host, target_port,
                         timeout=_FAILOVER_TIMEOUT)
                 except Exception:  # noqa: BLE001 - upstream này thua, báo cáo và thôi
-                    results.put((index, None, None))
+                    results.put((index, None, None, 0.0))
                     return
+                duration = time.monotonic() - opened_at
                 if stop.is_set():
                     try:
                         wsock.close()
                     except OSError:
                         pass
                     return
-                results.put((index, wsock, wleftover))
+                results.put((index, wsock, wleftover, duration))
 
             threads = [
                 threading.Thread(target=_worker, args=(index,),
@@ -526,18 +556,18 @@ class LocalBridgeProxy:
                 if remaining <= 0:
                     break
                 try:
-                    rindex, rsock, rleftover = results.get(timeout=remaining)
+                    rindex, rsock, rleftover, rduration = results.get(timeout=remaining)
                 except queue.Empty:
                     break
                 received += 1
                 if rsock is not None:
-                    winner = (rindex, rsock, rleftover)
+                    winner = (rindex, rsock, rleftover, rduration)
                     break
             stop.set()
             # Đóng các tunnel thắng muộn đã kịp vào hàng trước khi stop bật.
             while True:
                 try:
-                    _late_index, late_sock, _late_leftover = results.get_nowait()
+                    _late_index, late_sock, _late_leftover, _late_dur = results.get_nowait()
                 except queue.Empty:
                     break
                 if late_sock is not None:
@@ -550,7 +580,7 @@ class LocalBridgeProxy:
         for race_pass in range(2):
             winner, all_reported = _race_once()
             if winner is not None:
-                _remember(winner[0])
+                _remember(winner[0], winner[3])
                 return winner[1], winner[2]
             # Lượt hai chỉ khi mọi upstream đều thất bại nhanh (bị từ chối
             # thoáng qua lúc nghẹt kết nối); đã chờ hết hạn đua thì thôi.
@@ -1120,19 +1150,23 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0,
 
 
 
-def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> int:
+def _burst_check(parsed: ParsedProxy, timeout: float = 8.0) -> tuple[int, int]:
     """Đua tải song song 6 GET tới roblox.com qua cùng một proxy (mỗi GET một
-    tunnel riêng) như lúc trình duyệt tải trang login thật; trả số GET thành
-    công. Proxy chỉ chịu nổi một GET lẻ sẽ gục ở đây — nguyên nhân điển hình
-    của hiện tượng WebView2 nhận đủ HTML mà form đăng nhập không bao giờ
-    hiện vì các request song song bị treo/rớt."""
+    tunnel riêng) như lúc trình duyệt tải trang login thật; trả (số GET thành
+    công, latency trung bình ms của các GET thành công, 0 nếu không có GET
+    nào thành công). Proxy chỉ chịu nổi một GET lẻ sẽ gục ở đây — nguyên nhân
+    điển hình của hiện tượng WebView2 nhận đủ HTML mà form đăng nhập không
+    bao giờ hiện vì các request song song bị treo/rớt. Latency trung bình
+    dùng để chọn đường nhanh nhất trong số các proxy cùng đạt full burst."""
     paths = ("/", "/login", "/favicon.ico", "/robots.txt", "/login", "/")
     with ThreadPoolExecutor(max_workers=len(paths),
                             thread_name_prefix="ram-sg-burst") as pool:
-        results = pool.map(
+        results = list(pool.map(
             lambda path: _measure_roblox_get(parsed, timeout=timeout, path=path),
-            paths)
-        return sum(1 for elapsed in results if elapsed is not None)
+            paths))
+    successes = [elapsed for elapsed in results if elapsed is not None]
+    avg_ms = int(sum(successes) / len(successes) * 1000) if successes else 0
+    return len(successes), avg_ms
 
 def proxy_reaches_roblox(proxy_url: str, timeout: float = 6.0) -> tuple[bool, int]:
     """Kiểm tra nhanh một proxy còn tải thật được roblox.com không (ms).
@@ -1229,7 +1263,7 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
                         ) -> tuple[int, int, int, DiscoveredProxy] | None:
     """Xác minh một ứng viên: đường ra thật phải ở Singapore, roblox.com trả
     lời được, và chịu nổi đợt tải song song. Trả khóa xếp hạng
-    (-burst_successes, latency_ms, thứ tự đợt, proxy) hoặc None."""
+    (-burst_successes, burst_avg_ms, latency_ms, thứ tự đợt, proxy) hoặc None."""
     elapsed, order, candidate = item
     try:
         result = test_proxy_route(candidate.url, timeout=_SG_VERIFY_TIMEOUT)
@@ -1237,7 +1271,7 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
         return None
     if not result.ok or result.country_code.upper() != "SG":
         return None
-    burst_successes = _burst_check(candidate)
+    burst_successes, burst_avg_ms = _burst_check(candidate)
     proxy = DiscoveredProxy(
         url=candidate.url,
         latency_ms=int(elapsed * 1000) or result.latency_ms,
@@ -1245,15 +1279,16 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
         country_code="SG",
         checked_at=time.time(),
     )
-    return -burst_successes, proxy.latency_ms, order, proxy
+    return -burst_successes, burst_avg_ms or 10**9, proxy.latency_ms, order, proxy
 
 
 def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                          ) -> list[DiscoveredProxy]:
     """Xác minh song song các ứng viên nhanh nhất và xếp hạng theo khả năng
     tải trang thật: càng nhiều GET song song thành công càng tốt, rồi tới
-    thời gian GET đơn. Không loại ứng viên chậm-nhưng-dùng-được — chúng chỉ
-    xếp sau; người thắng đầu danh sách, còn lại là pool dự phòng."""
+    latency trung bình của đợt burst (tốc độ tải trang thật), rồi thời gian
+    GET đơn. Không loại ứng viên chậm-nhưng-dùng-được — chúng chỉ xếp sau;
+    người thắng đầu danh sách, còn lại là pool dự phòng."""
     if not finalists:
         return []
     ranked: list[tuple[int, int, int, DiscoveredProxy]] = []
@@ -1267,7 +1302,7 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
                 continue
             if outcome is not None:
                 ranked.append(outcome)
-    ranked.sort(key=lambda item: item[:3])
+    ranked.sort(key=lambda item: item[:4])
     return [entry for *_rank, entry in ranked]
 
 
