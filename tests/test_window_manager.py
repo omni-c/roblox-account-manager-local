@@ -38,11 +38,13 @@ from ram_app.window_manager import (
     KEYEVENTF_SCANCODE,
     MOUSEEVENTF_ABSOLUTE,
     MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP,
     SW_MINIMIZE,
     SW_RESTORE,
     VK_SPACE,
     WM_CHAR,
     WM_KEYDOWN,
+    WM_KEYUP,
     WM_LBUTTONDOWN,
     WM_LBUTTONUP,
     WM_MOUSEMOVE,
@@ -576,6 +578,8 @@ class _FakeMirrorUser32:
         self.foreground = 111
         self.posted = []      # (hwnd, message, wparam, lparam)
         self.activated = []   # hwnd order passed to SetForegroundWindow
+        self.cursor = (640, 480)
+        self.cursor_sets = []  # (x, y) order passed to SetCursorPos
         self._client_sizes = {111: (800, 600), 222: (800, 600), 333: (1600, 1200)}
         self._offsets = {111: (100, 50), 222: (200, 50), 333: (300, 50)}
         self._metrics = {76: 0, 77: 0, 78: 1920, 79: 1080}
@@ -596,6 +600,17 @@ class _FakeMirrorUser32:
         value = int(hwnd.value if isinstance(hwnd, ctypes.c_void_p) else hwnd)
         self.foreground = value
         self.activated.append(value)
+        return True
+
+    def GetCursorPos(self, point_ref):
+        pointer = ctypes.cast(point_ref, ctypes.POINTER(ctypes.c_int32))
+        pointer[0] = self.cursor[0]
+        pointer[1] = self.cursor[1]
+        return True
+
+    def SetCursorPos(self, x, y):
+        self.cursor = (int(x), int(y))
+        self.cursor_sets.append((int(x), int(y)))
         return True
 
     def MapVirtualKeyW(self, vk, map_type):
@@ -630,18 +645,27 @@ class _FakeMirrorUser32:
         return True
 
 
-def _make_mirror_backend(mode: str) -> Win32Backend:
+def _make_mirror_backend(mode: str, refresh_ms: int = 0) -> Win32Backend:
     """A Win32Backend shell wired to the fake user32 (dispatch-only tests)."""
     backend = Win32Backend.__new__(Win32Backend)  # available via fake _user32/_kernel32
     backend._user32 = _FakeMirrorUser32()
     backend._kernel32 = types.SimpleNamespace(GetCurrentThreadId=lambda: 4242)
     backend._mirror_provider = lambda: (111, 222, 333)
     backend._mirror_mode = mode
+    backend._mirror_refresh_ms = refresh_ms
     backend._mirror_stats_count = 0
     backend._mirror_error = ""
+    backend._mirror_held_keys = {}
+    backend._mirror_held_buttons = {}
+    backend._mirror_last_source = 0
+    backend._mirror_last_sweep = 0.0
+    backend._mirror_last_point = None
     backend.sent_inputs = []
+    backend.sent_batches = []
 
     def _fake_send(events):
+        events = list(events)
+        backend.sent_batches.append(events)
         backend.sent_inputs.extend(events)
         return True
 
@@ -692,13 +716,14 @@ class InputMirrorTests(unittest.TestCase):
         self.assertFalse(backend.input_mirror_active())
         self.assertEqual(backend.input_mirror_stats(), 0)
         self.assertEqual(backend.input_mirror_error_text(), "")
+        self.assertEqual(backend.input_mirror_held(), ())
 
     def test_manager_delegates_to_backend_setter(self):
         fake = FakeBackend()
         calls = []
 
-        def fake_setter(enabled, provider=None, mode="focus"):
-            calls.append((enabled, provider, mode))
+        def fake_setter(enabled, provider=None, mode="focus", hold_refresh_ms=0):
+            calls.append((enabled, provider, mode, hold_refresh_ms))
             return True
 
         fake.set_input_mirror = fake_setter
@@ -706,9 +731,9 @@ class InputMirrorTests(unittest.TestCase):
         manager = RobloxWindowManager(backend=fake)
         provider = lambda: (111, 222)
         self.assertTrue(manager.set_input_mirror(True, provider))
-        self.assertEqual(calls, [(True, provider, "focus")])
-        self.assertTrue(manager.set_input_mirror(True, provider, "message"))
-        self.assertEqual(calls[-1], (True, provider, "message"))
+        self.assertEqual(calls, [(True, provider, "focus", 0)])
+        self.assertTrue(manager.set_input_mirror(True, provider, "message", 150))
+        self.assertEqual(calls[-1], (True, provider, "message", 150))
         self.assertTrue(manager.input_mirror_active())
 
     def test_manager_without_backend_mirror_support_fails_cleanly(self):
@@ -741,12 +766,14 @@ class InputMirrorTests(unittest.TestCase):
         self.assertEqual(mirror_absolute_point(99999, -50, 0, 0, 1920, 1080),
                          (65535, 0))
 
-    def test_focus_dispatch_sends_real_keys_and_restores_source(self):
+    def test_focus_key_edge_delivered_once_and_repeat_ignored(self):
         backend = _make_mirror_backend("focus")
         fake = backend._user32
         backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))  # W down
-        self.assertEqual(len(backend.sent_inputs), 2)
-        for event in backend.sent_inputs:
+        self.assertEqual(len(backend.sent_batches), 2)
+        for batch in backend.sent_batches:
+            self.assertEqual(len(batch), 1)
+            event = batch[0]
             self.assertEqual(event.type, INPUT_KEYBOARD)
             self.assertEqual(event.u.ki.wVk, 0x57)
             self.assertEqual(event.u.ki.wScan, 0x157)
@@ -755,59 +782,162 @@ class InputMirrorTests(unittest.TestCase):
         # Each target was foregrounded in turn, then focus returned to source.
         self.assertEqual(fake.activated, [222, 333, 111])
         self.assertEqual(backend._mirror_stats_count, 2)
-        backend.sent_inputs.clear()
+        self.assertEqual(backend.input_mirror_held(), (0x57,))
+        # Auto-repeat while held: state already mirrored, zero delivery work
+        # (this is what made v1.0.10 stutter: a focus cycle per repeat).
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        self.assertEqual(len(backend.sent_batches), 2)
+        self.assertEqual(fake.activated, [222, 333, 111])
+        # Release: exactly one more edge per target.
         backend._dispatch_mirror_event(("key", 0x57, 0, 0, True, False))  # W up
-        self.assertEqual(len(backend.sent_inputs), 2)
-        self.assertTrue(all(event.u.ki.dwFlags & KEYEVENTF_KEYUP
-                            for event in backend.sent_inputs))
+        self.assertEqual(len(backend.sent_batches), 4)
+        self.assertTrue(all(batch[0].u.ki.dwFlags & KEYEVENTF_KEYUP
+                            for batch in backend.sent_batches[2:]))
         self.assertEqual(backend._mirror_stats_count, 4)
+        self.assertEqual(backend.input_mirror_held(), ())
+        # Stray second release: nothing happens.
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, True, False))
+        self.assertEqual(len(backend.sent_batches), 4)
 
-    def test_focus_dispatch_click_maps_relative_position(self):
+    def test_focus_click_batch_maps_position_and_restores_cursor(self):
         backend = _make_mirror_backend("focus")
         fake = backend._user32
         # Screen (500, 350) in source 111 is client (400, 300) of 800x600.
         backend._dispatch_mirror_event(("mouse", WM_LBUTTONDOWN, 500, 350, 0))
-        self.assertEqual(len(backend.sent_inputs), 2)
-        first, second = backend.sent_inputs
-        self.assertEqual(first.type, INPUT_MOUSE)
-        self.assertTrue(first.u.mi.dwFlags & MOUSEEVENTF_LEFTDOWN)
-        self.assertTrue(first.u.mi.dwFlags & MOUSEEVENTF_ABSOLUTE)
+        self.assertEqual(len(backend.sent_batches), 2)
+        first, second = backend.sent_batches
+        # Each target receives ONE atomic [move, button] batch.
+        for batch in (first, second):
+            self.assertEqual(len(batch), 2)
+            self.assertEqual(batch[0].type, INPUT_MOUSE)
+            self.assertEqual(batch[1].type, INPUT_MOUSE)
+            self.assertTrue(batch[1].u.mi.dwFlags & MOUSEEVENTF_LEFTDOWN)
+            self.assertTrue(batch[1].u.mi.dwFlags & MOUSEEVENTF_ABSOLUTE)
+            self.assertEqual(batch[0].u.mi.dx, batch[1].u.mi.dx)
+            self.assertEqual(batch[0].u.mi.dy, batch[1].u.mi.dy)
         # Target 222: client (400, 300) -> screen (600, 350).
-        self.assertEqual(first.u.mi.dx, round(600 * 65535 / 1920))
-        self.assertEqual(first.u.mi.dy, round(350 * 65535 / 1080))
+        self.assertEqual(first[0].u.mi.dx, round(600 * 65535 / 1920))
+        self.assertEqual(first[0].u.mi.dy, round(350 * 65535 / 1080))
         # Target 333 is 1600x1200: client (800, 600) -> screen (1100, 650).
-        self.assertEqual(second.u.mi.dx, round(1100 * 65535 / 1920))
-        self.assertEqual(second.u.mi.dy, round(650 * 65535 / 1080))
+        self.assertEqual(second[0].u.mi.dx, round(1100 * 65535 / 1920))
+        self.assertEqual(second[0].u.mi.dy, round(650 * 65535 / 1080))
         self.assertEqual(fake.activated, [222, 333, 111])
         self.assertEqual(backend._mirror_stats_count, 2)
+        # The user's real cursor was put back exactly where it started.
+        self.assertEqual(fake.cursor_sets, [(640, 480)])
+        self.assertEqual(fake.cursor, (640, 480))
+        backend._dispatch_mirror_event(("mouse", WM_LBUTTONUP, 500, 350, 0))
+        self.assertEqual(len(backend.sent_batches), 4)
+        self.assertTrue(all(batch[1].u.mi.dwFlags & MOUSEEVENTF_LEFTUP
+                            for batch in backend.sent_batches[2:]))
+        self.assertEqual(fake.cursor_sets, [(640, 480), (640, 480)])
 
     def test_focus_dispatch_ignores_pure_moves_and_outside_clicks(self):
         backend = _make_mirror_backend("focus")
         backend._dispatch_mirror_event(("mouse", WM_MOUSEMOVE, 500, 350, 0))
         backend._dispatch_mirror_event(("mouse", WM_LBUTTONDOWN, 50, 25, 0))
-        self.assertEqual(backend.sent_inputs, [])
+        backend._dispatch_mirror_event(("mouse", WM_MOUSEMOVE, 500, 350, 0))
+        backend._dispatch_mirror_event(("mouse", WM_LBUTTONUP, 50, 25, 0))
+        self.assertEqual(backend.sent_batches, [])
         self.assertEqual(backend._mirror_stats_count, 0)
+        self.assertEqual(backend._mirror_held_buttons, {})
 
-    def test_message_dispatch_posts_keys_and_counts(self):
+    def test_message_key_edge_posts_once_and_repeat_ignored(self):
         backend = _make_mirror_backend("message")
         fake = backend._user32
         backend._dispatch_mirror_event(("key", 0x57, 0x11, 0, False, False))
         posted = {(hwnd, message) for hwnd, message, _w, _l in fake.posted}
         self.assertEqual(posted, {(222, WM_KEYDOWN), (333, WM_KEYDOWN),
                                   (222, WM_CHAR), (333, WM_CHAR)})
-        self.assertEqual(backend.sent_inputs, [])
+        self.assertEqual(backend.sent_batches, [])
         self.assertEqual(backend._mirror_stats_count, 2)
+        # Auto-repeat posts nothing extra; the single keydown holds state.
+        backend._dispatch_mirror_event(("key", 0x57, 0x11, 0, False, False))
+        self.assertEqual(len(fake.posted), 4)
+        backend._dispatch_mirror_event(("key", 0x57, 0x11, 0, True, False))
+        keys_up = {(hwnd, message) for hwnd, message, _w, _l in fake.posted
+                   if message == WM_KEYUP}
+        self.assertEqual(keys_up, {(222, WM_KEYUP), (333, WM_KEYUP)})
+        self.assertEqual(backend._mirror_stats_count, 4)
+
+    def test_press_outside_tracked_window_ignored_release_still_cleans(self):
+        backend = _make_mirror_backend("focus")
+        fake = backend._user32
+        fake.foreground = 999  # user is interacting with another app
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        self.assertEqual(backend.sent_batches, [])
+        self.assertEqual(backend.input_mirror_held(), ())
+        fake.foreground = 111  # back in the source Roblox window, press W
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        self.assertEqual(len(backend.sent_batches), 2)
+        fake.foreground = 999  # Alt-Tab away mid-hold, then release W
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, True, False))
+        self.assertEqual(len(backend.sent_batches), 4)
+        self.assertTrue(all(batch[0].u.ki.dwFlags & KEYEVENTF_KEYUP
+                            for batch in backend.sent_batches[2:]))
+        self.assertEqual(backend.input_mirror_held(), ())
+
+    def test_flush_held_releases_all_held_keys(self):
+        backend = _make_mirror_backend("focus")
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))  # W
+        backend._dispatch_mirror_event(("key", 0x41, 0, 0, False, False))  # A
+        self.assertEqual(backend.input_mirror_held(), (0x41, 0x57))
+        backend.sent_batches.clear()
+        backend._mirror_flush_held()
+        self.assertEqual(len(backend.sent_batches), 2)  # one batch per target
+        for batch in backend.sent_batches:
+            self.assertEqual(len(batch), 2)
+            self.assertTrue(all(e.u.ki.dwFlags & KEYEVENTF_KEYUP for e in batch))
+            self.assertEqual({e.u.ki.wVk for e in batch}, {0x41, 0x57})
+        self.assertEqual(backend.input_mirror_held(), ())
+
+    def test_hold_refresh_sweep_reasserts_held_keys(self):
+        backend = _make_mirror_backend("focus", refresh_ms=150)
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        backend.sent_batches.clear()
+        backend._mirror_last_sweep = 0.0  # long overdue
+        backend._mirror_maybe_sweep()
+        self.assertEqual(len(backend.sent_batches), 2)
+        self.assertTrue(all(batch[0].u.ki.wVk == 0x57
+                            and not batch[0].u.ki.dwFlags & KEYEVENTF_KEYUP
+                            for batch in backend.sent_batches))
+        # Immediate second sweep: still within the refresh interval, no-op.
+        backend._mirror_maybe_sweep()
+        self.assertEqual(len(backend.sent_batches), 2)
+        # Refresh disabled: never sweeps.
+        backend2 = _make_mirror_backend("focus", refresh_ms=0)
+        backend2._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        backend2.sent_batches.clear()
+        backend2._mirror_last_sweep = 0.0
+        backend2._mirror_maybe_sweep()
+        self.assertEqual(backend2.sent_batches, [])
+
+    def test_message_mode_mirrors_drag_moves_only(self):
+        backend = _make_mirror_backend("message")
+        fake = backend._user32
+        backend._dispatch_mirror_event(("mouse", WM_MOUSEMOVE, 500, 350, 0))
+        self.assertEqual(fake.posted, [])  # pure move, nothing held
+        backend._dispatch_mirror_event(("mouse", WM_LBUTTONDOWN, 500, 350, 0))
+        fake.posted.clear()
+        backend._dispatch_mirror_event(("mouse", WM_MOUSEMOVE, 600, 400, 0))
+        messages = {message for _hwnd, message, _w, _l in fake.posted}
+        self.assertEqual(messages, {WM_MOUSEMOVE})
+        self.assertEqual(len(fake.posted), 2)
 
     def test_manager_mirror_stats_and_error_delegate(self):
         fake = FakeBackend()
         fake.input_mirror_stats = lambda: 7
         fake.input_mirror_error_text = lambda: "hook failed"
+        fake.input_mirror_held = lambda: (0x41, 0x57)
         manager = RobloxWindowManager(backend=fake)
         self.assertEqual(manager.input_mirror_stats(), 7)
         self.assertEqual(manager.input_mirror_error(), "hook failed")
+        self.assertEqual(manager.input_mirror_held(), (0x41, 0x57))
         bare = RobloxWindowManager(backend=FakeBackend())  # no mirror API
         self.assertEqual(bare.input_mirror_stats(), 0)
         self.assertEqual(bare.input_mirror_error(), "")
+        self.assertEqual(bare.input_mirror_held(), ())
 
 
 class RegistryTests(unittest.TestCase):

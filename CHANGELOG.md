@@ -2,8 +2,15 @@
 
 ## Publication boundary
 
-- **v1.0.10 is the current version.** v1.0.0–v1.0.9 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.1.0 is the current version.** v1.0.0–v1.0.10 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.1.0 — 2026-12-25
+
+### Changed
+
+- **Input link rebuilt around held-key state — holding W now actually holds W in every client.** v1.0.10 forwarded every key event including OS auto-repeat through a full focus-switch cycle (holding W meant roughly 30 window switches per second), which flooded the mirror queue, delayed key releases behind repeat spam, left the real cursor teleported at the last target's coordinates, and made movement stutter while clicks dragged. The mirror engine now tracks which keys/buttons are physically held and delivers only press/release **edges**: auto-repeat events are dropped at zero cost, a held key stays pressed in every linked window until you release it, and a window is foregrounded once per edge instead of dozens of times per second. Clicks are atomic — one [move, press] `SendInput` batch per target with the physical cursor restored afterwards — stopping the mirror (toggle off or app shutdown) flushes keyups/button-ups so nothing can stick in a target, releases still clean up if you Alt-Tab away mid-hold while presses that start in another app are never mirrored, and PostMessage mode now mirrors drag moves while a button is held. The Windows page status line also shows the currently held keys (e.g. `holding W+A`), and a new optional **Hold refresh** setting (focus mode, default Off, 150/300 ms) re-asserts held keys periodically for clients that clear key state on focus loss.
+- Pointer-lock camera movement remains un-mirrorable by design (it bypasses client messages and focus-gated input entirely); keyboard holds, clicks/held buttons and the wheel are the mirrored set.
 
 ## v1.0.10 — 2026-12-25
 

@@ -718,6 +718,8 @@ class App(tk.Tk):
         self.afk_action_var = tk.StringVar(value=clean_anti_afk_action(s.get("anti_afk_action", "nudge")))
         self.input_mirror_var = tk.BooleanVar(value=bool(s.get("input_mirror_enabled", False)))
         self.input_mirror_mode_var = tk.StringVar(value=clean_choice(s.get("input_mirror_mode"), ("focus", "message"), "focus"))
+        self.input_mirror_refresh_var = tk.StringVar(value={0: "Off", 150: "150 ms", 300: "300 ms"}.get(
+            clean_int(s.get("input_mirror_refresh_ms"), 0, 0, 300), "Off"))
         self.layout_mode_var = tk.StringVar(value=clean_choice(s.get("window_layout_mode"), ("auto", "grid", "fixed"), "auto"))
         self.layout_cols_var = tk.StringVar(value=str(clean_int(s.get("window_cols"), 0, 0, 16)))
         self.layout_rows_var = tk.StringVar(value=str(clean_int(s.get("window_rows"), 0, 0, 16)))
@@ -805,6 +807,8 @@ class App(tk.Tk):
         ttk.Radiobutton(form, text="PostMessage delivery (no window switching)",
                         variable=self.input_mirror_mode_var,
                         value="message").pack(anchor="w", pady=(1, 0))
+        field("Hold refresh (focus mode)", self.input_mirror_refresh_var,
+              values=("Off", "150 ms", "300 ms"), width=10)
         self.input_mirror_status_label = tk.Label(
             form, text="Input mirror: Off", bg=c["bg"], fg=c["muted"],
             font=("Segoe UI", 8), anchor="w")
@@ -812,6 +816,7 @@ class App(tk.Tk):
         self.input_mirror_status_label.pack(anchor="w", pady=(3, 0))
         hint("When a tracked Roblox window is focused, its key presses (WASD, jump, shortcuts) and clicks are mirrored to every other tracked Roblox window at the same relative position. Only windows RAM launched are linked, and your own input in the focused window is never altered. Turn this off when you do not want to drive every client at once.")
         hint("Focus-switch delivery briefly switches to each linked window to send real keystrokes and clicks (some games ignore posted messages, so the screen flickers while mirroring). PostMessage delivery does not switch windows.")
+        hint("Keys and buttons are mirrored as held state: holding W keeps W pressed in every linked window until you release it, without repeated window switching. Clicks are sent as one move+press at the same relative position and your cursor returns to where it was. If a linked window only taps a held key instead of keeping it held, set Hold refresh to 150 ms (focus mode).")
 
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
@@ -907,6 +912,7 @@ class App(tk.Tk):
             self.priority_var, self.gfx_preset_var, self.fps_cap_var, self.volume_var,
             self.relaunch_enabled_var, self.relaunch_max_var, self.relaunch_cooldown_var,
             self.input_mirror_var, self.input_mirror_mode_var,
+            self.input_mirror_refresh_var,
         ):
             variable.trace_add("write", lambda *_args: self._window_settings_changed())
         self._refresh_windows_list()
@@ -924,6 +930,7 @@ class App(tk.Tk):
         settings["input_mirror_enabled"] = bool(self.input_mirror_var.get())
         settings["input_mirror_mode"] = clean_choice(
             self.input_mirror_mode_var.get(), ("focus", "message"), "focus")
+        settings["input_mirror_refresh_ms"] = self._input_mirror_refresh_ms()
         settings["window_layout_mode"] = clean_choice(
             self.layout_mode_var.get(), ("auto", "grid", "fixed"), "auto")
         settings["window_cols"] = clean_int(self.layout_cols_var.get(), 0, 0, 16)
@@ -983,15 +990,19 @@ class App(tk.Tk):
                 enabled = bool(self.settings.get("input_mirror_enabled", False))
         desired = bool(enabled) and self.window_manager.available
         mode = self._input_mirror_mode()
+        refresh_ms = self._input_mirror_refresh_ms()
         applied = getattr(self, "_input_mirror_applied", False)
         applied_mode = getattr(self, "_input_mirror_mode_applied", "")
-        if desired == applied and (not desired or mode == applied_mode):
+        applied_refresh = int(getattr(self, "_input_mirror_refresh_applied", -1))
+        if desired == applied and (not desired or (mode == applied_mode
+                                                   and refresh_ms == applied_refresh)):
             self._refresh_input_mirror_status()
             return
         self._input_mirror_applied = desired
         self._input_mirror_mode_applied = mode if desired else applied_mode
+        self._input_mirror_refresh_applied = refresh_ms if desired else applied_refresh
         applied_ok = self.window_manager.set_input_mirror(
-            desired, self._mirror_hwnds, mode)
+            desired, self._mirror_hwnds, mode, refresh_ms)
         if desired and not applied_ok:
             self._input_mirror_applied = False
             if not quiet:
@@ -1015,6 +1026,32 @@ class App(tk.Tk):
         return clean_choice(self.settings.get("input_mirror_mode"),
                             ("focus", "message"), "focus")
 
+    def _input_mirror_refresh_ms(self) -> int:
+        var = getattr(self, "input_mirror_refresh_var", None)
+        if var is not None:
+            try:
+                return {"150 ms": 150, "300 ms": 300}.get(str(var.get()), 0)
+            except Exception:  # noqa: S110 - fall back to the saved setting
+                pass
+        try:
+            return max(0, int(self.settings.get("input_mirror_refresh_ms", 0) or 0))
+        except Exception:  # corrupt setting value: treat as Off
+            return 0
+
+    def _mirror_held_text(self) -> str:
+        """Tên các phím đang được giữ ở cửa sổ đích, cho dòng trạng thái."""
+        names = {0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x10: "Shift",
+                 0x11: "Ctrl", 0x12: "Alt", 0x1B: "Esc", 0x20: "Space"}
+        parts = []
+        for vk in self.window_manager.input_mirror_held():
+            if vk in names:
+                parts.append(names[vk])
+            elif 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39:
+                parts.append(chr(vk))
+            else:
+                parts.append(f"VK{int(vk):02X}")
+        return "+".join(parts)
+
     def _refresh_input_mirror_status(self) -> None:
         """Cập nhật dòng trạng thái mirror cạnh checkbox: số cửa sổ đã link +
         số event đã mirror để người dùng thấy ngay mirror có đang chạy không."""
@@ -1037,9 +1074,11 @@ class App(tk.Tk):
                 return
             linked = len(self._mirror_hwnds())
             events = self.window_manager.input_mirror_stats()
+            held_text = self._mirror_held_text()
+            suffix = f" · holding {held_text}" if held_text else ""
             label.configure(
                 text=f"Input mirror: ON ({self._input_mirror_mode()}) — "
-                     f"{linked} window(s) linked · {events} event(s) mirrored")
+                     f"{linked} window(s) linked · {events} event(s) mirrored{suffix}")
         except Exception:  # noqa: S110 - status label is best-effort diagnostics
             pass
 
