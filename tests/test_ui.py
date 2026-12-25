@@ -1166,8 +1166,11 @@ class UiIntegrationTests(unittest.TestCase):
 
         with mock.patch("ram_app.ui.maintain_session", side_effect=fake_maintenance):
             self.app.maintain_sessions()
+            # The worker spaces accounts with jittered waits (2-5s), so the
+            # default 4s pump window is not always enough on a slow runner.
             self.assertTrue(self.pump_until(
                 lambda: self.app.maintenance_thread is None and not self.app.busy_stages,
+                timeout=15,
             ))
         self.assertEqual(calls, [COOKIE_OLD])
         self.assertEqual(due["status"], "valid")

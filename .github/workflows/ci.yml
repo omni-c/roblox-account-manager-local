@@ -148,92 +148,24 @@ jobs:
             ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled"
           - arch: x64
             runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_uses_combobox_mode_and_updates_pid"
+            group: pair
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_cancel_drains_waiting_jobs_and_blocks_new_until_worker_done tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring"
           - arch: x64
             runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_cancel_drains_waiting_jobs_and_blocks_new_until_worker_done"
+            group: pair
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_does_not_save_unvalidated_final_response_rotation tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring"
           - arch: x64
             runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_unknown_validation_with_rotation_does_not_save_new_cookie"
+            group: pair
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_marks_carried_retry_rotation_valid_only_when_covered tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring"
           - arch: x64
             runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_marks_carried_retry_rotation_valid_only_when_covered"
+            group: g5half
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_add_dialog_long_result_scrolls_with_footer_visible tests.test_ui.UiIntegrationTests.test_launch_due_maintenance_saves_validated_cookie_before_ticket tests.test_ui.UiIntegrationTests.test_launch_maintenance_unknown_stops_before_ticket_without_expired_label tests.test_ui.UiIntegrationTests.test_launch_skips_maintenance_when_recently_validated tests.test_ui.UiIntegrationTests.test_maintenance_restart_waits_for_prior_done_callback"
           - arch: x64
             runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_does_not_save_unvalidated_final_response_rotation"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_rejected_replacement_does_not_expire_unprobed_original"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_check_same_cookie_inconclusive_preserves_last_known_identity"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_cookie_protection_failure_never_marks_new_cookie_valid"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_successful_launch_with_unvalidated_rotation_does_not_save_it"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_rejected_replacement_does_not_expire_unprobed_original"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_manual_refresh_unvalidated_replacement_clears_stale_identity"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_settings_combobox_labels_save_canonical_values"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_settings_rejects_unknown_combobox_value"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_managed_dialogs_are_reused_and_add_web_switch_closes_old"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_add_dialog_long_result_scrolls_with_footer_visible"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_session_maintenance_defaults_off_and_settings_can_opt_in"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_maintenance_unvalidated_replacement_is_not_saved"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_due_maintenance_saves_validated_cookie_before_ticket"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_maintenance_unknown_stops_before_ticket_without_expired_label"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_skips_maintenance_when_recently_validated"
-          - arch: x64
-            runner: windows-latest
-            group: single
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_maintenance_restart_waits_for_prior_done_callback"
+            group: g5half
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_maintenance_unvalidated_replacement_is_not_saved tests.test_ui.UiIntegrationTests.test_managed_dialogs_are_reused_and_add_web_switch_closes_old tests.test_ui.UiIntegrationTests.test_manual_refresh_unvalidated_replacement_clears_stale_identity tests.test_ui.UiIntegrationTests.test_session_maintenance_defaults_off_and_settings_can_opt_in tests.test_ui.UiIntegrationTests.test_settings_combobox_labels_save_canonical_values tests.test_ui.UiIntegrationTests.test_settings_rejects_unknown_combobox_value"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 4
     steps:

@@ -2845,7 +2845,7 @@ class App(tk.Tk):
 
     def _maintenance_worker(self, snapshots: list, generation: int) -> None:
         try:
-            for account_id, name, cookie in snapshots:
+            for index, (account_id, name, cookie) in enumerate(snapshots):
                 if self.maintenance_cancel.is_set():
                     self.post_event(self._on_maintenance_cancelled, account_id, generation)
                     continue
@@ -2859,9 +2859,11 @@ class App(tk.Tk):
                 self.post_event(
                     self._on_maintenance_result, account_id, name, result, generation,
                 )
-                # Jittered spacing: a metronomic 1s cadence across many
-                # accounts is exactly the pattern rate limiters flag.
-                self.maintenance_cancel.wait(random.uniform(2.0, 5.0))
+                # Jittered spacing between accounts: a metronomic 1s cadence
+                # across many accounts is exactly the pattern rate limiters
+                # flag. No wait after the last one — the worker is done.
+                if index + 1 < len(snapshots):
+                    self.maintenance_cancel.wait(random.uniform(2.0, 5.0))
         finally:
             self.post_event(self._on_maintenance_worker_done, generation)
 
