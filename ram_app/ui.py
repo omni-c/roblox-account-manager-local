@@ -1563,6 +1563,23 @@ class App(tk.Tk):
                 else:
                     bridge = ensure_bridge(proxy_url)
                 bridge.set_failure_callback(self._signal_bridge_failure)
+                if self.settings.get("sg_route_mode") != "auto":
+                    # Custom mode không có discovery cập nhật mốc trạng thái:
+                    # làm tươi mốc "updated" tại đây để dialog không hiện
+                    # thời điểm kiểm tra của hôm trước cạnh proxy đang dùng.
+                    previous = self._sg_status if isinstance(
+                        getattr(self, "_sg_status", None), dict) else {}
+                    same_proxy = previous.get("proxy_url") == proxy_url
+                    self._sg_status = {
+                        "state": "ready",
+                        "proxy_url": proxy_url,
+                        "exit_ip": str(previous.get("exit_ip", "")) if same_proxy else "",
+                        "country_code": (str(previous.get("country_code", "SG"))
+                                         if same_proxy else "SG"),
+                        "latency_ms": (int(previous.get("latency_ms", 0) or 0)
+                                       if same_proxy else 0),
+                        "updated_at": time.time(),
+                    }
             except Exception as exc:
                 self.log(f"Singapore route unavailable: {safe_exception(exc)}", "warning")
                 return
@@ -1661,6 +1678,24 @@ class App(tk.Tk):
             "updated_at": time.time(),
         }
 
+    def _maybe_top_up_sg_pool(self, pool_size: int) -> None:
+        """Pool auto còn mỏng (<3 đường): hẹn một vòng dò đầy đủ ở nền để tìm
+        thêm proxy dự phòng đã xác minh. Tối đa 3 lần/giờ để không dò vô hạn
+        khi thực tế chỉ có một proxy sống; discovery đang chạy sẽ được
+        single-flight bỏ qua nhẹ nhàng."""
+        if pool_size >= 3 or self._closing:
+            return
+        now = time.time()
+        stamps = [stamp for stamp in getattr(self, "_sg_topup_times", [])
+                  if now - stamp < 3600]
+        self._sg_topup_times = stamps
+        if len(stamps) >= 3:
+            return
+        stamps.append(now)
+        self.log("Singapore route: verified pool is small; "
+                 "searching for extra backups in the background.")
+        self.after(3000, lambda: self.ensure_sg_route_async(force=True))
+
     def _finish_sg_route(self, outcome: dict) -> None:
         """Tk thread: áp dụng kết quả dò, cập nhật trạng thái + cache + callback."""
         self._sg_discovery_running = False
@@ -1701,7 +1736,7 @@ class App(tk.Tk):
                             "country_code": entry.country_code,
                             "checked_at": float(entry.checked_at or 0),
                         }
-                        for entry in pool[1:5]
+                        for entry in pool[1:7]
                     ],
                 }
                 try:
@@ -1723,6 +1758,7 @@ class App(tk.Tk):
                 bridge.set_failure_callback(self._signal_bridge_failure)
             except Exception:  # noqa: S110 - first request surfaces it cleanly
                 pass
+            self._maybe_top_up_sg_pool(len(pool))
             self._sg_status = {
                 "state": "ready",
                 "exit_ip": str(outcome.get("exit_ip", "") or ""),
@@ -2841,7 +2877,7 @@ class App(tk.Tk):
     # Launch queue
     # ------------------------------------------------------------------
     def _recently_validated(self, account: dict) -> bool:
-        """Cookie vừa được validate thành công gần đây (statua valid + mốc
+        """Cookie vừa được validate thành công gần đây (trạng thái valid + mốc
         last_check trong 15 phút): launch ngay thay vì chặn ở bước
         maintenance mạng — timer nền vẫn sẽ xử lý maintenance sau đó."""
         if account.get("status") != "valid":

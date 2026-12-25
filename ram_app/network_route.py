@@ -442,9 +442,11 @@ class LocalBridgeProxy:
         thắng muộn tự đóng. Nhờ vậy một upstream treo/chết không bắt các
         upstream khỏe phía sau phải chờ hết thời gian chờ của nó (kiến trúc
         cũ nối tiếp từng con một là nguyên nhân trang login chết dù pool
-        còn đường sống). Pool một upstream thì thử lại một lần cuối.
-        Thành công qua upstream nào thì ghi nhớ upstream đó; hỏng toàn bộ
-        thì tăng bộ đếm hỏng liên tiếp để UI tự dò pool mới ở nền."""
+        còn đường sống). Nếu cả pool bị từ chối nhanh (thường là upstream
+        đang nghẹt vì burst kết nối của Chromium), đua thêm lượt hai sau
+        khoảng nghỉ ngắn. Pool một upstream thì thử lại vài lần với nghỉ
+        tăng dần. Thành công qua upstream nào thì ghi nhớ upstream đó;
+        hỏng toàn bộ thì tăng bộ đếm hỏng liên tiếp để UI tự dò pool mới."""
         with self._upstreams_lock:
             upstreams = list(self._upstreams)
             preferred = self._preferred
@@ -456,7 +458,11 @@ class LocalBridgeProxy:
             self._record_tunnel_success()
 
         if len(upstreams) == 1:
-            for _attempt in range(2):
+            for attempt in range(3):
+                if attempt == 1:
+                    time.sleep(0.25)
+                elif attempt == 2:
+                    time.sleep(0.75)
                 try:
                     sock, leftover = _open_tunnel(
                         upstreams[preferred], target_host, target_port,
@@ -481,64 +487,76 @@ class LocalBridgeProxy:
             last_error = exc
 
         # Pha B: đua song song toàn bộ pool, cái nào nối được trước dùng luôn.
-        results: queue.Queue = queue.Queue()
-        stop = threading.Event()
-
-        def _worker(index: int) -> None:
-            try:
-                sock, leftover = _open_tunnel(
-                    upstreams[index], target_host, target_port,
-                    timeout=_FAILOVER_TIMEOUT)
-            except Exception:  # noqa: BLE001 - upstream này thua, báo cáo và thôi
-                results.put((index, None, None))
-                return
-            if stop.is_set():
-                try:
-                    sock.close()
-                except OSError:
-                    pass
-                return
-            results.put((index, sock, leftover))
-
         order = [preferred] + [
             index for index in range(len(upstreams)) if index != preferred]
-        threads = [
-            threading.Thread(target=_worker, args=(index,),
-                             name="ram-sg-bridge-race", daemon=True)
-            for index in order
-        ]
-        for thread in threads:
-            thread.start()
-        winner = None
-        received = 0
-        deadline = time.monotonic() + _RACE_WAIT_TIMEOUT
-        while received < len(threads):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            try:
-                index, sock, leftover = results.get(timeout=remaining)
-            except queue.Empty:
-                break
-            received += 1
-            if sock is not None:
-                winner = (index, sock, leftover)
-                break
-        stop.set()
-        # Đóng các tunnel thắng muộn đã kịp vào hàng trước khi stop bật.
-        while True:
-            try:
-                _late_index, late_sock, _late_leftover = results.get_nowait()
-            except queue.Empty:
-                break
-            if late_sock is not None:
+
+        def _race_once():
+            """Một lượt đua: trả (winner|None, mọi upstream đã báo cáo)."""
+            results: queue.Queue = queue.Queue()
+            stop = threading.Event()
+
+            def _worker(index: int) -> None:
                 try:
-                    late_sock.close()
-                except OSError:
-                    pass
-        if winner is not None:
-            _remember(winner[0])
-            return winner[1], winner[2]
+                    wsock, wleftover = _open_tunnel(
+                        upstreams[index], target_host, target_port,
+                        timeout=_FAILOVER_TIMEOUT)
+                except Exception:  # noqa: BLE001 - upstream này thua, báo cáo và thôi
+                    results.put((index, None, None))
+                    return
+                if stop.is_set():
+                    try:
+                        wsock.close()
+                    except OSError:
+                        pass
+                    return
+                results.put((index, wsock, wleftover))
+
+            threads = [
+                threading.Thread(target=_worker, args=(index,),
+                                 name="ram-sg-bridge-race", daemon=True)
+                for index in order
+            ]
+            for thread in threads:
+                thread.start()
+            winner = None
+            received = 0
+            deadline = time.monotonic() + _RACE_WAIT_TIMEOUT
+            while received < len(threads):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    rindex, rsock, rleftover = results.get(timeout=remaining)
+                except queue.Empty:
+                    break
+                received += 1
+                if rsock is not None:
+                    winner = (rindex, rsock, rleftover)
+                    break
+            stop.set()
+            # Đóng các tunnel thắng muộn đã kịp vào hàng trước khi stop bật.
+            while True:
+                try:
+                    _late_index, late_sock, _late_leftover = results.get_nowait()
+                except queue.Empty:
+                    break
+                if late_sock is not None:
+                    try:
+                        late_sock.close()
+                    except OSError:
+                        pass
+            return winner, received == len(threads)
+
+        for race_pass in range(2):
+            winner, all_reported = _race_once()
+            if winner is not None:
+                _remember(winner[0])
+                return winner[1], winner[2]
+            # Lượt hai chỉ khi mọi upstream đều thất bại nhanh (bị từ chối
+            # thoáng qua lúc nghẹt kết nối); đã chờ hết hạn đua thì thôi.
+            if not all_reported or race_pass == 1:
+                break
+            time.sleep(0.4)
         self._record_tunnel_failure()
         raise _UpstreamError(
             "All Singapore upstreams failed to open a tunnel.") from last_error
@@ -903,7 +921,7 @@ _SG_REFRESH_AGE_SECONDS = 45 * 60
 _SG_CANDIDATE_CAP = 1200
 _SG_DISCOVERY_CHUNK = 240
 _SG_MEASURE_MAX = 20
-_SG_VERIFY_MAX = 4
+_SG_VERIFY_MAX = 7
 _SG_FETCH_TIMEOUT = 8.0
 _SG_MEASURE_TIMEOUT = 8.0
 _SG_VERIFY_TIMEOUT = 10.0
@@ -1273,6 +1291,8 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
         "Singapore proxies were found but none stayed up through roblox.com. "
         "Try again later or use your own Singapore proxy.")
     chunk_size = max(1, int(_SG_DISCOVERY_CHUNK))
+    collected: list[DiscoveredProxy] = []
+    collected_urls: set[str] = set()
     for start in range(0, len(candidates), chunk_size):
         if time.monotonic() > deadline:
             break
@@ -1302,16 +1322,26 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
         if progress is not None:
             progress("verifying", len(finalists))
         verified = _verify_sg_finalists(finalists)
-        if verified:
-            winner = verified[0]
-            return DiscoveredProxy(
-                url=winner.url,
-                latency_ms=winner.latency_ms,
-                exit_ip=winner.exit_ip,
-                country_code=winner.country_code,
-                checked_at=winner.checked_at,
-                pool=tuple(verified[1:]),
-            )
+        for entry in verified:
+            if entry.url not in collected_urls:
+                collected_urls.add(entry.url)
+                collected.append(entry)
+        if len(collected) >= 3:
+            break
+        # Pool còn mỏng (<3 đường đã burst-verify): còn đợt ứng viên và thời
+        # gian thì dò tiếp để tích thêm dự phòng, thay vì dừng lại với một
+        # proxy duy nhất — pool 1 con là nguyên nhân login chết khi con đó
+        # hỏng giữa phiên dù bridge failover hoạt động đúng.
+    if collected:
+        winner = collected[0]
+        return DiscoveredProxy(
+            url=winner.url,
+            latency_ms=winner.latency_ms,
+            exit_ip=winner.exit_ip,
+            country_code=winner.country_code,
+            checked_at=winner.checked_at,
+            pool=tuple(collected[1:]),
+        )
     raise ProxyConfigError(failure)
 
 
@@ -1417,7 +1447,7 @@ def save_sg_pool(path: Path, proxies) -> None:
     if not cleaned:
         return
     payload = _sg_cache_entry(cleaned[0])
-    payload["pool"] = [_sg_cache_entry(proxy) for proxy in cleaned[1:5]]
+    payload["pool"] = [_sg_cache_entry(proxy) for proxy in cleaned[1:7]]
     Path(path).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

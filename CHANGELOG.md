@@ -2,8 +2,20 @@
 
 ## Publication boundary
 
-- **v1.0.3 is the current version.** v1.0.0, v1.0.1 and v1.0.2 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.4 is the current version.** v1.0.0–v1.0.3 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.4 — 2026-12-24
+
+### Fixed
+
+- **Login no longer dies just because the pool was thin.** Discovery used to stop at the first candidate chunk even when only one proxy survived verification, leaving the bridge with nothing to fail over to when that proxy died or started refusing tunnels (the reported `ERR_TUNNEL_CONNECTION_FAILED`). Discovery now keeps collecting burst-verified backups across chunks until the pool holds at least three exits (up to seven finalists), the saved cache keeps up to six backups, and auto mode schedules capped background top-up searches (at most three per hour) whenever a finished pool is still thinner than three.
+- **Bridge retries transient refusals.** A single-upstream pool retries with backoff (0.25s / 0.75s), and a race in which every upstream refuses fast now runs a second pass after a short pause — the exact pattern of an upstream momentarily refusing under Chromium's connection burst.
+- **WebView watchdog recognises Chromium error pages.** "Hmmm... can't reach this page" / `ERR_*` pages are detected via JS and reloaded immediately (own budget of eight reloads) instead of waiting out the 30s readiness deadline or being misreported as "loaded"; a page whose JS never answers at all is likewise reloaded rather than declared loaded.
+
+### Changed
+
+- Route status in custom mode now refreshes its "updated" timestamp whenever the route is (re)applied, instead of showing a previous test's timestamp indefinitely.
 
 ## v1.0.3 — 2026-12-24
 

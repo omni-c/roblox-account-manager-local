@@ -166,7 +166,8 @@ def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
                         write_state, url: str = "https://www.roblox.com/login",
                         first_wait: float = 20.0, max_reloads: int = 3,
                         ready_wait: float = 30.0, ready_poll: float = 2.0,
-                        is_ready=None) -> None:
+                        is_ready=None, is_error=None,
+                        max_error_reloads: int = 8, error_reload_delay: float = 0.0) -> None:
     """Tự tải lại trang nếu WebView chưa sẵn sàng để đăng nhập.
 
     Sự kiện ``loaded`` của pywebview chỉ có nghĩa document đã tải xong. Qua
@@ -174,8 +175,17 @@ def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
     đã về — khi đó ``is_ready`` (kiểm tra JS: ô mật khẩu tồn tại) là tín hiệu
     thật; watchdog chờ thêm tới ``ready_wait`` giây cho ứng dụng sẵn sàng rồi
     mới ghi "loaded". JS bridge hỏng liên tục thì fallback về tín hiệu
-    document. Hết số lần tải lại mà vẫn chưa sẵn sàng thì ghi "stalled"."""
+    document. Hết số lần tải lại mà vẫn chưa sẵn sàng thì ghi "stalled".
+
+    Ngoài ra ``is_error`` phát hiện trang lỗi của trình duyệt ("can't reach
+    this page" / ERR_* khi CONNECT qua bridge thất bại): watchdog tải lại
+    ngay thay vì chờ hết ``ready_wait``, với ngân sách riêng
+    ``max_error_reloads`` lần — bridge có thể đã tự chuyển đường/dò lại pool
+    trong lúc đó nên lần tải sau thường qua được. JS chết hẳn ngay từ đầu
+    (chưa từng thăm dò thành công lần nào) cũng đi đường tải lại này thay
+    vì báo "loaded" giả trên một trang lỗi."""
     reloads = 0
+    error_reloads = 0
     while not stop.is_set():
         if not loaded.is_set():
             if loaded.wait(first_wait):
@@ -193,38 +203,67 @@ def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
                 except Exception:  # noqa: S110 - watchdog là best-effort, không được làm hỏng login
                     pass
                 continue
-        if is_ready is None:
+        if is_ready is None and is_error is None:
             write_state("loaded")
             return
         deadline = time.monotonic() + max(0.0, ready_wait)
         js_failures = 0
+        probe_ok_ever = False
+        reload_reason = "not_ready"
         while not stop.is_set() and time.monotonic() < deadline:
-            try:
-                ready = bool(is_ready())
-            except Exception:  # JS bridge chưa sẵn sàng thì thử lại vài lần
-                js_failures += 1
-                if js_failures >= 3:
+            if is_error is not None:
+                try:
+                    if bool(is_error()):
+                        reload_reason = "error_page"
+                        break
+                    probe_ok_ever = True
+                    js_failures = 0
+                except Exception:
+                    js_failures += 1
+                    if js_failures >= 3:
+                        if probe_ok_ever:
+                            write_state("loaded")
+                            return
+                        reload_reason = "error_page"
+                        break
+            if is_ready is not None:
+                try:
+                    ready = bool(is_ready())
+                    js_failures = 0
+                    probe_ok_ever = True
+                except Exception:
+                    ready = False
+                    if is_error is None:
+                        js_failures += 1
+                        if js_failures >= 3:
+                            write_state("loaded")
+                            return
+                if ready:
                     write_state("loaded")
                     return
-                ready = False
-            if ready:
-                write_state("loaded")
-                return
             if stop.wait(max(0.0, ready_poll)):
                 return
         if stop.is_set():
             return
-        if reloads >= max_reloads:
-            write_state("stalled")
-            return
-        reloads += 1
+        if reload_reason == "error_page":
+            if error_reloads >= max_error_reloads:
+                write_state("stalled")
+                return
+            error_reloads += 1
+        else:
+            if reloads >= max_reloads:
+                write_state("stalled")
+                return
+            reloads += 1
         write_state("loading")
         loaded.clear()
         try:
             window.load_url(url)
         except Exception:  # noqa: S110 - watchdog là best-effort, không được làm hỏng login
             pass
-
+        if (reload_reason == "error_page" and error_reload_delay > 0
+                and stop.wait(error_reload_delay)):
+            return
 
 
 def _install_edgechromium_proxy_args(proxy_arg: str) -> bool:
@@ -410,10 +449,23 @@ def run(result_path: Path, profile_path: Path, proxy_url: str | None = None) -> 
             return bool(window.evaluate_js(
                 "!!document.querySelector('input[type=\"password\"]')"))
 
+        def page_is_error() -> bool:
+            # Trang lỗi của Chromium khi CONNECT qua bridge thất bại
+            # ("Hmmm... can't reach this page" / ERR_TUNNEL_CONNECTION_FAILED).
+            # JS vẫn chạy được trên trang lỗi trong WebView2 nên thăm dò được
+            # tiêu đề/nội dung nhìn thấy để tải lại ngay, thay vì chờ hết
+            # ready_wait rồi mới reload như trang chậm thông thường.
+            return bool(window.evaluate_js(
+                "new RegExp('ERR_[A-Z_]+|can.t reach this page|"
+                "This site can.t be reached','i').test("
+                "(document.title||'')+' '+(document.body?document.body.innerText:'')"
+                ".slice(0,500))"))
+
         threading.Thread(
             target=_watch_page_loading,
             args=(window, page_loaded, stop, write_page_state),
-            kwargs={"is_ready": page_ready},
+            kwargs={"is_ready": page_ready, "is_error": page_is_error,
+                    "error_reload_delay": 1.0},
             name="roblox-page-watchdog", daemon=True,
         ).start()
 

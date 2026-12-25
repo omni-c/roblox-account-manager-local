@@ -537,6 +537,51 @@ class BridgeTunnelTests(unittest.TestCase):
         })
         self.assertEqual([entry.url for entry in pool], ["socks5://127.0.0.1:1080"])
 
+    def test_single_upstream_retries_transient_failures(self):
+        import ram_app.network_route as nr
+        bridge = LocalBridgeProxy("socks5://127.0.0.1:1080")
+        self.bridges.append(bridge)
+        good_sock, peer = socket.socketpair()
+        self.addCleanup(good_sock.close)
+        self.addCleanup(peer.close)
+        attempts = {"count": 0}
+
+        def flaky(parsed, host, port, timeout=None):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise OSError("refused (transient)")
+            return good_sock, b""
+
+        with mock.patch.object(nr, "_open_tunnel", side_effect=flaky):
+            sock, _leftover = bridge._open_with_failover("127.0.0.1", 443)
+        self.assertIs(sock, good_sock)
+        self.assertEqual(attempts["count"], 3)
+
+    def test_race_second_pass_recovers_after_fast_refusals(self):
+        import ram_app.network_route as nr
+        bridge = LocalBridgeProxy(
+            "socks5://127.0.0.1:18080", ["socks5://127.0.0.1:18081"])
+        self.bridges.append(bridge)
+        good_sock, peer = socket.socketpair()
+        self.addCleanup(good_sock.close)
+        self.addCleanup(peer.close)
+        counts: dict[str, int] = {}
+        lock = threading.Lock()
+
+        def fake_open(parsed, host, port, timeout=None):
+            with lock:
+                counts[parsed.url] = counts.get(parsed.url, 0) + 1
+                attempt = counts[parsed.url]
+            if parsed.port == 18081 and attempt >= 2:
+                return good_sock, b""
+            raise OSError("refused")
+
+        with mock.patch.object(nr, "_open_tunnel", side_effect=fake_open):
+            sock, _leftover = bridge._open_with_failover("127.0.0.1", 443)
+        self.assertIs(sock, good_sock)
+        self.assertEqual(bridge.parsed.url, "socks5://127.0.0.1:18081")
+        self.assertEqual(counts["socks5://127.0.0.1:18081"], 2)
+
     def test_ensure_bridge_keeps_stable_port_and_pool(self):
         stop_route_bridge()
         url_a = "socks5://127.0.0.1:1080"
@@ -837,6 +882,31 @@ class AutoDiscoveryTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers["content-length"], "5")
         self.assertEqual(headers["x-test"], "yes")
+
+    def test_discovery_tops_up_pool_across_chunks(self):
+        import contextlib
+
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=8.0, path="/"):
+            return 0.05
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="OK")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
+            measure=measure, route_result=route_result)
+        patches.append(mock.patch.object(nr, "_SG_DISCOVERY_CHUNK", 1))
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            discovered = nr.discover_singapore_proxy()
+        self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+        self.assertEqual([entry.url for entry in discovered.pool],
+                         ["socks5://203.0.113.2:18081"])
 
     def test_discovery_falls_through_to_second_chunk(self):
         import contextlib
