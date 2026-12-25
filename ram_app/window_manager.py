@@ -92,9 +92,34 @@ WM_RBUTTONUP = 0x0205
 WM_MBUTTONDOWN = 0x0207
 WM_MBUTTONUP = 0x0208
 WM_MOUSEWHEEL = 0x020A
+WM_XBUTTONDOWN = 0x020B
+WM_XBUTTONUP = 0x020C
 MK_LBUTTON = 0x0001
 MK_RBUTTON = 0x0002
+MK_XBUTTON1 = 0x0020
+MK_XBUTTON2 = 0x0040
 MK_MBUTTON = 0x0010
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_XDOWN = 0x0080
+MOUSEEVENTF_XUP = 0x0100
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_SCANCODE = 0x0008
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 LLKHF_EXTENDED = 0x01
 LLKHF_INJECTED = 0x10
 LLKHF_UP = 0x80
@@ -157,6 +182,48 @@ _MOUSE_MIRROR_STATES = {
     WM_RBUTTONDOWN: MK_RBUTTON,
     WM_MBUTTONDOWN: MK_MBUTTON,
 }
+
+_MIRROR_BUTTON_FLAGS = {
+    WM_LBUTTONDOWN: MOUSEEVENTF_LEFTDOWN,
+    WM_LBUTTONUP: MOUSEEVENTF_LEFTUP,
+    WM_RBUTTONDOWN: MOUSEEVENTF_RIGHTDOWN,
+    WM_RBUTTONUP: MOUSEEVENTF_RIGHTUP,
+    WM_MBUTTONDOWN: MOUSEEVENTF_MIDDLEDOWN,
+    WM_MBUTTONUP: MOUSEEVENTF_MIDDLEUP,
+    WM_XBUTTONDOWN: MOUSEEVENTF_XDOWN,
+    WM_XBUTTONUP: MOUSEEVENTF_XUP,
+}
+
+_XBUTTON1 = 0x0001
+_XBUTTON2 = 0x0002
+
+
+def mirror_mouse_button_flag(wparam: int) -> int:
+    """MOUSEEVENTF_* flag cho một WM_*BUTTON* message, 0 nếu không phải nút bấm."""
+    return _MIRROR_BUTTON_FLAGS.get(int(wparam), 0)
+
+
+def mirror_wheel_delta(mouse_data: int) -> int:
+    """Delta bánh xe có dấu từ high-word của mouseData trong LL mouse hook."""
+    delta = (int(mouse_data) >> 16) & 0xFFFF
+    return delta - 0x10000 if delta >= 0x8000 else delta
+
+
+def mirror_xbutton_data(mouse_data: int) -> int:
+    """Mã XBUTTON1/XBUTTON2 cho SendInput mouseData, 0 nếu không phải nút X."""
+    high = (int(mouse_data) >> 16) & 0xFFFF
+    return high if high in (_XBUTTON1, _XBUTTON2) else 0
+
+
+def mirror_absolute_point(screen_x: int, screen_y: int,
+                          origin_x: int, origin_y: int,
+                          width: int, height: int) -> tuple[int, int]:
+    """Đổi điểm màn hình sang không gian tuyệt đối 0..65535 của SendInput."""
+    width = max(1, int(width))
+    height = max(1, int(height))
+    norm_x = round((int(screen_x) - int(origin_x)) * 65535 / width)
+    norm_y = round((int(screen_y) - int(origin_y)) * 65535 / height)
+    return (min(65535, max(0, norm_x)), min(65535, max(0, norm_y)))
 
 
 def clean_int(value: object, default: int, minimum: int, maximum: int) -> int:
@@ -681,6 +748,8 @@ class Win32Backend:
         self._mirror_stop: threading.Event | None = None
         self._mirror_thread_id = 0
         self._mirror_error = ""
+        self._mirror_mode = "focus"
+        self._mirror_stats_count = 0
         if sys.platform.startswith("win"):
             errors: list[str] = []
 
@@ -774,6 +843,9 @@ class Win32Backend:
                   [ctypes.c_void_p, ctypes.POINTER(_POINT)], ctypes.c_bool)
             setup(u, "GetClientRect",
                   [ctypes.c_void_p, ctypes.POINTER(_RECT)], ctypes.c_bool)
+            setup(u, "ClientToScreen",
+                  [ctypes.c_void_p, ctypes.POINTER(_POINT)], ctypes.c_bool)
+            setup(u, "GetSystemMetrics", [ctypes.c_int], ctypes.c_int)
         if self._dwmapi is not None:
             setup(self._dwmapi, "DwmGetWindowAttribute",
                   [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32],
@@ -1177,9 +1249,15 @@ class Win32Backend:
     # hook), injected/synthetic events are ignored, and client messages let
     # background windows receive input without stealing focus.
 
-    def set_input_mirror(self, enabled: bool, provider=None) -> bool:
+    def set_input_mirror(self, enabled: bool, provider=None,
+                         mode: str = "focus") -> bool:
         """Bật/tắt nhân bản phím+chuột. provider() trả tuple HWND các cửa sổ
-        Roblox đã link (UI cấp). False nếu backend/hook không sẵn sàng."""
+        Roblox đã link (UI cấp). mode "focus" (mặc định): focus từng cửa sổ
+        đích rồi gửi SendInput thật — Roblox bỏ qua phím dạng PostMessage ở
+        cửa sổ nền nên mode này mới chạy thật được, đổi lại màn hình nhấp
+        nháy giữa các cửa sổ. mode "message": PostMessage không nhấp nháy
+        nhưng một số game bỏ qua. False nếu backend/hook không sẵn sàng."""
+        self._mirror_mode = "focus" if str(mode).lower() == "focus" else "message"
         if enabled:
             return self._start_input_mirror(provider)
         self._stop_input_mirror()
@@ -1189,19 +1267,36 @@ class Win32Backend:
         thread = self._mirror_thread
         return thread is not None and thread.is_alive()
 
+    def input_mirror_stats(self) -> int:
+        """Số input event đã nhân bản thành công (để UI hiển thị tiến độ)."""
+        return int(self._mirror_stats_count)
+
+    def input_mirror_error_text(self) -> str:
+        """Lý do cài hook thất bại gần nhất (rỗng nếu không có)."""
+        return str(self._mirror_error or "")
+
     def _start_input_mirror(self, provider) -> bool:
         if not self.available or provider is None:
-            return False
-        required = ("SetWindowsHookExW", "UnhookWindowsHookEx", "CallNextHookEx",
-                    "GetMessageW", "PostThreadMessageW", "PostMessageW",
-                    "GetForegroundWindow", "ScreenToClient", "GetClientRect",
-                    "MapVirtualKeyW")
-        if any(getattr(self._user32, name, None) is None for name in required):
-            self._mirror_error = "input mirroring functions unavailable"
             return False
         if self.input_mirror_active():
             self._mirror_provider = provider
             return True
+        required = ["SetWindowsHookExW", "UnhookWindowsHookEx", "CallNextHookEx",
+                    "GetMessageW", "PostThreadMessageW", "PostMessageW",
+                    "GetForegroundWindow", "ScreenToClient", "GetClientRect",
+                    "ClientToScreen", "MapVirtualKeyW"]
+        if self._mirror_mode == "focus":
+            # Focus-switch delivery also needs real input injection (SendInput)
+            # and reliable window activation; fail loudly if any is missing.
+            required += ["SendInput", "GetSystemMetrics", "SetForegroundWindow",
+                         "BringWindowToTop", "AttachThreadInput",
+                         "GetWindowThreadProcessId"]
+        missing = [name for name in required
+                   if getattr(self._user32, name, None) is None]
+        if missing:
+            self._mirror_error = ("input mirroring functions unavailable: "
+                                  + ", ".join(missing))
+            return False
         self._mirror_provider = provider
         self._mirror_error = ""
         self._mirror_queue = queue.Queue(maxsize=512)
@@ -1266,7 +1361,7 @@ class Win32Backend:
                                       wparam in (WM_SYSKEYDOWN, WM_SYSKEYUP)))
                     elif wparam in _MOUSE_MIRROR_STATES or wparam in (
                             WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP,
-                            WM_MOUSEWHEEL):
+                            WM_XBUTTONDOWN, WM_XBUTTONUP, WM_MOUSEWHEEL):
                         data = ctypes.cast(
                             lparam, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
                         if not (data.flags & LLMHF_INJECTED):
@@ -1333,6 +1428,126 @@ class Win32Backend:
         if foreground not in hwnds:
             return
         targets = [hwnd for hwnd in hwnds if hwnd != foreground]
+        if self._mirror_mode == "focus":
+            self._dispatch_mirror_focus(event, foreground, targets)
+            return
+        self._dispatch_mirror_post(event, foreground, targets)
+
+    def _restore_mirror_source(self, source: int) -> None:
+        """Sau khi gửi SendInput cho các cửa sổ đích, trả focus về cửa sổ gốc."""
+        try:
+            if int(self._user32.GetForegroundWindow() or 0) != int(source):
+                self.force_foreground(int(source))
+        except Exception:  # noqa: S110 - restoring focus is best-effort
+            pass
+
+    def _send_mirrored_key(self, vk: int, scan_code: int,
+                           extended: bool, key_up: bool) -> bool:
+        """Gửi một phím thật (SendInput) tới cửa sổ đang foreground."""
+        event = _INPUT()
+        event.type = INPUT_KEYBOARD
+        event.u.ki.wVk = int(vk)
+        event.u.ki.wScan = int(scan_code) & 0xFFFF
+        flags = KEYEVENTF_SCANCODE
+        if extended:
+            flags |= KEYEVENTF_EXTENDEDKEY
+        if key_up:
+            flags |= KEYEVENTF_KEYUP
+        event.u.ki.dwFlags = flags
+        event.u.ki.time = 0
+        event.u.ki.dwExtraInfo = 0
+        return bool(self._send_input([event]))
+
+    def _send_mirrored_mouse(self, screen_x: int, screen_y: int,
+                             flags: int, data: int = 0) -> bool:
+        """Đưa con trỏ tới điểm tuyệt đối rồi bấm/cuộn (SendInput)."""
+        user32 = self._user32
+        origin_x = int(user32.GetSystemMetrics(SM_XVIRTUALSCREEN))
+        origin_y = int(user32.GetSystemMetrics(SM_YVIRTUALSCREEN))
+        width = int(user32.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+        height = int(user32.GetSystemMetrics(SM_CYVIRTUALSCREEN))
+        norm_x, norm_y = mirror_absolute_point(
+            screen_x, screen_y, origin_x, origin_y, width, height)
+        event = _INPUT()
+        event.type = INPUT_MOUSE
+        event.u.mi.dx = norm_x
+        event.u.mi.dy = norm_y
+        event.u.mi.mouseData = int(data) & 0xFFFF
+        event.u.mi.dwFlags = (int(flags) | MOUSEEVENTF_ABSOLUTE
+                              | MOUSEEVENTF_VIRTUALDESK)
+        event.u.mi.time = 0
+        event.u.mi.dwExtraInfo = 0
+        return bool(self._send_input([event]))
+
+    def _dispatch_mirror_focus(self, event, source, targets) -> None:
+        """Focus-switch delivery: đưa từng cửa sổ đích lên foreground rồi gửi
+        input thật bằng SendInput. Roblox bỏ qua phím dạng PostMessage ở cửa
+        sổ nền nên đây là đường chạy thật, đổi lại màn hình nhấp nháy qua lại
+        giữa các cửa sổ. Di chuyển chuột thuần (không bấm) không được nhân
+        bản ở mode này để không giành con trỏ liên tục."""
+        user32 = self._user32
+        delivered = 0
+        try:
+            if event[0] == "key":
+                _kind, vk, scan_code, flags, key_up, _system = event
+                if not scan_code:
+                    scan_code = int(user32.MapVirtualKeyW(vk, 0))
+                extended = bool(flags & LLKHF_EXTENDED)
+                for target in targets:
+                    if self.force_foreground(int(target)) and \
+                            self._send_mirrored_key(vk, scan_code, extended, key_up):
+                        delivered += 1
+            elif event[0] == "mouse":
+                _kind, wparam, screen_x, screen_y, mouse_data = event
+                button_flag = mirror_mouse_button_flag(wparam)
+                is_wheel = wparam == WM_MOUSEWHEEL
+                if not button_flag and not is_wheel:
+                    return  # pure moves keep the user's real cursor flow
+                src_rect = _RECT()
+                if not user32.GetClientRect(source, ctypes.byref(src_rect)):
+                    return
+                src_w = int(src_rect.right - src_rect.left)
+                src_h = int(src_rect.bottom - src_rect.top)
+                point = _POINT(screen_x, screen_y)
+                if not user32.ScreenToClient(source, ctypes.byref(point)):
+                    return
+                src_x, src_y = int(point.x), int(point.y)
+                if not (0 <= src_x < src_w and 0 <= src_y < src_h):
+                    return  # outside the source client area: nothing to mirror
+                if is_wheel:
+                    send_flags = MOUSEEVENTF_WHEEL
+                    data = mirror_wheel_delta(mouse_data) & 0xFFFF
+                elif wparam in (WM_XBUTTONDOWN, WM_XBUTTONUP):
+                    send_flags = button_flag
+                    data = mirror_xbutton_data(mouse_data)
+                else:
+                    send_flags = button_flag
+                    data = 0
+                for target in targets:
+                    dst_rect = _RECT()
+                    if not user32.GetClientRect(target, ctypes.byref(dst_rect)):
+                        continue
+                    dst_x, dst_y = mirror_client_point(
+                        src_x, src_y, src_w, src_h,
+                        int(dst_rect.right - dst_rect.left),
+                        int(dst_rect.bottom - dst_rect.top))
+                    dst_point = _POINT(dst_x, dst_y)
+                    if not user32.ClientToScreen(target, ctypes.byref(dst_point)):
+                        continue
+                    if not self.force_foreground(int(target)):
+                        continue
+                    if self._send_mirrored_mouse(
+                            int(dst_point.x), int(dst_point.y), send_flags, data):
+                        delivered += 1
+        finally:
+            if delivered:
+                self._restore_mirror_source(source)
+                self._mirror_stats_count += delivered
+
+    def _dispatch_mirror_post(self, event, foreground, targets) -> None:
+        """PostMessage delivery (v1.0.9): không chuyển cửa sổ nhưng một số
+        game bỏ qua tin nhắn phím/chuột ở cửa sổ nền."""
+        user32 = self._user32
         if event[0] == "key":
             _kind, vk, scan_code, flags, key_up, system = event
             if not scan_code:
@@ -1347,13 +1562,16 @@ class Win32Backend:
                 message = WM_SYSKEYDOWN
             else:
                 message = WM_KEYDOWN
+            delivered = 0
             for target in targets:
                 user32.PostMessageW(target, message, vk, lparam)
+                delivered += 1
             if not key_up and not system:
                 char_code = mirror_char_for_vk(vk)
                 if char_code:
                     for target in targets:
                         user32.PostMessageW(target, WM_CHAR, char_code, lparam)
+            self._mirror_stats_count += delivered
             return
         if event[0] != "mouse":
             return
@@ -1377,10 +1595,16 @@ class Win32Backend:
             message = wparam
             state = _MOUSE_MIRROR_STATES[wparam]
             pre_move = True
+        elif wparam in (WM_XBUTTONDOWN, WM_XBUTTONUP):
+            message = wparam
+            state = (MK_XBUTTON1 if mirror_xbutton_data(mouse_data) == _XBUTTON1
+                     else MK_XBUTTON2)
+            pre_move = True
         else:  # button releases
             message = wparam
             state = 0
             pre_move = False
+        delivered = 0
         for target in targets:
             dst_rect = _RECT()
             if not user32.GetClientRect(target, ctypes.byref(dst_rect)):
@@ -1393,6 +1617,8 @@ class Win32Backend:
             if pre_move:
                 user32.PostMessageW(target, WM_MOUSEMOVE, state, packed)
             user32.PostMessageW(target, message, state, packed)
+            delivered += 1
+        self._mirror_stats_count += delivered
 
 
 # ---------------------------------------------------------------------------
@@ -1618,14 +1844,17 @@ class RobloxWindowManager:
         except Exception:
             return False
 
-    def set_input_mirror(self, enabled: bool, hwnds_provider=None) -> bool:
+    def set_input_mirror(self, enabled: bool, hwnds_provider=None,
+                         mode: str = "focus") -> bool:
         """Nhân bản phím/chuột từ cửa sổ Roblox đang focus sang các cửa sổ
-        còn lại (provider() trả tuple HWND các cửa sổ đã link)."""
+        còn lại (provider() trả tuple HWND các cửa sổ đã link). mode "focus"
+        (mặc định) gửi input thật bằng SendInput; mode "message" dùng
+        PostMessage không chuyển cửa sổ."""
         setter = getattr(self.backend, "set_input_mirror", None)
         if setter is None:
             return False
         try:
-            return bool(setter(enabled, hwnds_provider))
+            return bool(setter(enabled, hwnds_provider, mode))
         except Exception:
             return False
 
@@ -1637,6 +1866,26 @@ class RobloxWindowManager:
             return bool(getter())
         except Exception:
             return False
+
+    def input_mirror_stats(self) -> int:
+        """Số input event mirror đã gửi thành công (0 nếu backend không hỗ trợ)."""
+        getter = getattr(self.backend, "input_mirror_stats", None)
+        if getter is None:
+            return 0
+        try:
+            return int(getter())
+        except Exception:
+            return 0
+
+    def input_mirror_error(self) -> str:
+        """Lý do mirror không bật được gần nhất (rỗng nếu không có/không hỗ trợ)."""
+        getter = getattr(self.backend, "input_mirror_error_text", None)
+        if getter is None:
+            return ""
+        try:
+            return str(getter() or "")
+        except Exception:
+            return ""
 
     def focus(self, window: WindowInfo) -> bool:
         if not window.has_window:

@@ -2,8 +2,15 @@
 
 ## Publication boundary
 
-- **v1.0.9 is the current version.** v1.0.0–v1.0.8 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.10 is the current version.** v1.0.0–v1.0.9 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.10 — 2026-12-25
+
+### Fixed
+
+- **Input link now actually drives the other windows.** v1.0.9 mirrored input with `PostMessage` only, and real Roblox clients ignore posted keyboard/mouse messages in background windows, so linking appeared completely inactive on a real machine. Input link now defaults to **focus-switch delivery**: for every mirrored event the worker briefly brings each linked window to the foreground, sends real keystrokes/clicks with `SendInput` at the same relative client position (absolute cursor coordinates, wheel deltas, and X-button codes preserved), then returns focus to the window you are operating — so WASD and clicks land exactly as if typed/clicked there. The trade-off is visible flicker between windows while mirroring; pure mouse moves are not mirrored in this mode so your cursor is not fought over. The v1.0.9 PostMessage mode remains available (no window switching) for games that accept posted messages.
+- **Mirror diagnostics in the Windows page.** The Input link section now shows live status next to the toggle — linked-window count and the number of events successfully mirrored — and hook-install failures report the real missing-function/error text instead of a generic message, so a dead mirror is obvious at a glance. Mouse side buttons (XBUTTON1/2) are mirrored now too (the low-level hook previously dropped them).
 
 ## v1.0.9 — 2026-12-24
 

@@ -717,6 +717,7 @@ class App(tk.Tk):
         self.afk_interval_var = tk.StringVar(value=str(clean_anti_afk_interval_minutes(s.get("anti_afk_interval", 12))))
         self.afk_action_var = tk.StringVar(value=clean_anti_afk_action(s.get("anti_afk_action", "nudge")))
         self.input_mirror_var = tk.BooleanVar(value=bool(s.get("input_mirror_enabled", False)))
+        self.input_mirror_mode_var = tk.StringVar(value=clean_choice(s.get("input_mirror_mode"), ("focus", "message"), "focus"))
         self.layout_mode_var = tk.StringVar(value=clean_choice(s.get("window_layout_mode"), ("auto", "grid", "fixed"), "auto"))
         self.layout_cols_var = tk.StringVar(value=str(clean_int(s.get("window_cols"), 0, 0, 16)))
         self.layout_rows_var = tk.StringVar(value=str(clean_int(s.get("window_rows"), 0, 0, 16)))
@@ -798,7 +799,19 @@ class App(tk.Tk):
 
         section("Input link (mirror)")
         check("Mirror keyboard + clicks to all linked Roblox windows", self.input_mirror_var)
+        ttk.Radiobutton(form, text="Focus-switch delivery (recommended)",
+                        variable=self.input_mirror_mode_var,
+                        value="focus").pack(anchor="w", pady=(3, 0))
+        ttk.Radiobutton(form, text="PostMessage delivery (no window switching)",
+                        variable=self.input_mirror_mode_var,
+                        value="message").pack(anchor="w", pady=(1, 0))
+        self.input_mirror_status_label = tk.Label(
+            form, text="Input mirror: Off", bg=c["bg"], fg=c["muted"],
+            font=("Segoe UI", 8), anchor="w")
+        self.input_mirror_status_label._ram_i18n_skip = True
+        self.input_mirror_status_label.pack(anchor="w", pady=(3, 0))
         hint("When a tracked Roblox window is focused, its key presses (WASD, jump, shortcuts) and clicks are mirrored to every other tracked Roblox window at the same relative position. Only windows RAM launched are linked, and your own input in the focused window is never altered. Turn this off when you do not want to drive every client at once.")
+        hint("Focus-switch delivery briefly switches to each linked window to send real keystrokes and clicks (some games ignore posted messages, so the screen flickers while mirroring). PostMessage delivery does not switch windows.")
 
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
@@ -893,7 +906,7 @@ class App(tk.Tk):
             self.label_titles_var, self.sort_mode_var, self.monitor_var,
             self.priority_var, self.gfx_preset_var, self.fps_cap_var, self.volume_var,
             self.relaunch_enabled_var, self.relaunch_max_var, self.relaunch_cooldown_var,
-            self.input_mirror_var,
+            self.input_mirror_var, self.input_mirror_mode_var,
         ):
             variable.trace_add("write", lambda *_args: self._window_settings_changed())
         self._refresh_windows_list()
@@ -909,6 +922,8 @@ class App(tk.Tk):
         settings["anti_afk_interval"] = clean_anti_afk_interval_minutes(self.afk_interval_var.get())
         settings["anti_afk_action"] = clean_anti_afk_action(self.afk_action_var.get())
         settings["input_mirror_enabled"] = bool(self.input_mirror_var.get())
+        settings["input_mirror_mode"] = clean_choice(
+            self.input_mirror_mode_var.get(), ("focus", "message"), "focus")
         settings["window_layout_mode"] = clean_choice(
             self.layout_mode_var.get(), ("auto", "grid", "fixed"), "auto")
         settings["window_cols"] = clean_int(self.layout_cols_var.get(), 0, 0, 16)
@@ -955,7 +970,8 @@ class App(tk.Tk):
     def _apply_input_mirror(self, enabled=None, *, quiet: bool = False) -> None:
         """Bật/tắt link phím-chuột giữa các cửa sổ Roblox đã track. Idempotent:
         chỉ gọi backend khi trạng thái thật thay đổi (trang Windows lưu
-        setting sau mỗi lần sửa biến nên không được log lặp)."""
+        setting sau mỗi lần sửa biến nên không được log lặp). Đổi delivery
+        mode khi đang ON cũng gọi lại để backend chuyển mode tại chỗ."""
         if enabled is None:
             var = getattr(self, "input_mirror_var", None)
             if var is not None:
@@ -966,18 +982,66 @@ class App(tk.Tk):
             else:
                 enabled = bool(self.settings.get("input_mirror_enabled", False))
         desired = bool(enabled) and self.window_manager.available
-        if desired == getattr(self, "_input_mirror_applied", False):
+        mode = self._input_mirror_mode()
+        applied = getattr(self, "_input_mirror_applied", False)
+        applied_mode = getattr(self, "_input_mirror_mode_applied", "")
+        if desired == applied and (not desired or mode == applied_mode):
+            self._refresh_input_mirror_status()
             return
         self._input_mirror_applied = desired
-        applied = self.window_manager.set_input_mirror(desired, self._mirror_hwnds)
-        if desired and not applied:
+        self._input_mirror_mode_applied = mode if desired else applied_mode
+        applied_ok = self.window_manager.set_input_mirror(
+            desired, self._mirror_hwnds, mode)
+        if desired and not applied_ok:
+            self._input_mirror_applied = False
             if not quiet:
+                error = self.window_manager.input_mirror_error()
                 self.log("Input link unavailable: "
-                         + self._window_control_unavailable("Input link"),
+                         + self._window_control_unavailable("Input link")
+                         + (f" ({error})" if error else ""),
                          "warning")
         elif desired and not quiet:
-            self.log("Input link ON: keys and clicks mirror across tracked "
-                     "Roblox windows.", "success")
+            self.log(f"Input link ON ({mode}): keys and clicks mirror across "
+                     "tracked Roblox windows.", "success")
+        self._refresh_input_mirror_status()
+
+    def _input_mirror_mode(self) -> str:
+        var = getattr(self, "input_mirror_mode_var", None)
+        if var is not None:
+            try:
+                return clean_choice(var.get(), ("focus", "message"), "focus")
+            except Exception:  # noqa: S110 - fall back to the saved setting
+                pass
+        return clean_choice(self.settings.get("input_mirror_mode"),
+                            ("focus", "message"), "focus")
+
+    def _refresh_input_mirror_status(self) -> None:
+        """Cập nhật dòng trạng thái mirror cạnh checkbox: số cửa sổ đã link +
+        số event đã mirror để người dùng thấy ngay mirror có đang chạy không."""
+        label = getattr(self, "input_mirror_status_label", None)
+        if label is None:
+            return
+        try:
+            if not self.window_manager.available:
+                label.configure(text="Input mirror: unavailable on this OS")
+                return
+            enabled_var = getattr(self, "input_mirror_var", None)
+            enabled = bool(enabled_var.get()) if enabled_var is not None else bool(
+                self.settings.get("input_mirror_enabled", False))
+            if not enabled:
+                label.configure(text="Input mirror: Off")
+                return
+            error = self.window_manager.input_mirror_error()
+            if error:
+                label.configure(text=f"Input mirror: unavailable ({error})")
+                return
+            linked = len(self._mirror_hwnds())
+            events = self.window_manager.input_mirror_stats()
+            label.configure(
+                text=f"Input mirror: ON ({self._input_mirror_mode()}) — "
+                     f"{linked} window(s) linked · {events} event(s) mirrored")
+        except Exception:  # noqa: S110 - status label is best-effort diagnostics
+            pass
 
     def _tracked_instances_sorted(self):
         instances = []
@@ -1340,6 +1404,7 @@ class App(tk.Tk):
                 status.configure(
                     text=f"Anti-AFK: next pulse in ~{max(0.0, remaining / 60.0):.1f} min"
                     if remaining is not None else "Anti-AFK: waiting for tracked windows")
+        self._refresh_input_mirror_status()
 
     # ------------------------------------------------------------------
     # Window watcher tick: adoption, deaths, relaunch, anti-AFK pulses
