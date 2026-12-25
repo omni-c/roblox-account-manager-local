@@ -49,7 +49,7 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem -Recurse -File -Include *.py,*.json,*.md,*.bat,*.yml |
-            Where-Object { $_.FullName -notmatch '\\(build|dist|\.git)\\' }
+            Where-Object { $_.FullName -notmatch '\(build|dist|\.git)\' }
           $hits = Select-String -Path $files.FullName -Pattern 'AKIA[0-9A-Z]{16}', '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
           if ($hits) { $hits | Format-Table; exit 1 }
 
@@ -60,16 +60,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x64
-            runner: windows-latest
-          - arch: arm64
-            runner: windows-11-arm
+        arch: [x64, arm64]
         test-file:
           - test_core
           - test_session_maintenance
           - test_window_manager
-          - test_ui
           - test_sg_route
           - test_browser
           - test_customization
@@ -77,6 +72,11 @@ jobs:
           - test_public_settings
           - test_public_ui
           - test_widgets
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
@@ -98,6 +98,94 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $log = Join-Path $env:RUNNER_TEMP "unittest.log"
           python -m unittest "tests.${{ matrix.test-file }}" -v *> $log
+          $code = $LASTEXITCODE
+          Get-Content $log -Tail 80 | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            Get-Content $log -Tail 80 | ForEach-Object {
+              Write-Host "::error title=RAM unittest::($($_ -replace '%', '%25'))"
+            }
+            exit $code
+          }
+
+  windows-ui-tests:
+    # test_ui is a single large class; split its methods into groups so a
+    # hang localizes to one group instead of the whole file.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            group: g1
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_login_dialog_fallback_opens_browser_after_wait tests.test_ui.UiIntegrationTests.test_details_update_preserves_draft_and_skips_selection_only_rebuild tests.test_ui.UiIntegrationTests.test_stale_check_worker_done_cannot_finish_new_generation tests.test_ui.UiIntegrationTests.test_stale_check_result_and_cancel_cannot_modify_new_generation tests.test_ui.UiIntegrationTests.test_stale_launch_result_cannot_finish_new_generation tests.test_ui.UiIntegrationTests.test_stale_launch_progress_cannot_replace_current_status tests.test_ui.UiIntegrationTests.test_stale_refresh_prompt_returns_no_without_opening_dialog tests.test_ui.UiIntegrationTests.test_stale_launch_maintenance_result_is_not_applied tests.test_ui.UiIntegrationTests.test_unverified_save_without_check_does_not_invent_last_check tests.test_ui.UiIntegrationTests.test_exact_cookie_duplicate_is_rejected_without_user_id tests.test_ui.UiIntegrationTests.test_duplicate_replacement_cannot_remove_busy_account"
+          - arch: x64
+            runner: windows-latest
+            group: g2
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_add_dialog_saves_rotated_cookie tests.test_ui.UiIntegrationTests.test_add_dialog_does_not_inherit_validation_for_final_rotation tests.test_ui.UiIntegrationTests.test_import_saves_rotated_cookie tests.test_ui.UiIntegrationTests.test_import_final_rotation_is_inconclusive_without_unverified_opt_in tests.test_ui.UiIntegrationTests.test_import_cancel_finishes_current_item_and_skips_remaining tests.test_ui.UiIntegrationTests.test_relink_unvalidated_replacement_clears_stale_identity tests.test_ui.UiIntegrationTests.test_add_dialog_unvalidated_relink_passes_no_identity tests.test_ui.UiIntegrationTests.test_add_dialog_unverified_opt_in_cannot_save_rejected_rotation tests.test_ui.UiIntegrationTests.test_web_login_rejects_unvalidated_final_rotation tests.test_ui.UiIntegrationTests.test_import_unvalidated_rotation_opt_in_passes_no_identity tests.test_ui.UiIntegrationTests.test_import_unverified_opt_in_cannot_save_rejected_rotation"
+          - arch: x64
+            runner: windows-latest
+            group: g3
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_uses_combobox_mode_and_updates_pid tests.test_ui.UiIntegrationTests.test_cancel_drains_waiting_jobs_and_blocks_new_until_worker_done tests.test_ui.UiIntegrationTests.test_unknown_validation_with_rotation_does_not_save_new_cookie tests.test_ui.UiIntegrationTests.test_check_marks_carried_retry_rotation_valid_only_when_covered tests.test_ui.UiIntegrationTests.test_check_does_not_save_unvalidated_final_response_rotation tests.test_ui.UiIntegrationTests.test_check_rejected_replacement_does_not_expire_unprobed_original tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring tests.test_ui.UiIntegrationTests.test_check_same_cookie_inconclusive_preserves_last_known_identity tests.test_ui.UiIntegrationTests.test_launch_cookie_protection_failure_never_marks_new_cookie_valid tests.test_ui.UiIntegrationTests.test_successful_launch_with_unvalidated_rotation_does_not_save_it tests.test_ui.UiIntegrationTests.test_launch_rejected_replacement_does_not_expire_unprobed_original"
+          - arch: x64
+            runner: windows-latest
+            group: g4
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_rejection_first_strike_keeps_status_until_repeat tests.test_ui.UiIntegrationTests.test_successful_launch_clears_expiry_strike tests.test_ui.UiIntegrationTests.test_maintenance_first_rejection_is_suspect_not_expired tests.test_ui.UiIntegrationTests.test_due_expiry_recheck_probes_and_clears_suspect tests.test_ui.UiIntegrationTests.test_avatar_failure_backs_off_instead_of_retrying_every_refresh tests.test_ui.UiIntegrationTests.test_avatar_cache_produces_row_and_details_sizes tests.test_ui.UiIntegrationTests.test_manual_refresh_unconfirmed_401_preserves_last_known_status tests.test_ui.UiIntegrationTests.test_manual_refresh_ambiguity_stops_probe_and_preserves_account_state tests.test_ui.UiIntegrationTests.test_manual_refresh_valid_identity_probe_remains_valid tests.test_ui.UiIntegrationTests.test_manual_refresh_identity_401_needs_repeat_before_expiring tests.test_ui.UiIntegrationTests.test_manual_refresh_legacy_result_cannot_validate_changed_cookie"
+          - arch: x64
+            runner: windows-latest
+            group: g5
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_manual_refresh_unvalidated_replacement_clears_stale_identity tests.test_ui.UiIntegrationTests.test_settings_combobox_labels_save_canonical_values tests.test_ui.UiIntegrationTests.test_settings_rejects_unknown_combobox_value tests.test_ui.UiIntegrationTests.test_managed_dialogs_are_reused_and_add_web_switch_closes_old tests.test_ui.UiIntegrationTests.test_add_dialog_long_result_scrolls_with_footer_visible tests.test_ui.UiIntegrationTests.test_session_maintenance_defaults_off_and_settings_can_opt_in tests.test_ui.UiIntegrationTests.test_maintenance_unvalidated_replacement_is_not_saved tests.test_ui.UiIntegrationTests.test_launch_due_maintenance_saves_validated_cookie_before_ticket tests.test_ui.UiIntegrationTests.test_launch_maintenance_unknown_stops_before_ticket_without_expired_label tests.test_ui.UiIntegrationTests.test_launch_skips_maintenance_when_recently_validated tests.test_ui.UiIntegrationTests.test_maintenance_restart_waits_for_prior_done_callback"
+          - arch: x64
+            runner: windows-latest
+            group: g6
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g1
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_login_dialog_fallback_opens_browser_after_wait tests.test_ui.UiIntegrationTests.test_details_update_preserves_draft_and_skips_selection_only_rebuild tests.test_ui.UiIntegrationTests.test_stale_check_worker_done_cannot_finish_new_generation tests.test_ui.UiIntegrationTests.test_stale_check_result_and_cancel_cannot_modify_new_generation tests.test_ui.UiIntegrationTests.test_stale_launch_result_cannot_finish_new_generation tests.test_ui.UiIntegrationTests.test_stale_launch_progress_cannot_replace_current_status tests.test_ui.UiIntegrationTests.test_stale_refresh_prompt_returns_no_without_opening_dialog tests.test_ui.UiIntegrationTests.test_stale_launch_maintenance_result_is_not_applied tests.test_ui.UiIntegrationTests.test_unverified_save_without_check_does_not_invent_last_check tests.test_ui.UiIntegrationTests.test_exact_cookie_duplicate_is_rejected_without_user_id tests.test_ui.UiIntegrationTests.test_duplicate_replacement_cannot_remove_busy_account"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g2
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_add_dialog_saves_rotated_cookie tests.test_ui.UiIntegrationTests.test_add_dialog_does_not_inherit_validation_for_final_rotation tests.test_ui.UiIntegrationTests.test_import_saves_rotated_cookie tests.test_ui.UiIntegrationTests.test_import_final_rotation_is_inconclusive_without_unverified_opt_in tests.test_ui.UiIntegrationTests.test_import_cancel_finishes_current_item_and_skips_remaining tests.test_ui.UiIntegrationTests.test_relink_unvalidated_replacement_clears_stale_identity tests.test_ui.UiIntegrationTests.test_add_dialog_unvalidated_relink_passes_no_identity tests.test_ui.UiIntegrationTests.test_add_dialog_unverified_opt_in_cannot_save_rejected_rotation tests.test_ui.UiIntegrationTests.test_web_login_rejects_unvalidated_final_rotation tests.test_ui.UiIntegrationTests.test_import_unvalidated_rotation_opt_in_passes_no_identity tests.test_ui.UiIntegrationTests.test_import_unverified_opt_in_cannot_save_rejected_rotation"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g3
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_uses_combobox_mode_and_updates_pid tests.test_ui.UiIntegrationTests.test_cancel_drains_waiting_jobs_and_blocks_new_until_worker_done tests.test_ui.UiIntegrationTests.test_unknown_validation_with_rotation_does_not_save_new_cookie tests.test_ui.UiIntegrationTests.test_check_marks_carried_retry_rotation_valid_only_when_covered tests.test_ui.UiIntegrationTests.test_check_does_not_save_unvalidated_final_response_rotation tests.test_ui.UiIntegrationTests.test_check_rejected_replacement_does_not_expire_unprobed_original tests.test_ui.UiIntegrationTests.test_check_original_rejection_needs_repeat_before_expiring tests.test_ui.UiIntegrationTests.test_check_same_cookie_inconclusive_preserves_last_known_identity tests.test_ui.UiIntegrationTests.test_launch_cookie_protection_failure_never_marks_new_cookie_valid tests.test_ui.UiIntegrationTests.test_successful_launch_with_unvalidated_rotation_does_not_save_it tests.test_ui.UiIntegrationTests.test_launch_rejected_replacement_does_not_expire_unprobed_original"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g4
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_launch_rejection_first_strike_keeps_status_until_repeat tests.test_ui.UiIntegrationTests.test_successful_launch_clears_expiry_strike tests.test_ui.UiIntegrationTests.test_maintenance_first_rejection_is_suspect_not_expired tests.test_ui.UiIntegrationTests.test_due_expiry_recheck_probes_and_clears_suspect tests.test_ui.UiIntegrationTests.test_avatar_failure_backs_off_instead_of_retrying_every_refresh tests.test_ui.UiIntegrationTests.test_avatar_cache_produces_row_and_details_sizes tests.test_ui.UiIntegrationTests.test_manual_refresh_unconfirmed_401_preserves_last_known_status tests.test_ui.UiIntegrationTests.test_manual_refresh_ambiguity_stops_probe_and_preserves_account_state tests.test_ui.UiIntegrationTests.test_manual_refresh_valid_identity_probe_remains_valid tests.test_ui.UiIntegrationTests.test_manual_refresh_identity_401_needs_repeat_before_expiring tests.test_ui.UiIntegrationTests.test_manual_refresh_legacy_result_cannot_validate_changed_cookie"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g5
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_manual_refresh_unvalidated_replacement_clears_stale_identity tests.test_ui.UiIntegrationTests.test_settings_combobox_labels_save_canonical_values tests.test_ui.UiIntegrationTests.test_settings_rejects_unknown_combobox_value tests.test_ui.UiIntegrationTests.test_managed_dialogs_are_reused_and_add_web_switch_closes_old tests.test_ui.UiIntegrationTests.test_add_dialog_long_result_scrolls_with_footer_visible tests.test_ui.UiIntegrationTests.test_session_maintenance_defaults_off_and_settings_can_opt_in tests.test_ui.UiIntegrationTests.test_maintenance_unvalidated_replacement_is_not_saved tests.test_ui.UiIntegrationTests.test_launch_due_maintenance_saves_validated_cookie_before_ticket tests.test_ui.UiIntegrationTests.test_launch_maintenance_unknown_stops_before_ticket_without_expired_label tests.test_ui.UiIntegrationTests.test_launch_skips_maintenance_when_recently_validated tests.test_ui.UiIntegrationTests.test_maintenance_restart_waits_for_prior_done_callback"
+          - arch: arm64
+            runner: windows-11-arm
+            group: g6
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'x64'
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'arm64'
+        with:
+          python-version: '3.12'
+      - name: Install pinned dependencies
+        run: python -m pip install -r requirements.txt
+      - name: ui group ${{ matrix.group }} (${{ matrix.arch }})
+        shell: pwsh
+        env:
+          UI_TESTS: ${{ matrix.ui-tests }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $log = Join-Path $env:RUNNER_TEMP "unittest.log"
+          $list = $env:UI_TESTS -split ' '
+          python -m unittest $list -v *> $log
           $code = $LASTEXITCODE
           Get-Content $log -Tail 80 | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) {
