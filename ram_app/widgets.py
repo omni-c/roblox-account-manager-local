@@ -134,6 +134,10 @@ class ModernButton(tk.Button):
                 return
             t_ratio = step / steps
             ratio = 1.0 - (1.0 - t_ratio) ** 3  # ease-out cubic
+            if step < steps:
+                # Bước trung gian không được làm tròn thành màu đích trước
+                # khi animation thật sự kết thúc ở bước cuối.
+                ratio = min(ratio, 0.98)
             frame_bg = self._blend(start_bg, bg, ratio)
             frame_fg = self._blend(start_fg, fg, ratio)
             super(ModernButton, self).configure(
