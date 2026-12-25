@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"

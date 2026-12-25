@@ -11,6 +11,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import socket
+import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -42,6 +45,11 @@ _METADATA_FIELDS = ("maintained_at", "expires_at", "retry_after")
 # automatically instead of marking the account expired.
 EXPIRY_PROBE_MIN_INTERVAL = timedelta(minutes=2)
 EXPIRY_PROBES_REQUIRED = 2
+
+# Network-context suspects (rejected from a network the cookie never
+# validated on) are rechecked on this cadence until the validated
+# network returns or a probe succeeds there.
+NETWORK_RECHECK_INTERVAL = timedelta(seconds=60)
 
 
 @dataclass
@@ -116,7 +124,9 @@ def _validated_expiry_evidence(payload: dict) -> tuple[int, str]:
 
 def write_cookie_metadata(crypto, account: dict, cookie: str, *, maintained_at: str = "",
                           expires_at: str = "", retry_after: str = "",
-                          expiry_strikes: int = -1, expiry_first_seen: str = "") -> None:
+                          expiry_strikes: int = -1, expiry_first_seen: str = "",
+                          net_ctx: str | None = None,
+                          net_probe_at: str | None = None) -> None:
     """Encrypt schedule metadata and bind it to the exact cookie fingerprint.
 
     The fingerprint is inside the DPAPI payload as well; accounts.json contains
@@ -124,27 +134,40 @@ def write_cookie_metadata(crypto, account: dict, cookie: str, *, maintained_at: 
 
     ``expiry_strikes=-1`` (the default for routine schedule writes) preserves
     any expiry evidence already bound to this exact credential; ``0`` clears
-    it and a positive value replaces it.
+    it and a positive value replaces it. ``net_ctx``/``net_probe_at`` follow
+    the same pattern via ``None`` = preserve, ``""`` = clear, value = set.
     """
     payload = {"version": METADATA_VERSION, "cookie_sha256": _fingerprint(cookie)}
     for field, value in (("maintained_at", maintained_at), ("expires_at", expires_at),
                          ("retry_after", retry_after)):
         if value and _parse_time(value) is not None:
             payload[field] = value
+    old = _read_raw_payload(crypto, account)
+    old_fingerprint = old.get("cookie_sha256")
+    same_credential = isinstance(old_fingerprint, str) and hmac.compare_digest(
+        old_fingerprint, payload["cookie_sha256"],
+    )
     if expiry_strikes > 0:
         payload["expiry_strikes"] = int(expiry_strikes)
         if _parse_time(expiry_first_seen) is not None:
             payload["expiry_first_seen"] = expiry_first_seen
-    elif expiry_strikes < 0:
-        old = _read_raw_payload(crypto, account)
-        old_fingerprint = old.get("cookie_sha256")
-        if isinstance(old_fingerprint, str) and hmac.compare_digest(
-            old_fingerprint, payload["cookie_sha256"],
-        ):
-            strikes, first_seen = _validated_expiry_evidence(old)
-            if strikes:
-                payload["expiry_strikes"] = strikes
-                payload["expiry_first_seen"] = first_seen
+    elif expiry_strikes < 0 and same_credential:
+        strikes, first_seen = _validated_expiry_evidence(old)
+        if strikes:
+            payload["expiry_strikes"] = strikes
+            payload["expiry_first_seen"] = first_seen
+    final_net_ctx = net_ctx
+    if final_net_ctx is None and same_credential:
+        final_net_ctx = old.get("net_ctx") if isinstance(old.get("net_ctx"), str) else ""
+    if isinstance(final_net_ctx, str) and 8 <= len(final_net_ctx) <= 64:
+        payload["net_ctx"] = final_net_ctx
+    final_net_probe_at = net_probe_at
+    if final_net_probe_at is None and same_credential:
+        final_net_probe_at = (
+            old.get("net_probe_at") if isinstance(old.get("net_probe_at"), str) else ""
+        )
+    if isinstance(final_net_probe_at, str) and _parse_time(final_net_probe_at) is not None:
+        payload["net_probe_at"] = final_net_probe_at
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     account["cookie_meta_enc"] = crypto.encrypt(encoded)
 
@@ -172,6 +195,12 @@ def read_cookie_metadata(crypto, account: dict, cookie: str) -> dict:
         if strikes:
             result["expiry_strikes"] = strikes
             result["expiry_first_seen"] = first_seen
+        net_ctx = payload.get("net_ctx")
+        if isinstance(net_ctx, str) and 8 <= len(net_ctx) <= 64:
+            result["net_ctx"] = net_ctx
+        net_probe_at = payload.get("net_probe_at")
+        if isinstance(net_probe_at, str) and _parse_time(net_probe_at) is not None:
+            result["net_probe_at"] = net_probe_at
         return result
     except Exception:
         return {}
@@ -184,21 +213,29 @@ def clear_cookie_metadata(account: dict) -> None:
 def clear_schedule_preserving_expiry(crypto, account: dict, cookie: str) -> None:
     """Drop schedule metadata after an observed-but-unsaved rotation.
 
-    Expiry strikes are bound to the cookie actually stored in DPAPI, which
-    does not change when a rejected/unvalidated replacement is discarded —
-    so the evidence must survive the schedule reset. (When the replacement
-    IS saved, callers use plain ``clear_cookie_metadata`` instead; the new
-    credential's fingerprint makes old evidence inert anyway.)
+    Expiry strikes and the validated-network context are bound to the cookie
+    actually stored in DPAPI, which does not change when a rejected/
+    unvalidated replacement is discarded — so that evidence must survive the
+    schedule reset. (When the replacement IS saved, callers use plain
+    ``clear_cookie_metadata`` instead; the new credential's fingerprint makes
+    old evidence inert anyway.)
     """
     strikes, first_seen = expiry_probe_state(crypto, account, cookie)
+    metadata = read_cookie_metadata(crypto, account, cookie)
+    net_ctx = str(metadata.get("net_ctx") or "")
+    net_probe_at = str(metadata.get("net_probe_at") or "")
     clear_cookie_metadata(account)
     if strikes and first_seen is not None:
         write_cookie_metadata(
             crypto, account, cookie,
             expiry_strikes=strikes, expiry_first_seen=first_seen.isoformat(),
+            net_ctx=net_ctx, net_probe_at=net_probe_at,
         )
-
-
+    elif net_ctx or net_probe_at:
+        write_cookie_metadata(
+            crypto, account, cookie,
+            expiry_strikes=0, net_ctx=net_ctx, net_probe_at=net_probe_at,
+        )
 def _account_spread_seconds(account: dict, modulo: int) -> int:
     """Deterministic per-account offset in [0, modulo) seconds.
 
@@ -232,6 +269,15 @@ def maintenance_due(account: dict, cookie: str, now: datetime | None = None,
     retry_after = _parse_time(metadata.get("retry_after"))
     if retry_after and moment < retry_after:
         return False
+    valid_ctx = str(metadata.get("net_ctx") or "")
+    if valid_ctx:
+        ctx = network_context()
+        if ctx and ctx != valid_ctx:
+            # Cookie last validated on another network (VPN on/off, different
+            # ISP/country): do not burn maintenance probes from here — they
+            # can only come back inconclusive. Due again once the validated
+            # network context is back (seen on the next timer pass).
+            return False
     expires_at = _parse_time(metadata.get("expires_at"))
     if expires_at and expires_at <= moment + MAINTENANCE_EXPIRY_SKEW:
         return True
@@ -267,13 +313,17 @@ def expiry_recheck_due(crypto, account: dict, cookie: str,
     The caller is responsible for skipping accounts already confirmed expired
     or busy with another operation.
     """
-    strikes, first_seen = expiry_probe_state(crypto, account, cookie)
-    if strikes < 1 or first_seen is None:
-        return False
     moment = _utc(now or datetime.now(UTC))
-    return moment - first_seen >= EXPIRY_PROBE_MIN_INTERVAL
-
-
+    strikes, first_seen = expiry_probe_state(crypto, account, cookie)
+    if (strikes >= 1 and first_seen is not None
+            and moment - first_seen >= EXPIRY_PROBE_MIN_INTERVAL):
+        return True
+    metadata = read_cookie_metadata(crypto, account, cookie)
+    net_probe_at = _parse_time(metadata.get("net_probe_at"))
+    return (
+        net_probe_at is not None
+        and moment - net_probe_at >= NETWORK_RECHECK_INTERVAL
+    )
 def _write_metadata_preserving_schedule(crypto, account: dict, cookie: str,
                                         metadata: dict, **overrides) -> None:
     write_cookie_metadata(
@@ -283,11 +333,72 @@ def _write_metadata_preserving_schedule(crypto, account: dict, cookie: str,
         retry_after=overrides.get("retry_after", metadata.get("retry_after", "")),
         expiry_strikes=overrides.get("expiry_strikes", -1),
         expiry_first_seen=overrides.get("expiry_first_seen", ""),
+        net_ctx=overrides.get("net_ctx", None),
+        net_probe_at=overrides.get("net_probe_at", None),
     )
+def _primary_egress_ip() -> str:
+    """Local IP of the default-route interface (UDP connect sends nothing)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return str(sock.getsockname()[0])
+    except OSError:
+        return ""
+
+
+_public_ip_cache: tuple[float, str] = (0.0, "")
+
+
+def _public_ip() -> str:
+    """Best-effort public egress IP, cached briefly; "" when unavailable."""
+    global _public_ip_cache
+    now = time.monotonic()
+    stamp, cached = _public_ip_cache
+    if cached and now - stamp < 60:
+        return cached
+    if not cached and now - stamp < 20:
+        return ""
+    value = ""
+    try:
+        request = urllib.request.Request(
+            "https://api.ipify.org?format=json",
+            headers={"User-Agent": "RobloxAccountManager network context"},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.loads(response.read(256).decode("utf-8", "ignore"))
+        candidate = str(payload.get("ip") or "").strip().lower()
+        if candidate and all(ch in "0123456789abcdef:." for ch in candidate):
+            value = candidate
+    except Exception:
+        value = ""
+    _public_ip_cache = (now, value)
+    return value
+
+
+def network_context() -> str:
+    """Fingerprint of the current network path (interfaces + public egress).
+
+    Dependency-light and best-effort: toggling a full-tunnel VPN, switching
+    ISP/network, or moving to another VPN exit country changes the
+    fingerprint, while ordinary browsing does not. Returns "" when nothing
+    can be determined; callers then fall back to the plain two-strike gate.
+    """
+    parts = [_primary_egress_ip(), _public_ip()]
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        parts.extend(sorted({str(info[4][0]) for info in infos}))
+    except OSError:
+        pass
+    parts = [part for part in parts if part]
+    if not parts:
+        return ""
+    digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+    return digest[:24]
 
 
 def record_expiry_probe(crypto, account: dict, cookie: str, rejected: bool,
-                        now: datetime | None = None) -> str:
+                        now: datetime | None = None,
+                        context: str | None = None) -> str:
     """Gate an authoritative identity rejection behind an independent repeat.
 
     ``rejected=True`` means the identity endpoint authoritatively rejected
@@ -302,7 +413,13 @@ def record_expiry_probe(crypto, account: dict, cookie: str, rejected: bool,
     - ``"suspect"``: first strike (or a repeat inside the same window, which
       does not count twice and does not extend the window). Keep the last
       known status; ``expiry_recheck_due`` will schedule an automatic recheck.
-    - ``"cleared"``: a probe validated the cookie; strikes were wiped.
+    - ``"network"``: rejected, but from a network context this cookie never
+      validated on (the fingerprint in the metadata's ``net_ctx``). Session
+      validity is partly IP-bound, so this proves nothing about the cookie
+      itself: no strike is recorded, only a recheck timestamp. Users who
+      must toggle a VPN between web login and gameplay hit this constantly.
+    - ``"cleared"``: a probe validated the cookie; strikes were wiped and
+      ``net_ctx`` now records the network it validated on.
 
     Evidence is stored inside the DPAPI cookie metadata, so it is bound to the
     exact credential fingerprint: rotating or replacing the cookie resets it.
@@ -321,12 +438,22 @@ def record_expiry_probe(crypto, account: dict, cookie: str, rejected: bool,
         metadata = read_cookie_metadata(crypto, account, cookie)
         strikes = int(metadata.get("expiry_strikes") or 0)
         first_seen = _parse_time(metadata.get("expiry_first_seen"))
+        ctx = context if context is not None else network_context()
+        valid_ctx = str(metadata.get("net_ctx") or "")
         if not rejected:
-            if strikes or first_seen:
+            if (strikes or first_seen or metadata.get("net_probe_at")
+                    or (ctx and ctx != valid_ctx)):
                 _write_metadata_preserving_schedule(
-                    crypto, account, cookie, metadata, expiry_strikes=0,
+                    crypto, account, cookie, metadata,
+                    expiry_strikes=0, net_ctx=ctx, net_probe_at="",
                 )
             return "cleared"
+        if ctx and valid_ctx and ctx != valid_ctx:
+            _write_metadata_preserving_schedule(
+                crypto, account, cookie, metadata,
+                net_probe_at=_iso(moment),
+            )
+            return "network"
         if strikes >= 1 and first_seen is not None:
             if moment - first_seen >= EXPIRY_PROBE_MIN_INTERVAL:
                 return "confirmed"
@@ -338,8 +465,6 @@ def record_expiry_probe(crypto, account: dict, cookie: str, rejected: bool,
         return "suspect"
     except Exception:
         return fallback
-
-
 def _retry_delay_for(result: MaintenanceResult) -> timedelta:
     """Backoff before the next maintenance attempt, by failure kind.
 

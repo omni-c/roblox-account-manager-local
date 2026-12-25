@@ -2,8 +2,14 @@
 
 ## Publication boundary
 
-- **v1.2.1 is the current version.** v1.2.0 is the previous public release; v1.0.0–v1.1.1 are earlier public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.0 is the current version.** v1.2.1 is the previous public release; v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.0 — 2026-12-25
+
+### Fixed
+
+- **Expiry is now network-context-aware — the definitive end of false "Session expired" for VPN/IP toggling.** v1.2.1's two-strike gate stopped a single bad moment from expiring an account, but a sustained wrong-network state (cookie validated through a VPN, then all probes running with the VPN off) could still collect the second strike a few minutes later and confirm a false expiry. The gate now also stores, inside the same DPAPI cookie metadata, a fingerprint of the network each cookie last validated on (default-route interface + local interface addresses + cached public egress IP). A rejection from any other context — VPN toggled, ISP/country change, different VPN exit — yields a new `network` verdict: no strike is recorded, the last-known status is kept, the details explain "network/IP changed since this cookie was last validated — treated as inconclusive, not expiry", and the account is rechecked every 60 seconds until a probe validates (which moves the cookie's home context to the current network) or the validated network returns. Expiry can now only be confirmed by repeated rejections on the very network context the cookie last validated on. Background maintenance likewise defers accounts while the current context differs from the validated one, instead of spending probes that can only come back inconclusive. Accounts without a recorded context keep the v1.2.1 two-strike behavior until their next successful validation.
 
 ## v1.2.1 — 2026-12-25
 

@@ -88,6 +88,7 @@ from .session_maintenance import (
     expiry_recheck_due,
     maintain_session,
     maintenance_due,
+    network_context,
     record_expiry_probe,
     write_maintenance_result_metadata,
 )
@@ -2668,16 +2669,32 @@ class App(tk.Tk):
         "; not confirmed expired yet — a network/IP change can cause a temporary "
         "401, so automatic recheck is scheduled and the last-known status is kept"
     )
+    # Appended instead when the rejection came from a network this cookie
+    # never validated on (VPN toggled off/on, different ISP/country): the
+    # cookie may be perfectly fine there — validity is partly IP-bound.
+    _EXPIRY_NETWORK_SUFFIX = (
+        "; network/IP changed since this cookie was last validated — treated "
+        "as inconclusive, not expiry; automatic recheck is scheduled"
+    )
+
+    def _expiry_suffix(self, verdict: str | None) -> str:
+        if verdict == "network":
+            return self._EXPIRY_NETWORK_SUFFIX
+        return self._EXPIRY_SUSPECT_SUFFIX
 
     def _apply_expiry_gate(self, account: dict, cookie: str, rejected: bool) -> str:
         """Record expiry evidence for one probe and sync the display cache.
 
         Returns ``record_expiry_probe``'s verdict. Only ``"confirmed"`` may
-        persist status ``"expired"``; ``"suspect"`` keeps the last-known
-        status and schedules an automatic independent recheck.
+        persist status ``"expired"``; ``"suspect"`` (first strike on the
+        validated network) and ``"network"`` (rejected from a network this
+        cookie never validated on) keep the last-known status and schedule
+        an automatic recheck.
         """
-        verdict = record_expiry_probe(self.crypto, account, cookie, rejected)
-        if verdict == "suspect":
+        verdict = record_expiry_probe(
+            self.crypto, account, cookie, rejected, context=network_context(),
+        )
+        if verdict in ("suspect", "network"):
             self.expiry_suspects.add(account["id"])
         else:
             self.expiry_suspects.discard(account["id"])
@@ -2761,7 +2778,7 @@ class App(tk.Tk):
             else:
                 # One 401 in one network window is never enough: keep the
                 # last-known status and let the scheduled recheck decide.
-                account["last_error"] = redact_text(error + self._EXPIRY_SUSPECT_SUFFIX, 500)
+                account["last_error"] = redact_text(error + self._expiry_suffix(verdict), 500)
                 self.log(
                     f"{name}: identity endpoint rejected the stored cookie once; "
                     "not marked expired without an independent repeat",
@@ -3050,8 +3067,8 @@ class App(tk.Tk):
                 account["status"] = "expired"
                 account["last_error"] = redact_text(error, 500)
             else:
-                # Suspect only: keep last-known status; the recheck decides.
-                account["last_error"] = redact_text(error + self._EXPIRY_SUSPECT_SUFFIX, 500)
+                # Suspect/network only: keep last-known status; recheck decides.
+                account["last_error"] = redact_text(error + self._expiry_suffix(expiry_verdict), 500)
         else:
             error = result.error or "Session maintenance is inconclusive"
             if unsaved_rotation:
@@ -3084,6 +3101,12 @@ class App(tk.Tk):
                 "not marked expired without an independent repeat",
                 "warning",
             )
+        elif expiry_verdict == "network":
+            self.log(
+                f"{name}: cookie rejected from a different network than it "
+                "last validated on; treated as inconclusive, not expiry",
+                "warning",
+            )
         else:
             self.log(f"{name}: maintenance inconclusive: {account['last_error']}", "warning")
         self.update_account_rows()
@@ -3093,7 +3116,7 @@ class App(tk.Tk):
             "validated": is_valid,
             "maintained": bool(result.maintained and is_valid and not unsaved_rotation),
             "auth_error": confirmed_expired,
-            "expiry_suspect": expiry_verdict == "suspect",
+            "expiry_suspect": expiry_verdict in ("suspect", "network"),
             "error": account["last_error"],
             "http_status": result.http_status,
         }
@@ -3235,7 +3258,7 @@ class App(tk.Tk):
             if confirmed_expired and original_cookie:
                 expiry_verdict = self._apply_expiry_gate(account, original_cookie, True)
                 if expiry_verdict != "confirmed":
-                    error += self._EXPIRY_SUSPECT_SUFFIX
+                    error += self._expiry_suffix(expiry_verdict)
             account["last_error"] = redact_text(error, 500)
             if confirmed_expired and expiry_verdict == "confirmed":
                 account["status"] = "expired"
@@ -3640,7 +3663,7 @@ class App(tk.Tk):
                     # Suspect only: a launch-chain 401 in one network window
                     # must not persist "expired" on its own.
                     account["last_error"] = redact_text(
-                        account["last_error"] + self._EXPIRY_SUSPECT_SUFFIX, 500,
+                        account["last_error"] + self._expiry_suffix(verdict), 500,
                     )
             elif confirmed_expired:
                 account["status"] = "expired"

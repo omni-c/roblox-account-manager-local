@@ -604,6 +604,34 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertNotIn(account["id"], self.app.expiry_suspects)
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
 
+    def test_check_rejection_from_other_network_keeps_status_without_strike(self):
+        from ram_app.session_maintenance import read_cookie_metadata
+
+        vpn_ctx = "vpnctx0000000000000001"
+        home_ctx = "homectx000000000000002"
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        # Cookie last validated on the VPN network.
+        with mock.patch("ram_app.ui.network_context", return_value=vpn_ctx):
+            self.assertEqual(
+                self.app._apply_expiry_gate(account, COOKIE_OLD, False), "cleared")
+        self.app.busy_stages[account["id"]] = "checking"
+        result = ValidationResult(
+            "expired", 401, error="User is not authenticated",
+            rejected_cookies=(COOKIE_OLD,),
+        )
+        # VPN now off: the same rejection from the home network proves
+        # nothing about the cookie — validity is partly IP-bound.
+        with mock.patch("ram_app.ui.network_context", return_value=home_ctx):
+            self.app._on_check_result(account["id"], "Account", result)
+        self.assertEqual(account["status"], "valid")
+        self.assertIn("network/IP changed", account["last_error"])
+        self.assertIn(account["id"], self.app.expiry_suspects)
+        metadata = read_cookie_metadata(self.app.crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("net_ctx"), vpn_ctx)
+        self.assertNotIn("expiry_strikes", metadata)
+        self.assertTrue(metadata.get("net_probe_at"))
+
     def test_check_same_cookie_inconclusive_preserves_last_known_identity(self):
         account = self.add_account()
         self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")

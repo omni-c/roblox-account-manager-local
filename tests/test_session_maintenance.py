@@ -5,6 +5,7 @@ import base64
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 
 import web_login_helper
 from ram_app import core
@@ -428,6 +429,115 @@ class RotationMaintenanceTests(unittest.TestCase):
             maintenance.expiry_probe_state(crypto, account, COOKIE_NEW), (0, None))
         self.assertEqual(
             maintenance.read_cookie_metadata(crypto, account, COOKIE_NEW), {})
+
+
+    def test_validated_probe_records_network_context(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        ctx = "vpnctx0000000000000001"
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=ctx), "cleared")
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("net_ctx"), ctx)
+
+    def test_rejection_from_other_network_is_inconclusive_not_a_strike(self):
+        # The VPN-toggle scenario: cookie validated on the VPN network, then
+        # rejected while the VPN is off (different exit IP). That must never
+        # count toward expiry — only schedule a recheck.
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        vpn_ctx, home_ctx = "vpnctx0000000000000001", "homectx000000000000002"
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=vpn_ctx)
+        verdict = maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True,
+            now=NOW + timedelta(minutes=1), context=home_ctx)
+        self.assertEqual(verdict, "network")
+        self.assertEqual(
+            maintenance.expiry_probe_state(crypto, account, COOKIE_OLD), (0, None))
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertTrue(metadata.get("net_probe_at"))
+        self.assertEqual(metadata.get("net_ctx"), vpn_ctx)
+        # Repeated rejections from the wrong network still never strike.
+        verdict = maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True,
+            now=NOW + timedelta(hours=2), context=home_ctx)
+        self.assertEqual(verdict, "network")
+        self.assertEqual(
+            maintenance.expiry_probe_state(crypto, account, COOKIE_OLD), (0, None))
+        # Recheck becomes due on the short cadence after the last probe.
+        self.assertFalse(maintenance.expiry_recheck_due(
+            crypto, account, COOKIE_OLD, now=NOW + timedelta(hours=2, seconds=30)))
+        self.assertTrue(maintenance.expiry_recheck_due(
+            crypto, account, COOKIE_OLD, now=NOW + timedelta(hours=2, minutes=1, seconds=5)))
+
+    def test_rejection_on_validated_network_still_confirms_expiry(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        ctx = "vpnctx0000000000000001"
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=ctx)
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True, now=NOW, context=ctx), "suspect")
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True,
+            now=NOW + timedelta(minutes=10), context=ctx), "confirmed")
+
+    def test_validation_on_new_network_moves_the_context(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        vpn_ctx, home_ctx = "vpnctx0000000000000001", "homectx000000000000002"
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=vpn_ctx)
+        # Cookie validates from the home network: that becomes home now.
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False,
+            now=NOW + timedelta(minutes=5), context=home_ctx), "cleared")
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("net_ctx"), home_ctx)
+        self.assertNotIn("net_probe_at", metadata)
+        # ...and the old VPN network is now the inconclusive one.
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True,
+            now=NOW + timedelta(minutes=6), context=vpn_ctx), "network")
+
+    def test_routine_metadata_writes_preserve_network_context(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        ctx = "vpnctx0000000000000001"
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=ctx)
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD, maintained_at=NOW.isoformat())
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("net_ctx"), ctx)
+        self.assertEqual(metadata.get("maintained_at"), NOW.isoformat())
+
+    def test_maintenance_due_defers_on_other_network(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"id": "net-ctx-account", "cookie_meta_enc": ""}
+        vpn_ctx, home_ctx = "vpnctx0000000000000001", "homectx000000000000002"
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=vpn_ctx)
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD,
+            maintained_at=(NOW - timedelta(days=8)).isoformat())
+        with mock.patch(
+                "ram_app.session_maintenance.network_context",
+                return_value=home_ctx):
+            self.assertFalse(maintenance.maintenance_due(
+                account, COOKIE_OLD, now=NOW, crypto=crypto))
+        with mock.patch(
+                "ram_app.session_maintenance.network_context",
+                return_value=vpn_ctx):
+            self.assertTrue(maintenance.maintenance_due(
+                account, COOKIE_OLD, now=NOW, crypto=crypto))
 
 
 class WebCaptureValidationTests(unittest.TestCase):
