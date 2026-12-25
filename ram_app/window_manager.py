@@ -37,7 +37,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .core import _atomic_write_bytes
+from .core import _atomic_write_bytes, get_config_dir
 
 # Roblox refuses framed windows smaller than about 816x638 (800x600 client).
 FRAMED_DEFAULT_MIN_W = 816
@@ -2793,8 +2793,41 @@ def find_basic_settings_file(local_appdata: Path) -> Path | None:
     return best
 
 
-def _set_basic_setting(path: Path, name: str, rendered_value: str, tag: str) -> bool:
-    """Replace one <int>/<float name="...">value</..>; verify by reading back."""
+def _ram_backup_dir(backup_dir: Path | None = None) -> Path:
+    """RAM's own setting-backup dir. Backups live here — never as extra
+    files inside Roblox's folder."""
+    return Path(backup_dir) if backup_dir is not None else get_config_dir() / "setting-backups"
+
+
+def _basic_values_equal(tag: str, current_text: str, rendered_value: str) -> bool:
+    """Numeric-aware equality for one settings entry.
+
+    Roblox rewrites floats in its own format (0.500000); a string compare
+    would fight Roblox forever, rewriting the file on every apply even when
+    the value is already correct. Compare numerically when both sides parse.
+    """
+    current = str(current_text).strip()
+    if current == rendered_value:
+        return True
+    try:
+        if tag == "float":
+            return abs(float(current) - float(rendered_value)) < 1e-6
+        if tag == "int":
+            return int(current) == int(rendered_value)
+    except (TypeError, ValueError):
+        return False
+    return False
+
+
+def _set_basic_setting(path: Path, name: str, rendered_value: str, tag: str,
+                       backup_dir: Path | None = None) -> bool:
+    """Replace one <int>/<float name="...">value</..>; verify by reading back.
+
+    Writes ONLY when the value actually differs (numeric-aware compare, so
+    Roblox's own formatting never triggers a rewrite loop). The pre-edit
+    snapshot goes to RAM's own backup dir — nothing extra is left inside
+    Roblox's folder.
+    """
     try:
         xml = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -2806,23 +2839,26 @@ def _set_basic_setting(path: Path, name: str, rendered_value: str, tag: str) -> 
         raise ClientSettingsError(
             f"{path.name} has no {name} entry yet — start Roblox once normally, "
             "close it, then try again")
-    if match.group(1).strip() == rendered_value:
+    if _basic_values_equal(tag, match.group(1), rendered_value):
         return False
-    backup = path.with_name(path.name + ".ram-backup")
+    backup_root = _ram_backup_dir(backup_dir)
+    backup = backup_root / (path.name + ".ram-backup")
     try:
         if not backup.exists():
+            backup_root.mkdir(parents=True, exist_ok=True)
             backup.write_bytes(path.read_bytes())
         updated = xml[:match.start(1)] + rendered_value + xml[match.end(1):]
         _atomic_write_bytes(path, updated.encode("utf-8"))
         check = pattern.search(path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ClientSettingsError(f"could not write {path.name}: {exc}") from exc
-    if not check or check.group(1).strip() != rendered_value:
+    if not check or not _basic_values_equal(tag, check.group(1), rendered_value):
         raise ClientSettingsError(f"{path.name} changed again right after writing {name}")
     return True
 
 
-def apply_fps_cap(settings: dict, local_appdata: Path | None = None) -> str | None:
+def apply_fps_cap(settings: dict, local_appdata: Path | None = None,
+                  backup_dir: Path | None = None) -> str | None:
     """Write FramerateCap (0 = restore Roblox default -1) if we ever wrote it."""
     cap = clean_fps_cap(settings.get("fps_cap", 0))
     if cap <= 0 and not settings.get("fps_cap_written"):
@@ -2833,7 +2869,8 @@ def apply_fps_cap(settings: dict, local_appdata: Path | None = None) -> str | No
         return ("FPS cap: Roblox settings file not found — start Roblox once "
                 "normally, close it, then try again.") if cap > 0 else None
     try:
-        changed = _set_basic_setting(path, "FramerateCap", str(cap if cap > 0 else -1), "int")
+        changed = _set_basic_setting(path, "FramerateCap", str(cap if cap > 0 else -1), "int",
+                                     backup_dir=backup_dir)
     except ClientSettingsError as exc:
         return f"FPS cap: {exc}"
     settings["fps_cap_written"] = cap > 0
@@ -2842,7 +2879,8 @@ def apply_fps_cap(settings: dict, local_appdata: Path | None = None) -> str | No
     return "FPS cap removed; Roblox uses its own frame rate setting." if changed else None
 
 
-def apply_volume(settings: dict, local_appdata: Path | None = None) -> str | None:
+def apply_volume(settings: dict, local_appdata: Path | None = None,
+                 backup_dir: Path | None = None) -> str | None:
     percent = clean_volume_percent(settings.get("volume_percent", -1))
     if percent < 0 and not settings.get("volume_written"):
         return None
@@ -2854,7 +2892,8 @@ def apply_volume(settings: dict, local_appdata: Path | None = None) -> str | Non
     value = 0.0 if percent < 0 else percent / 100.0
     rendered = f"{value:.4f}".rstrip("0").rstrip(".") or "0"
     try:
-        changed = _set_basic_setting(path, "MasterVolume", rendered, "float")
+        changed = _set_basic_setting(path, "MasterVolume", rendered, "float",
+                                     backup_dir=backup_dir)
     except ClientSettingsError as exc:
         return f"Volume: {exc}"
     settings["volume_written"] = percent >= 0
@@ -2865,11 +2904,18 @@ def apply_volume(settings: dict, local_appdata: Path | None = None) -> str | Non
 
 
 def apply_performance_file_settings(settings: dict, exe_path: str = "",
-                                    local_appdata: Path | None = None) -> list[str]:
-    """Apply graphics preset + FPS cap + volume; returns log lines.
+                                    local_appdata: Path | None = None,
+                                    backup_dir: Path | None = None,
+                                    skip_basic_settings: bool = False) -> list[str]:
+    """Apply graphics preset (+ FPS cap/volume unless skipped); returns log lines.
 
-    Mutates ``settings`` managed-key bookkeeping (gfx_managed_keys,
-    fps_cap_written, volume_written) so the caller can persist it.
+    ``skip_basic_settings`` (used at launch while another client is running)
+    leaves GlobalBasicSettings untouched: a running client rewrites that
+    file from its in-memory values on exit, so writing now would only fight
+    it and churn the file back and forth. Values already on disk still
+    apply to the newly launching client. Mutates ``settings`` managed-key
+    bookkeeping (gfx_managed_keys, fps_cap_written, volume_written) so the
+    caller can persist it.
     """
     messages: list[str] = []
     path = client_settings_path(exe_path)
@@ -2884,35 +2930,55 @@ def apply_performance_file_settings(settings: dict, exe_path: str = "",
             messages.append(f"Graphics preset applied ({path}).")
     else:
         messages.append(f"Graphics preset: {result.error}")
-    fps_message = apply_fps_cap(settings, local_appdata)
+    if skip_basic_settings:
+        return messages
+    fps_message = apply_fps_cap(settings, local_appdata, backup_dir=backup_dir)
     if fps_message:
         messages.append(fps_message)
-    volume_message = apply_volume(settings, local_appdata)
+    volume_message = apply_volume(settings, local_appdata, backup_dir=backup_dir)
     if volume_message:
         messages.append(volume_message)
     return messages
 
 
 def restore_ram_setting_backups(
-        local_appdata: Path | None = None) -> tuple[int, tuple[str, ...]]:
-    """Restore GlobalBasicSettings_*.xml files from RAM's .ram-backup copies.
+        local_appdata: Path | None = None,
+        backup_dir: Path | None = None) -> tuple[int, tuple[str, ...]]:
+    """Restore GlobalBasicSettings_*.xml files from RAM's setting backups.
 
-    Only files RAM itself edited (FPS cap / volume) are touched, and only
-    while their backup exists. The original bytes are written atomically
-    and the backup is removed on success. Returns (count, restored names).
+    Backups live in RAM's own backup dir; legacy in-place ``*.ram-backup``
+    files next to the XML are restored (and cleaned up) too, so RAM versions
+    before the relocation restore seamlessly. Only files RAM itself edited
+    (FPS cap / volume) are touched. The original bytes are written
+    atomically and the consumed backup is removed. Returns (count, names).
     """
     directory = (local_appdata or (Path.home() / "AppData" / "Local")) / "Roblox"
-    restored: list[str] = []
     if not directory.is_dir():
         return 0, ()
-    for backup in sorted(directory.glob("GlobalBasicSettings_*.xml.ram-backup")):
+    restored: list[str] = []
+    seen: set[str] = set()
+
+    def _restore_from(backup: Path) -> None:
         target_name = backup.name.removesuffix(".ram-backup")
-        if not target_name.startswith("GlobalBasicSettings_"):
-            continue
+        if not target_name.startswith("GlobalBasicSettings_") or target_name in seen:
+            return
         try:
             _atomic_write_bytes(directory / target_name, backup.read_bytes())
             backup.unlink()
         except OSError:
-            continue
+            return
+        seen.add(target_name)
         restored.append(target_name)
+
+    for backup in sorted(
+            _ram_backup_dir(backup_dir).glob("GlobalBasicSettings_*.xml.ram-backup")):
+        _restore_from(backup)
+    for backup in sorted(directory.glob("GlobalBasicSettings_*.xml.ram-backup")):
+        if backup.name.removesuffix(".ram-backup") in seen:
+            try:  # superseded by the canonical RAM-dir backup: just clean up
+                backup.unlink()
+            except OSError:
+                pass
+            continue
+        _restore_from(backup)
     return len(restored), tuple(restored)

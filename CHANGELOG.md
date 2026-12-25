@@ -2,8 +2,14 @@
 
 ## Publication boundary
 
-- **v1.1.0 is the current version.** v1.0.0–v1.0.10 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.1.1 is the current version.** v1.0.0–v1.1.0 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.1.1 — 2026-12-25
+
+### Fixed
+
+- **RAM no longer rewrites Roblox's settings files on every launch.** The FPS-cap/volume writers compared `MasterVolume` as text, so Roblox's own float formatting (`0.500000`) never matched RAM's (`0.5`) and `GlobalBasicSettings` was rewritten launch after launch even when nothing had changed; launching another client while one was running also alternately overwrote the file (a running client saves its in-memory settings on exit). The writers now compare values numerically and skip the write entirely when the setting is already correct, the launch-time apply leaves `GlobalBasicSettings` alone while any client is running (values already on disk still take effect for the new client; the graphics JSON is unaffected), and pre-edit backups moved out of Roblox's folder into RAM's own `setting-backups` dir — legacy in-place `.ram-backup` files are still restored and cleaned up. In steady state RAM does not touch Roblox's files at all, and what it does change stays plainly visible in Roblox's own settings files.
 
 ## v1.1.0 — 2026-12-25
 

@@ -1256,7 +1256,7 @@ class App(tk.Tk):
         if not messagebox.askyesno(
                 "Restore settings files?",
                 "Restore your original Roblox settings files from before RAM edited them? "
-                "GlobalBasicSettings is copied back from the .ram-backup and RAM-managed "
+                "GlobalBasicSettings is copied back from RAM's setting backups and RAM-managed "
                 "graphics flags are removed from ClientAppSettings.json. Other keys stay untouched."):
             return
         restored_count, restored_names = restore_ram_setting_backups()
@@ -1275,7 +1275,7 @@ class App(tk.Tk):
         self.save_settings(self.settings)
         parts = []
         if restored_count:
-            parts.append(f"{restored_count} file(s) restored from .ram-backup ({', '.join(restored_names)})")
+            parts.append(f"{restored_count} file(s) restored from RAM setting backups ({', '.join(restored_names)})")
         if result.ok and result.changed:
             parts.append("RAM graphics flags removed from ClientAppSettings.json")
         if parts:
@@ -1341,7 +1341,8 @@ class App(tk.Tk):
     def _apply_performance_files(self) -> None:
         try:
             messages = apply_performance_file_settings(
-                self.settings, str(self.settings.get("roblox_exe") or ""))
+                self.settings, str(self.settings.get("roblox_exe") or ""),
+                skip_basic_settings=bool(self.instance_registry.tracked_pids()))
         except Exception as exc:
             self.log(f"Performance settings: {safe_exception(exc)}", "warning")
             return

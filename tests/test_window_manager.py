@@ -60,6 +60,7 @@ from ram_app.window_manager import (
     RobloxWindowManager,
     Win32Backend,
     WindowInfo,
+    _basic_values_equal,
     _configure_function,
     apply_fps_cap,
     apply_performance_file_settings,
@@ -539,6 +540,26 @@ class RestoreBackupTests(unittest.TestCase):
         self.assertEqual(current.read_text(encoding="utf-8"), "original")
         self.assertFalse(backup.exists())
         self.assertEqual(restore_ram_setting_backups(Path(tmp.name)), (0, ()))
+
+    def test_restore_prefers_ram_backup_dir_and_cleans_legacy(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(_cleanup_temp_dir, tmp)
+        directory = Path(tmp.name) / "Roblox"
+        directory.mkdir(parents=True)
+        backup_dir = Path(tmp.name) / "ram-backups"
+        backup_dir.mkdir()
+        current = directory / "GlobalBasicSettings_7.xml"
+        ram_backup = backup_dir / "GlobalBasicSettings_7.xml.ram-backup"
+        legacy_backup = directory / "GlobalBasicSettings_7.xml.ram-backup"
+        current.write_text("modified", encoding="utf-8")
+        ram_backup.write_text("original-new", encoding="utf-8")
+        legacy_backup.write_text("original-legacy", encoding="utf-8")
+        count, names = restore_ram_setting_backups(Path(tmp.name), backup_dir=backup_dir)
+        self.assertEqual(count, 1)
+        self.assertEqual(names, ("GlobalBasicSettings_7.xml",))
+        self.assertEqual(current.read_text(encoding="utf-8"), "original-new")
+        self.assertFalse(ram_backup.exists())
+        self.assertFalse(legacy_backup.exists())
 
 
 class BackendInitTests(unittest.TestCase):
@@ -1047,21 +1068,24 @@ class ClientSettingsTests(unittest.TestCase):
             (directory / "GlobalBasicSettings_9.xml").write_text("<x/>", encoding="utf-8")
             self.assertEqual(find_basic_settings_file(Path(temp)), target)
 
+            backup_dir = Path(temp) / "ram-backups"
             settings: dict = {"fps_cap": 60, "volume_percent": 50}
             messages = apply_performance_file_settings(
-                settings, exe_path="", local_appdata=Path(temp))
+                settings, exe_path="", local_appdata=Path(temp), backup_dir=backup_dir)
             xml = target.read_text(encoding="utf-8")
             self.assertIn('<int name="FramerateCap">60</int>', xml)
             self.assertIn('<float name="MasterVolume">0.5</float>', xml)
-            self.assertTrue((directory / "GlobalBasicSettings_13.xml.ram-backup").exists())
+            # Backup lives in RAM's own dir now — nothing extra in Roblox's folder.
+            self.assertTrue((backup_dir / "GlobalBasicSettings_13.xml.ram-backup").exists())
+            self.assertFalse((directory / "GlobalBasicSettings_13.xml.ram-backup").exists())
             self.assertTrue(settings["fps_cap_written"])
             self.assertTrue(settings["volume_written"])
             self.assertTrue(any("FPS cap 60" in m for m in messages))
 
             settings["fps_cap"] = 0
             settings["volume_percent"] = -1
-            apply_fps_cap(settings, Path(temp))
-            apply_volume(settings, Path(temp))
+            apply_fps_cap(settings, Path(temp), backup_dir=backup_dir)
+            apply_volume(settings, Path(temp), backup_dir=backup_dir)
             xml = target.read_text(encoding="utf-8")
             self.assertIn('<int name="FramerateCap">-1</int>', xml)
             self.assertIn('<float name="MasterVolume">0</float>', xml)
@@ -1076,6 +1100,54 @@ class ClientSettingsTests(unittest.TestCase):
             message = apply_fps_cap({"fps_cap": 30}, Path(temp))
             self.assertIsNotNone(message)
             self.assertIn("FramerateCap", message)
+
+    def test_basic_values_equal_numeric(self):
+        self.assertTrue(_basic_values_equal("float", "0.500000", "0.5"))
+        self.assertTrue(_basic_values_equal("float", "0.5000004", "0.5"))
+        self.assertFalse(_basic_values_equal("float", "0.500002", "0.5"))
+        self.assertFalse(_basic_values_equal("float", "0.8", "0.5"))
+        self.assertTrue(_basic_values_equal("int", "60", "60"))
+        self.assertTrue(_basic_values_equal("int", "060", "60"))
+        self.assertFalse(_basic_values_equal("int", "-1", "60"))
+        self.assertFalse(_basic_values_equal("int", "abc", "60"))
+        self.assertFalse(_basic_values_equal("float", "0.5", "abc"))
+
+    def test_volume_float_formatting_difference_does_not_rewrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp) / "Roblox"
+            directory.mkdir()
+            target = directory / "GlobalBasicSettings_13.xml"
+            # Roblox writes floats in its own format; 0.500000 is our 50%.
+            original = ('<Settings><float name="MasterVolume">0.500000</float>'
+                        "</Settings>")
+            target.write_text(original, encoding="utf-8")
+            message = apply_volume({"volume_percent": 50}, Path(temp),
+                                   backup_dir=Path(temp) / "ram-backups")
+            self.assertEqual(message, "In-game volume 50% already set.")
+            self.assertEqual(target.read_text(encoding="utf-8"), original)
+            self.assertFalse((Path(temp) / "ram-backups").exists())
+
+    def test_skip_basic_settings_leaves_xml_untouched(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp) / "Roblox"
+            directory.mkdir()
+            target = directory / "GlobalBasicSettings_13.xml"
+            target.write_text(
+                '<Settings><int name="FramerateCap">-1</int>'
+                '<float name="MasterVolume">0.8</float></Settings>',
+                encoding="utf-8")
+            settings: dict = {"fps_cap": 60, "volume_percent": 50, "gfx_preset": "light"}
+            messages = apply_performance_file_settings(
+                settings, exe_path=str(Path(temp) / "RobloxPlayerBeta.exe"),
+                local_appdata=Path(temp), backup_dir=Path(temp) / "ram-backups",
+                skip_basic_settings=True)
+            xml = target.read_text(encoding="utf-8")
+            self.assertIn('<int name="FramerateCap">-1</int>', xml)
+            self.assertIn('<float name="MasterVolume">0.8</float>', xml)
+            self.assertFalse(settings.get("fps_cap_written"))
+            self.assertFalse(settings.get("volume_written"))
+            # Graphics preset (separate JSON) is still applied.
+            self.assertTrue(any("Graphics preset" in m for m in messages))
 
 
 class SettingsIntegrationTests(unittest.TestCase):
