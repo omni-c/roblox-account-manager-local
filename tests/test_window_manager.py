@@ -39,7 +39,9 @@ from ram_app.window_manager import (
     Rect,
     RelaunchBreaker,
     RobloxWindowManager,
+    Win32Backend,
     WindowInfo,
+    _configure_function,
     apply_fps_cap,
     apply_performance_file_settings,
     apply_volume,
@@ -511,6 +513,32 @@ class RestoreBackupTests(unittest.TestCase):
         self.assertEqual(current.read_text(encoding="utf-8"), "original")
         self.assertFalse(backup.exists())
         self.assertEqual(restore_ram_setting_backups(Path(tmp.name)), (0, ()))
+
+
+class BackendInitTests(unittest.TestCase):
+    def test_configure_function_tolerates_missing_export(self):
+        class _FakeLib:
+            pass
+
+        lib = _FakeLib()
+        lib.Present = _FakeLib()
+        fn = _configure_function(lib, "Present", [int], bool)
+        self.assertIs(fn, lib.Present)
+        self.assertEqual(fn.argtypes, [int])
+        self.assertIs(fn.restype, bool)
+        self.assertIsNone(_configure_function(lib, "Missing", [int], bool))
+
+    def test_win32_backend_records_init_state(self):
+        backend = Win32Backend()
+        self.assertIsInstance(backend.init_error, str)
+        self.assertIsInstance(backend._missing_functions, tuple)
+
+    def test_manager_backend_error(self):
+        backend = FakeBackend()
+        manager = RobloxWindowManager(backend)
+        self.assertEqual(manager.backend_error(), "")
+        backend.init_error = "user32: boom"
+        self.assertEqual(manager.backend_error(), "user32: boom")
 
 
 class RegistryTests(unittest.TestCase):

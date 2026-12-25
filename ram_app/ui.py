@@ -12,7 +12,7 @@ import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -255,8 +255,15 @@ class App(tk.Tk):
         self.after(15 * 60 * 1000, self._maintenance_timer)
         self.after(2500, self._window_tick)
         if self.settings.get("anti_afk_enabled", False) and not self.window_manager.available:
-            self.log(self.tr("Anti-AFK is on but window control is available on Windows only."),
+            self.log(self._window_control_unavailable("Anti-AFK"),
                      "warning")
+        elif not self.window_manager.available:
+            try:
+                backend_error = self.window_manager.backend_error()
+            except Exception:
+                backend_error = ""
+            if backend_error:
+                self.log(f"Window control unavailable: {backend_error}", "warning")
         if self.settings.get("session_maintenance", False) and self.accounts:
             self.log(
                 "Automatic session maintenance is ON: /v1/session/refresh may sign out "
@@ -723,8 +730,9 @@ class App(tk.Tk):
         self._building_window_vars = False
         self._window_vars_built = True
 
-        note_text = "" if self.window_manager.available else self.tr(
-            "Window management (layout, anti-AFK, memory trim) is available on Windows only.")
+        note_text = ("" if self.window_manager.available
+                     else self._window_control_unavailable(
+                         "Window management (layout, anti-AFK, memory trim)"))
         self.windows_note_label = tk.Label(form, text=note_text, bg=c["bg"], fg=c["red"],
                                            font=("Segoe UI", 8), anchor="w")
         self.windows_note_label.pack(fill="x", pady=(2, 0))
@@ -901,7 +909,7 @@ class App(tk.Tk):
         self.relaunch_breaker.cooldown_seconds = settings["relaunch_cooldown_min"] * 60.0
         self.save_settings(settings)
         if settings["anti_afk_enabled"] and not self.window_manager.available:
-            self.log(self.tr("Anti-AFK is on but window control is available on Windows only."),
+            self.log(self._window_control_unavailable("Anti-AFK"),
                      "warning")
 
     def _tracked_instances_sorted(self):
@@ -923,10 +931,22 @@ class App(tk.Tk):
         account = self._find_account(account_id) if account_id else None
         return account_display_name(account) if account else f"PID {pid}"
 
+    def _window_control_unavailable(self, feature: str) -> str:
+        """Thông báo backend cửa sổ không khả dụng kèm nguyên nhân thật (nếu
+        có) thay vì luôn đổ cho "Windows only" ngay cả trên Windows."""
+        error = ""
+        try:
+            error = self.window_manager.backend_error()
+        except Exception:
+            error = ""
+        if error:
+            return f"{feature} unavailable: window control failed to initialise ({error})."
+        return f"{feature} is available on Windows only."
+
     def _require_window_backend(self) -> bool:
         if self.window_manager.available:
             return True
-        message = self.tr("Window management is available on Windows only.")
+        message = self._window_control_unavailable("Window management")
         self.log(message, "warning")
         self.toast(message, "warning")
         return False
@@ -2820,6 +2840,24 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
     # Launch queue
     # ------------------------------------------------------------------
+    def _recently_validated(self, account: dict) -> bool:
+        """Cookie vừa được validate thành công gần đây (statua valid + mốc
+        last_check trong 15 phút): launch ngay thay vì chặn ở bước
+        maintenance mạng — timer nền vẫn sẽ xử lý maintenance sau đó."""
+        if account.get("status") != "valid":
+            return False
+        raw = str(account.get("last_check") or "").strip()
+        if not raw:
+            return False
+        try:
+            moment = datetime.fromisoformat(raw)  # Python 3.11+ nhận cả hậu tố "Z"
+        except ValueError:
+            return False
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        age = (datetime.now(UTC) - moment).total_seconds()
+        return age <= 15 * 60
+
     def launch_selected(self) -> None:
         selected = [a for a in self.accounts if a["id"] in self.selected_ids]
         if not selected:
@@ -2877,6 +2915,7 @@ class App(tk.Tk):
             due_for_maintenance = bool(
                 self.settings.get("session_maintenance", False)
                 and maintenance_due(account, cookie, crypto=self.crypto)
+                and not self._recently_validated(account)
             )
             self.launch_queue.put({
                 "request": request,

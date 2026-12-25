@@ -2,8 +2,19 @@
 
 ## Publication boundary
 
-- **v1.0.2 is the current version.** v1.0.0 and v1.0.1 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.3 is the current version.** v1.0.0, v1.0.1 and v1.0.2 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.3 — 2026-12-24
+
+### Fixed
+
+- **Window control no longer dies wholesale on Windows.** The Win32 backend used to configure every API function in one all-or-nothing block: a single missing export (or one DLL failing to load) silently disabled layout, anti-AFK, priority, memory trim and macro, and the log misleadingly blamed the operating system ("available on Windows only") even on Windows. Each DLL and each function is now configured independently; a missing export degrades only the feature that needs it, and the real init error (DLL name + exception) is recorded and shown in place of the generic message.
+- Launch no longer waits on a redundant pre-launch network maintenance round-trip when the cookie was validated successfully within the last 15 minutes; the background maintenance timer still runs on its normal schedule.
+
+### Changed
+
+- Faster launches on affected installs: with a working window backend, the configured CPU priority is actually applied to tracked clients by the watcher starting, and recently validated launches skip straight to the ticket flow.
 
 ## v1.0.2 — 2026-12-24
 

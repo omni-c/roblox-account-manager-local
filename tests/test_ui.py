@@ -892,6 +892,27 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertNotEqual(account["status"], "expired")
         self.assertIn("maintenance timeout", account["last_error"])
 
+    def test_launch_skips_maintenance_when_recently_validated(self):
+        from ram_app.core import utc_now_iso
+        account = self.add_account()
+        account["status"] = "valid"
+        account["last_check"] = utc_now_iso()
+        self.app.settings["session_maintenance"] = True
+        self.app.place_var.set("12345")
+        self.assertTrue(self.app._recently_validated(account))
+        with (
+            mock.patch("ram_app.ui.maintain_session") as maintain,
+            mock.patch("ram_app.ui.perform_launch", return_value=LaunchResult(
+                True, account["id"], method="direct", pid=10,
+                user=USER, cookie_validated=True)) as launch,
+        ):
+            self.app.launch_accounts([account])
+            self.assertTrue(self.pump_until(lambda: not self.app.launch_ids))
+        maintain.assert_not_called()
+        launch.assert_called_once()
+        account["last_check"] = "2000-01-01T00:00:00+00:00"
+        self.assertFalse(self.app._recently_validated(account))
+
     def test_maintenance_restart_waits_for_prior_done_callback(self):
         self.app.settings["session_maintenance"] = True
         self.add_account()

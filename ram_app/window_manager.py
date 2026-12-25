@@ -550,6 +550,21 @@ class _DpiScope:
         return False
 
 
+def _configure_function(lib, name, argtypes, restype):
+    """Đặt argtypes/restype cho một hàm Win32 nếu DLL có xuất hàm đó.
+
+    Trả về hàm đã cấu hình, hoặc None khi DLL không có hàm này. Nhờ vậy
+    một hàm thiếu trên máy người dùng chỉ làm mất đúng tính năng đó, thay
+    vì làm hỏng toàn bộ backend rồi bị UI báo sai là "chỉ có trên Windows"
+    ngay cả khi đang chạy Windows."""
+    fn = getattr(lib, name, None)
+    if fn is None:
+        return None
+    fn.argtypes = argtypes
+    fn.restype = restype
+    return fn
+
+
 class Win32Backend:
     """Real Win32 implementation. Inert (all no-ops) off Windows."""
 
@@ -559,110 +574,119 @@ class Win32Backend:
         self._kernel32 = None
         self._dwmapi = None
         self._ntdll = None
+        self.init_error = ""
+        self._missing_functions: tuple[str, ...] = ()
         if sys.platform.startswith("win"):
-            try:
-                self._user32 = ctypes.WinDLL("user32", use_last_error=True)
-                self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-                self._dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
-                self._ntdll = ctypes.WinDLL("ntdll")
-                self._configure_api()
-            except Exception:
-                self._user32 = self._kernel32 = self._dwmapi = self._ntdll = None
+            errors: list[str] = []
+
+            def _load(dll_name: str, **kwargs):
+                try:
+                    return ctypes.WinDLL(dll_name, **kwargs)
+                except Exception as exc:
+                    errors.append(f"{dll_name}: {exc}")
+                    return None
+
+            self._user32 = _load("user32", use_last_error=True)
+            self._kernel32 = _load("kernel32", use_last_error=True)
+            self._dwmapi = _load("dwmapi", use_last_error=True)
+            self._ntdll = _load("ntdll")
+            if self._user32 is not None and self._kernel32 is not None:
+                try:
+                    self._configure_api()
+                except Exception as exc:
+                    errors.append(f"configure: {exc}")
+            if errors:
+                self.init_error = "; ".join(errors)
 
     @property
     def available(self) -> bool:
         return self._user32 is not None and self._kernel32 is not None
 
     def _configure_api(self) -> None:
-        u = self._user32
-        u.SetThreadDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-        u.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
-        u.EnumWindows.argtypes = [_WNDENUMPROC, ctypes.c_void_p]
-        u.EnumWindows.restype = ctypes.c_bool
-        u.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
-        u.GetWindowThreadProcessId.restype = ctypes.c_uint32
-        u.IsWindowVisible.argtypes = [ctypes.c_void_p]
-        u.IsWindowVisible.restype = ctypes.c_bool
-        u.IsWindow.argtypes = [ctypes.c_void_p]
-        u.IsWindow.restype = ctypes.c_bool
-        u.IsIconic.argtypes = [ctypes.c_void_p]
-        u.IsIconic.restype = ctypes.c_bool
-        u.IsZoomed.argtypes = [ctypes.c_void_p]
-        u.IsZoomed.restype = ctypes.c_bool
-        u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        u.GetWindow.restype = ctypes.c_void_p
-        u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.POINTER(_RECT)]
-        u.GetWindowRect.restype = ctypes.c_bool
-        u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32,
-                                   ctypes.c_int32, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32]
-        u.SetWindowPos.restype = ctypes.c_bool
-        u.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int32]
-        u.ShowWindow.restype = ctypes.c_bool
-        u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
-        u.SetForegroundWindow.restype = ctypes.c_bool
-        u.GetForegroundWindow.argtypes = []
-        u.GetForegroundWindow.restype = ctypes.c_void_p
-        u.BringWindowToTop.argtypes = [ctypes.c_void_p]
-        u.BringWindowToTop.restype = ctypes.c_bool
-        u.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int32]
-        u.GetWindowLongW.restype = ctypes.c_int32
-        u.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32]
-        u.SetWindowLongW.restype = ctypes.c_int32
-        u.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-        u.GetWindowTextW.restype = ctypes.c_int
-        u.SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p,
-                                          ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
-                                          ctypes.POINTER(ctypes.c_void_p)]
-        u.SendMessageTimeoutW.restype = ctypes.c_void_p
-        u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
-        u.PostMessageW.restype = ctypes.c_bool
-        u.EnumDisplayMonitors.argtypes = [ctypes.c_void_p, ctypes.c_void_p, _MONENUMPROC, ctypes.c_void_p]
-        u.EnumDisplayMonitors.restype = ctypes.c_bool
-        u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MONITORINFOEXW)]
-        u.GetMonitorInfoW.restype = ctypes.c_bool
-        u.GetCursorPos.argtypes = [ctypes.POINTER(ctypes.c_int32 * 2)]
-        u.GetCursorPos.restype = ctypes.c_bool
-        u.SetCursorPos.argtypes = [ctypes.c_int32, ctypes.c_int32]
-        u.SetCursorPos.restype = ctypes.c_bool
-        u.AttachThreadInput.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
-        u.AttachThreadInput.restype = ctypes.c_bool
-        u.MapVirtualKeyW.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
-        u.MapVirtualKeyW.restype = ctypes.c_uint32
-        u.SendInput.argtypes = [ctypes.c_uint32, ctypes.POINTER(_INPUT), ctypes.c_int]
-        u.SendInput.restype = ctypes.c_uint32
-        self._dwmapi.DwmGetWindowAttribute.argtypes = [
-            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32]
-        self._dwmapi.DwmGetWindowAttribute.restype = ctypes.c_int32
-        k = self._kernel32
-        k.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
-        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-        k.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
-        k.Process32FirstW.restype = ctypes.c_bool
-        k.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
-        k.Process32NextW.restype = ctypes.c_bool
-        k.CloseHandle.argtypes = [ctypes.c_void_p]
-        k.CloseHandle.restype = ctypes.c_bool
-        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
-        k.OpenProcess.restype = ctypes.c_void_p
-        k.ReadProcessMemory.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                                        ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
-        k.ReadProcessMemory.restype = ctypes.c_bool
-        k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        k.SetPriorityClass.restype = ctypes.c_bool
-        k.EmptyWorkingSet.argtypes = [ctypes.c_void_p]
-        k.EmptyWorkingSet.restype = ctypes.c_bool
-        k.GetCurrentThreadId.argtypes = []
-        k.GetCurrentThreadId.restype = ctypes.c_uint32
-        get_mem = getattr(k, "K32GetProcessMemoryInfo", None) or getattr(k, "GetProcessMemoryInfo", None)
-        if get_mem is not None:
-            get_mem.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS), ctypes.c_uint32]
-            get_mem.restype = ctypes.c_bool
-            self._get_process_memory_info = get_mem
-        self._ntdll.NtQueryInformationProcess.argtypes = [
-            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
-            ctypes.POINTER(ctypes.c_uint32)]
-        self._ntdll.NtQueryInformationProcess.restype = ctypes.c_int32
+        missing: list[str] = []
 
+        def setup(lib, name, argtypes, restype) -> None:
+            if _configure_function(lib, name, argtypes, restype) is None:
+                missing.append(name)
+
+        u = self._user32
+        if u is not None:
+            setup(u, "SetThreadDpiAwarenessContext", [ctypes.c_void_p], ctypes.c_void_p)
+            setup(u, "EnumWindows", [_WNDENUMPROC, ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "GetWindowThreadProcessId",
+                  [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)], ctypes.c_uint32)
+            setup(u, "IsWindowVisible", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "IsWindow", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "IsIconic", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "IsZoomed", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "GetWindow", [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_void_p)
+            setup(u, "GetWindowRect", [ctypes.c_void_p, ctypes.POINTER(_RECT)], ctypes.c_bool)
+            setup(u, "SetWindowPos",
+                  [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32, ctypes.c_int32,
+                   ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32], ctypes.c_bool)
+            setup(u, "ShowWindow", [ctypes.c_void_p, ctypes.c_int32], ctypes.c_bool)
+            setup(u, "SetForegroundWindow", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "GetForegroundWindow", [], ctypes.c_void_p)
+            setup(u, "BringWindowToTop", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "GetWindowLongW", [ctypes.c_void_p, ctypes.c_int32], ctypes.c_int32)
+            setup(u, "SetWindowLongW",
+                  [ctypes.c_void_p, ctypes.c_int32, ctypes.c_int32], ctypes.c_int32)
+            setup(u, "GetWindowTextW",
+                  [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int], ctypes.c_int)
+            setup(u, "SendMessageTimeoutW",
+                  [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_wchar_p,
+                   ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)], ctypes.c_void_p)
+            setup(u, "PostMessageW",
+                  [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p],
+                  ctypes.c_bool)
+            setup(u, "EnumDisplayMonitors",
+                  [ctypes.c_void_p, ctypes.c_void_p, _MONENUMPROC, ctypes.c_void_p],
+                  ctypes.c_bool)
+            setup(u, "GetMonitorInfoW",
+                  [ctypes.c_void_p, ctypes.POINTER(_MONITORINFOEXW)], ctypes.c_bool)
+            setup(u, "GetCursorPos", [ctypes.POINTER(ctypes.c_int32 * 2)], ctypes.c_bool)
+            setup(u, "SetCursorPos", [ctypes.c_int32, ctypes.c_int32], ctypes.c_bool)
+            setup(u, "AttachThreadInput",
+                  [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool], ctypes.c_bool)
+            setup(u, "MapVirtualKeyW", [ctypes.c_uint32, ctypes.c_uint32], ctypes.c_uint32)
+            setup(u, "SendInput",
+                  [ctypes.c_uint32, ctypes.POINTER(_INPUT), ctypes.c_int], ctypes.c_uint32)
+        if self._dwmapi is not None:
+            setup(self._dwmapi, "DwmGetWindowAttribute",
+                  [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32],
+                  ctypes.c_int32)
+        k = self._kernel32
+        if k is not None:
+            setup(k, "CreateToolhelp32Snapshot", [ctypes.c_uint32, ctypes.c_uint32],
+                  ctypes.c_void_p)
+            setup(k, "Process32FirstW",
+                  [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)], ctypes.c_bool)
+            setup(k, "Process32NextW",
+                  [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)], ctypes.c_bool)
+            setup(k, "CloseHandle", [ctypes.c_void_p], ctypes.c_bool)
+            setup(k, "OpenProcess", [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32],
+                  ctypes.c_void_p)
+            setup(k, "ReadProcessMemory",
+                  [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+                   ctypes.POINTER(ctypes.c_size_t)], ctypes.c_bool)
+            setup(k, "SetPriorityClass", [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_bool)
+            setup(k, "EmptyWorkingSet", [ctypes.c_void_p], ctypes.c_bool)
+            setup(k, "GetCurrentThreadId", [], ctypes.c_uint32)
+            mem_args = [ctypes.c_void_p, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS),
+                        ctypes.c_uint32]
+            get_mem = (_configure_function(k, "K32GetProcessMemoryInfo", mem_args,
+                                           ctypes.c_bool)
+                       or _configure_function(k, "GetProcessMemoryInfo", mem_args,
+                                              ctypes.c_bool))
+            if get_mem is not None:
+                self._get_process_memory_info = get_mem
+            else:
+                missing.append("GetProcessMemoryInfo")
+        if self._ntdll is not None:
+            setup(self._ntdll, "NtQueryInformationProcess",
+                  [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                   ctypes.POINTER(ctypes.c_uint32)], ctypes.c_int32)
+        self._missing_functions = tuple(missing)
     # -- DPI --------------------------------------------------------------
     def dpi_scope(self):
         if not self.available:
@@ -1061,6 +1085,10 @@ class RobloxWindowManager:
     @property
     def available(self) -> bool:
         return bool(getattr(self.backend, "available", False))
+
+    def backend_error(self) -> str:
+        """Nguyên nhân thật khiến backend không khả dụng (rỗng nếu không có)."""
+        return str(getattr(self.backend, "init_error", "") or "")
 
     # -- discovery -----------------------------------------------------------
     def monitors(self) -> list[MonitorDesc]:
