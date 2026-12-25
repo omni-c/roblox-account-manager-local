@@ -28,6 +28,7 @@ import math
 import random
 import re
 import sys
+import threading
 import time
 import urllib.parse  # noqa: F401  (kept for parity with core imports; unused paths may import it)
 from collections.abc import Callable
@@ -67,10 +68,14 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 VK_SPACE = 0x20
 VK_I = 0x49
 VK_O = 0x4F
+VK_W = 0x57
+VK_A = 0x41
+VK_S = 0x53
+VK_D = 0x44
 
 LAYOUT_MODES = ("auto", "grid", "fixed")
 SORT_MODES = ("manual", "name", "pid")
-ANTI_AFK_ACTIONS = ("nudge", "space", "zoom")
+ANTI_AFK_ACTIONS = ("nudge", "space", "zoom", "rotate")
 PRIORITY_LEVELS = ("normal", "below_normal", "above_normal", "high")
 _PRIORITY_CLASS = {
     "below_normal": 0x00004000,
@@ -1330,11 +1335,22 @@ class AntiAfkController:
         self.clock = clock
         self.rng = rng or random.Random()
         self._next_due: dict[int, float] = {}
+        self._rotate_next: dict[int, int] = {}
         self._busy = False
 
+    def _rotated_action(self, hwnd: int) -> str:
+        order = ("nudge", "space", "zoom")
+        index = self._rotate_next.get(hwnd, 0)
+        self._rotate_next[hwnd] = index + 1
+        return order[index % len(order)]
+
     def _delay(self, interval_seconds: float) -> float:
-        jitter = self.rng.uniform(-60.0, 60.0)
-        return max(30.0, interval_seconds + jitter)
+        """Jitter theo tỉ lệ nhịp cài đặt (0.8-1.05 lần), kẹp an toàn:
+        không dưới 30 giây và không vượt 17 phút. Roblox đá client idle
+        khoảng 20 phút, nên nhịp 19 phút cộng jitter dương kiểu cũ có thể
+        vượt ngưỡng và vẫn bị đá."""
+        delay = interval_seconds * self.rng.uniform(0.8, 1.05)
+        return max(30.0, min(delay, 17 * 60.0))
 
     def register(self, windows: list[WindowInfo], interval_minutes: float,
                  now: float | None = None) -> None:
@@ -1349,6 +1365,7 @@ class AntiAfkController:
                 self._next_due[window.hwnd] = moment + self._delay(interval_seconds)
         for hwnd in [h for h in self._next_due if h not in live]:
             del self._next_due[hwnd]
+            self._rotate_next.pop(hwnd, None)
 
     def due_windows(self, windows: list[WindowInfo], interval_minutes: float,
                     now: float | None = None) -> list[WindowInfo]:
@@ -1387,7 +1404,9 @@ class AntiAfkController:
                     skipped += 1
                     self._next_due[window.hwnd] = self.clock() + self._delay(interval_seconds)
                     continue
-                if self._poke(window, action):
+                effective_action = (
+                    self._rotated_action(window.hwnd) if action == "rotate" else action)
+                if self._poke(window, effective_action):
                     pulsed += 1
                     self._next_due[window.hwnd] = self.clock() + self._delay(interval_seconds)
                 else:
@@ -1461,6 +1480,122 @@ class AntiAfkController:
                 self.backend.mouse_move_relative(4, 0)
                 self.sleep(0.04)
                 self.backend.mouse_move_relative(-4, 0)
+
+
+# ---------------------------------------------------------------------------
+# Macro presets (repeating input sequences for tracked windows)
+# ---------------------------------------------------------------------------
+
+MACRO_PRESETS = ("idle", "wander", "jump_loop")
+
+# Steps are tuples: ("key", vk) / ("move", dx, dy) / ("wait", seconds).
+_MACRO_STEPS: dict[str, tuple[tuple, ...]] = {
+    "idle": (
+        ("move", 6, 0), ("wait", 3.0),
+        ("key", VK_SPACE), ("wait", 5.0),
+        ("move", -12, 0), ("wait", 4.0),
+        ("key", VK_SPACE), ("wait", 6.0),
+        ("move", 6, 0),
+    ),
+    "wander": (
+        ("key", VK_W), ("wait", 1.5),
+        ("move", 40, 0), ("wait", 2.0),
+        ("key", VK_SPACE), ("wait", 1.0),
+        ("key", VK_A), ("wait", 1.5),
+        ("move", -80, 0), ("wait", 2.0),
+        ("key", VK_SPACE),
+        ("move", 40, 0),
+    ),
+    "jump_loop": (
+        ("key", VK_SPACE), ("wait", 0.9),
+        ("move", 14, 0), ("wait", 0.9),
+        ("key", VK_SPACE), ("wait", 0.9),
+        ("move", -28, 0), ("wait", 0.9),
+        ("key", VK_SPACE), ("wait", 1.4),
+        ("move", 14, 0), ("wait", 2.0),
+    ),
+}
+
+
+def clean_macro_preset(value: object) -> str:
+    return clean_choice(value, MACRO_PRESETS, "idle")
+
+
+def macro_steps(preset: object) -> tuple[tuple, ...]:
+    return _MACRO_STEPS[clean_macro_preset(preset)]
+
+
+@dataclass(frozen=True)
+class MacroResult:
+    steps_run: int = 0
+    windows_touched: int = 0
+    stopped: bool = False
+
+
+class MacroRunner:
+    """Run a preset input sequence on tracked windows until stopped.
+
+    Same safety rules as anti-AFK: only windows the caller passes in are
+    touched, each window is focused briefly before its sequence, and the
+    previously focused window is restored when the run ends. Waits are
+    interruptible through the stop event, so Stop reacts within one step.
+    """
+
+    def __init__(self, backend, wait: Callable[[float], bool] | None = None):
+        self.backend = backend
+        self._wait = wait
+
+    def run(self, windows, steps, stop_event: threading.Event) -> MacroResult:
+        wait = self._wait or stop_event.wait
+        steps_run = 0
+        touched: set[int] = set()
+        try:
+            foreground = int(self.backend.foreground_window() or 0)
+        except Exception:
+            foreground = 0
+        try:
+            targets = [w for w in windows if w.has_window]
+            index = 0
+            while targets and not stop_event.is_set():
+                window = targets[index % len(targets)]
+                index += 1
+                if not self._focus(window):
+                    continue
+                touched.add(window.hwnd)
+                for step in steps:
+                    if stop_event.is_set():
+                        break
+                    steps_run += 1
+                    kind = step[0]
+                    if kind == "wait":
+                        if wait(float(step[1])):
+                            break
+                    elif kind == "key":
+                        self.backend.key_press(int(step[1]))
+                    elif kind == "move":
+                        self.backend.mouse_move_relative(int(step[1]), int(step[2]))
+                if wait(0.25):
+                    break
+        finally:
+            try:
+                if (foreground and self.backend.is_window(foreground)
+                        and int(self.backend.foreground_window() or 0) != foreground):
+                    self.backend.force_foreground(foreground)
+            except Exception:  # noqa: S110
+                pass
+        return MacroResult(steps_run, len(touched), stop_event.is_set())
+
+    def _focus(self, window) -> bool:
+        try:
+            if not self.backend.is_window(window.hwnd):
+                return False
+            if bool(window.minimized) or bool(self.backend.is_iconic(window.hwnd)):
+                self.backend.show_window(window.hwnd, SW_RESTORE)
+            if self.backend.force_foreground(window.hwnd):
+                return True
+            return bool(self.backend.force_foreground(window.hwnd))
+        except Exception:
+            return False
 
 
 # ---------------------------------------------------------------------------
@@ -1874,3 +2009,28 @@ def apply_performance_file_settings(settings: dict, exe_path: str = "",
     if volume_message:
         messages.append(volume_message)
     return messages
+
+
+def restore_ram_setting_backups(
+        local_appdata: Path | None = None) -> tuple[int, tuple[str, ...]]:
+    """Restore GlobalBasicSettings_*.xml files from RAM's .ram-backup copies.
+
+    Only files RAM itself edited (FPS cap / volume) are touched, and only
+    while their backup exists. The original bytes are written atomically
+    and the backup is removed on success. Returns (count, restored names).
+    """
+    directory = (local_appdata or (Path.home() / "AppData" / "Local")) / "Roblox"
+    restored: list[str] = []
+    if not directory.is_dir():
+        return 0, ()
+    for backup in sorted(directory.glob("GlobalBasicSettings_*.xml.ram-backup")):
+        target_name = backup.name.removesuffix(".ram-backup")
+        if not target_name.startswith("GlobalBasicSettings_"):
+            continue
+        try:
+            _atomic_write_bytes(directory / target_name, backup.read_bytes())
+            backup.unlink()
+        except OSError:
+            continue
+        restored.append(target_name)
+    return len(restored), tuple(restored)

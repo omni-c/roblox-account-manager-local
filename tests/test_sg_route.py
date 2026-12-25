@@ -3,6 +3,7 @@ import json
 import socket
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -20,6 +21,7 @@ from ram_app.network_route import (
     ensure_bridge_pool,
     parse_proxy_url,
     redact_proxy_url,
+    sg_cache_pool,
     stop_route_bridge,
     test_proxy_route,
 )
@@ -417,6 +419,123 @@ class BridgeTunnelTests(unittest.TestCase):
         finally:
             sock.close()
         self.assertEqual(bridge.parsed.url, good_url)
+
+    def test_bridge_races_past_hanging_preferred_upstream(self):
+        # Upstream ưu tiên accept TCP nhưng không bao giờ trả lời SOCKS5:
+        # bridge phải đua và thắng bằng upstream dự phòng khỏe, không treo.
+        hung = socket.socket()
+        hung.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        hung.bind(("127.0.0.1", 0))
+        hung.listen(16)
+        hung_port = hung.getsockname()[1]
+        held: list[socket.socket] = []
+        stop_hung = threading.Event()
+
+        def _hold() -> None:
+            hung.settimeout(0.2)
+            while not stop_hung.is_set():
+                try:
+                    conn, _addr = hung.accept()
+                except (TimeoutError, OSError):
+                    continue
+                held.append(conn)
+
+        def _cleanup_hung() -> None:
+            stop_hung.set()
+            for conn in held:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            hung.close()
+
+        self.addCleanup(_cleanup_hung)
+        threading.Thread(target=_hold, daemon=True).start()
+        socks = _FakeSocks5().start()
+        self.upstreams.append(socks)
+        good_url = f"socks5://127.0.0.1:{socks.port}"
+        bridge = LocalBridgeProxy(
+            f"socks5://127.0.0.1:{hung_port}", [good_url]).start()
+        self.bridges.append(bridge)
+        started = time.monotonic()
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=15)
+        try:
+            sock.sendall(
+                f"CONNECT 127.0.0.1:{self.origin.port} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.origin.port}\r\n\r\n".encode())
+            response = sock.recv(4096)
+            self.assertIn(b"200", response)
+            self.assertLess(time.monotonic() - started, 9.0)
+            sock.sendall(b"GET /tun HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                         b"Connection: close\r\n\r\n")
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertIn(b"hello-origin", data)
+        finally:
+            sock.close()
+        self.assertEqual(bridge.parsed.url, good_url)
+
+    def test_bridge_failure_callback_after_repeated_total_failures(self):
+        def _dead_url() -> str:
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            probe.close()
+            return f"socks5://127.0.0.1:{port}"
+
+        bridge = LocalBridgeProxy(_dead_url(), [_dead_url()]).start()
+        self.bridges.append(bridge)
+        calls: list[int] = []
+        bridge.set_failure_callback(lambda: calls.append(1))
+
+        def _attempt() -> None:
+            sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
+            try:
+                sock.sendall(b"CONNECT www.roblox.com:443 HTTP/1.1\r\n\r\n")
+                self.assertIn(b"502", sock.recv(4096))
+            finally:
+                sock.close()
+
+        for _ in range(4):
+            _attempt()
+        self.assertEqual(calls, [1])
+        self.assertEqual(bridge.failure_streak, 0)
+        # Cooldown: thêm lỗi ngay sau đó không gọi lại.
+        for _ in range(2):
+            _attempt()
+        self.assertEqual(calls, [1])
+        self.assertEqual(bridge.failure_streak, 2)
+
+    def test_bridge_rejects_unknown_method(self):
+        socks = _FakeSocks5().start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://127.0.0.1:{socks.port}")
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=10)
+        try:
+            sock.sendall((
+                f"TRACE http://127.0.0.1:{self.origin.port}/ HTTP/1.1\r\n"
+                "Host: 127.0.0.1\r\n\r\n").encode())
+            self.assertIn(b"405", sock.recv(4096))
+        finally:
+            sock.close()
+
+    def test_sg_cache_pool_drops_credentialed_urls(self):
+        pool = sg_cache_pool({
+            "url": "socks5://user:pass@127.0.0.1:9999",
+            "latency_ms": 5, "exit_ip": "1.2.3.4", "country_code": "SG",
+            "checked_at": 1,
+            "pool": [
+                {"url": "http://user@127.0.0.1:8080", "latency_ms": 6,
+                 "exit_ip": "1.2.3.5", "country_code": "SG", "checked_at": 1},
+                {"url": "socks5://127.0.0.1:1080", "latency_ms": 7,
+                 "exit_ip": "1.2.3.6", "country_code": "SG", "checked_at": 1},
+            ],
+        })
+        self.assertEqual([entry.url for entry in pool], ["socks5://127.0.0.1:1080"])
 
     def test_ensure_bridge_keeps_stable_port_and_pool(self):
         stop_route_bridge()

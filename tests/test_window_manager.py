@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import nullcontext
@@ -32,6 +33,7 @@ from ram_app.window_manager import (
     AntiAfkController,
     InstanceRegistry,
     LayoutSettings,
+    MacroRunner,
     MonitorDesc,
     RawWindow,
     Rect,
@@ -43,12 +45,16 @@ from ram_app.window_manager import (
     apply_volume,
     build_gfx_flags,
     capacity,
+    clean_anti_afk_action,
     clean_anti_afk_interval_minutes,
+    clean_macro_preset,
     compute_rects,
     find_basic_settings_file,
     grid_size,
+    macro_steps,
     merge_managed_flags,
     plan_layout,
+    restore_ram_setting_backups,
     write_client_settings,
 )
 
@@ -424,6 +430,87 @@ class AntiAfkTests(unittest.TestCase):
         result = controller.pulse([WindowInfo(1, 11)], "nudge", 12, force=True)
         self.assertEqual(result.pulsed, 0)
         self.assertEqual(result.failed_hwnds, (1,))
+
+
+    def test_delay_is_proportional_and_capped(self):
+        controller, _clock = self.make_controller(FakeBackend())
+        short = [controller._delay(300.0) for _ in range(30)]
+        self.assertTrue(all(240.0 <= value <= 315.0 for value in short))
+        long = [controller._delay(1140.0) for _ in range(30)]
+        self.assertTrue(all(912.0 <= value <= 1020.0 for value in long))
+
+    def test_rotate_cycles_nudge_space_zoom(self):
+        self.assertEqual(clean_anti_afk_action("rotate"), "rotate")
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        controller, _clock = self.make_controller(backend)
+        window = WindowInfo(1, 11)
+        for _ in range(3):
+            result = controller.pulse([window], "rotate", 12, force=True)
+            self.assertEqual(result.pulsed, 1)
+        self.assertEqual(backend.moves, [(4, 2), (-4, -2)])  # 1st: nudge
+        self.assertEqual(backend.keys, [0x20, 0x49, 0x4F])  # 2nd: space, 3rd: I+O
+
+
+class MacroTests(unittest.TestCase):
+    def test_runner_executes_steps_until_stopped(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        stop = threading.Event()
+        backend.on_key = lambda _vk: stop.set()
+        runner = MacroRunner(backend)
+        result = runner.run(
+            [WindowInfo(1, 11)],
+            (("key", 0x20), ("wait", 5.0), ("move", 3, 0)),
+            stop)
+        self.assertTrue(result.stopped)
+        self.assertEqual(result.steps_run, 1)
+        self.assertEqual(result.windows_touched, 1)
+        self.assertEqual(backend.keys, [0x20])
+        self.assertEqual(backend.moves, [])
+
+    def test_runner_jump_loop_preset_sequence(self):
+        backend = FakeBackend()
+        backend.rects[1] = Rect(0, 0, 900, 700)
+        stop = threading.Event()
+        presses: list[int] = []
+
+        def _on_key(vk) -> None:
+            presses.append(vk)
+            if len(presses) >= 2:
+                stop.set()
+
+        backend.on_key = _on_key
+        runner = MacroRunner(backend, wait=lambda _seconds: False)
+        result = runner.run([WindowInfo(1, 11)], macro_steps("jump_loop"), stop)
+        self.assertTrue(result.stopped)
+        self.assertEqual(result.steps_run, 5)
+        self.assertEqual(backend.keys, [0x20, 0x20])
+        self.assertEqual(backend.moves, [(14, 0)])
+
+    def test_clean_macro_preset_fallback(self):
+        self.assertEqual(clean_macro_preset("wander"), "wander")
+        self.assertEqual(clean_macro_preset("nope"), "idle")
+        self.assertEqual(macro_steps("nope"), macro_steps("idle"))
+        self.assertTrue(macro_steps("jump_loop"))
+
+
+class RestoreBackupTests(unittest.TestCase):
+    def test_restore_ram_setting_backups(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(_cleanup_temp_dir, tmp)
+        directory = Path(tmp.name) / "Roblox"
+        directory.mkdir(parents=True)
+        current = directory / "GlobalBasicSettings_7.xml"
+        backup = directory / "GlobalBasicSettings_7.xml.ram-backup"
+        current.write_text("modified", encoding="utf-8")
+        backup.write_text("original", encoding="utf-8")
+        count, names = restore_ram_setting_backups(Path(tmp.name))
+        self.assertEqual(count, 1)
+        self.assertEqual(names, ("GlobalBasicSettings_7.xml",))
+        self.assertEqual(current.read_text(encoding="utf-8"), "original")
+        self.assertFalse(backup.exists())
+        self.assertEqual(restore_ram_setting_backups(Path(tmp.name)), (0, ()))
 
 
 class RegistryTests(unittest.TestCase):

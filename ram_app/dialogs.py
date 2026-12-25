@@ -26,6 +26,7 @@ REFRESH_LABELS = {
     "never": "never — require Web login",
 }
 REFRESH_MODES = {label: mode for mode, label in REFRESH_LABELS.items()}
+_ROUTE_SPIN_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 
 def _validation_text(result: ValidationResult, translate=None) -> tuple[str, str]:
@@ -296,6 +297,21 @@ class WebLoginDialog(Dialog):
         self.result_label.configure(fg=self.colors.get(color, self.colors["muted"]))
         self.localize()
 
+    def _with_route_spinner(self, text: str) -> str:
+        """Thêm khung spinner quay vào dòng trạng thái đang dò proxy, tôn
+        trọng cài đặt tắt animation của người dùng."""
+        settings = getattr(self.app, "settings", None) or {}
+        try:
+            animations_on = bool(settings.get("animations", True))
+        except AttributeError:
+            animations_on = True
+        if not animations_on:
+            return text
+        index = int(getattr(self, "_route_spin_index", 0)) + 1
+        self._route_spin_index = index
+        frame = _ROUTE_SPIN_FRAMES[index % len(_ROUTE_SPIN_FRAMES)]
+        return f"{frame} {text}"
+
     def _refresh_route_status(self) -> None:
         """Cập nhật dòng trạng thái route Singapore ngay dưới hộp login."""
         getter = getattr(self.app, "sg_route_status", None)
@@ -323,6 +339,7 @@ class WebLoginDialog(Dialog):
             template = stage_texts.get(stage)
             text = (self.tr(template, n=count) if template
                     else self.tr("Searching for a Singapore proxy..."))
+            text = self._with_route_spinner(text)
             color = "amber"
         elif status.get("state") == "ready" and status.get("proxy_url"):
             updated = float(status.get("updated_at", 0) or 0)
@@ -373,7 +390,7 @@ class WebLoginDialog(Dialog):
                 "Singapore route error. Open Settings, then Test route.")
             color = "red"
         else:
-            text = self.tr("Searching for a Singapore proxy...")
+            text = self._with_route_spinner(self.tr("Searching for a Singapore proxy..."))
             color = "amber"
         if self.route_var.get() != text:
             self.route_var.set(text)
@@ -386,7 +403,7 @@ class WebLoginDialog(Dialog):
         """Lặp refresh dòng route trong lúc chờ dò/validate proxy."""
         if getattr(self, "_discovery_poll_job", None) is not None:
             return
-        self._discovery_poll_job = self.app.after(300, self._route_refresh_tick)
+        self._discovery_poll_job = self.app.after(120, self._route_refresh_tick)
 
     def _route_refresh_tick(self) -> None:
         self._discovery_poll_job = None

@@ -87,9 +87,11 @@ from .session_maintenance import (
 from .theme import THEMES, ThemeManager
 from .widgets import Card, ModernButton, ScrollFrame, StatusPill
 from .window_manager import (
+    MACRO_PRESETS,
     AntiAfkController,
     InstanceRegistry,
     LayoutSettings,
+    MacroRunner,
     MonitorDesc,
     RelaunchBreaker,
     RobloxWindowManager,
@@ -103,8 +105,11 @@ from .window_manager import (
     clean_fps_cap,
     clean_gfx_preset,
     clean_int,
+    clean_macro_preset,
     clean_volume_percent,
     client_settings_path,
+    macro_steps,
+    restore_ram_setting_backups,
     write_client_settings,
 )
 
@@ -202,6 +207,11 @@ class App(tk.Tk):
         self.window_manager = RobloxWindowManager()
         self.instance_registry = InstanceRegistry()
         self.anti_afk_controller = AntiAfkController(self.window_manager.backend)
+        self.macro_runner = MacroRunner(self.window_manager.backend)
+        self._macro_stop_event: threading.Event | None = None
+        self._macro_thread: threading.Thread | None = None
+        self._macro_outcome: dict | None = None
+        self._bridge_failure_event = threading.Event()
         self.relaunch_breaker = RelaunchBreaker(
             clean_int(self.settings.get("relaunch_max"), 3, 1, 10),
             window_seconds=600.0,
@@ -724,9 +734,9 @@ class App(tk.Tk):
         field("Pulse every (minutes; Roblox kicks idle clients at about 20)",
               self.afk_interval_var, 5, 19, width=8)
         field("Pulse action", self.afk_action_var,
-              values=("nudge", "space", "zoom"), width=14)
+              values=("nudge", "space", "zoom", "rotate"), width=14)
         hint("nudge = tiny mouse move at the window centre (cursor restored afterwards; no gameplay effect). "
-             "space = jump. zoom = press I then O (camera zoom). The window you are currently using is skipped.")
+             "space = jump. zoom = press I then O (camera zoom). rotate = cycles nudge, space and zoom per client. The window you are currently using is skipped.")
         afk_row = tk.Frame(form, bg=c["bg"])
         afk_row.pack(fill="x", pady=(4, 0))
         ModernButton(afk_row, "Pulse all clients now", lambda: self._pulse_anti_afk_now(),
@@ -735,6 +745,24 @@ class App(tk.Tk):
                                               font=("Segoe UI", 8), anchor="w")
         self.anti_afk_status_label._ram_i18n_skip = True
         self.anti_afk_status_label.pack(side="left", padx=(10, 0))
+
+        self.macro_preset_var = tk.StringVar(value=clean_macro_preset("idle"))
+        field("Macro preset", self.macro_preset_var,
+              values=MACRO_PRESETS, width=14)
+        hint("Macro runs a repeating input sequence on your tracked clients (same focus safety as anti-AFK: only tracked windows, previous focus restored). Stop ends it immediately.")
+        macro_row = tk.Frame(form, bg=c["bg"])
+        macro_row.pack(fill="x", pady=(4, 0))
+        self.macro_start_button = ModernButton(macro_row, "Start macro", self._start_macro_now,
+                                               c, "panel", True)
+        self.macro_start_button.pack(side="left")
+        self.macro_stop_button = ModernButton(macro_row, "Stop macro", self._stop_macro_now,
+                                              c, "danger", True)
+        self.macro_stop_button.pack(side="left", padx=(6, 0))
+        self.macro_stop_button.configure(state="disabled")
+        self.macro_status_label = tk.Label(macro_row, text="Macro off", bg=c["bg"], fg=c["muted"],
+                                           font=("Segoe UI", 8), anchor="w")
+        self.macro_status_label._ram_i18n_skip = True
+        self.macro_status_label.pack(side="left", padx=(10, 0))
 
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
@@ -789,6 +817,10 @@ class App(tk.Tk):
                      c, "panel", True).pack(side="left")
         ModernButton(vol_row, "Trim client memory", self._trim_client_memory_now,
                      c, "panel", True).pack(side="left", padx=(6, 0))
+        restore_row = tk.Frame(form, bg=c["bg"])
+        restore_row.pack(fill="x", pady=(4, 0))
+        ModernButton(restore_row, "Restore RAM-modified settings files", self._restore_ram_files_now,
+                     c, "panel", True).pack(side="left")
         hint("Graphics presets merge into ClientAppSettings.json beside RobloxPlayerBeta.exe; your other "
              "keys stay untouched. FPS cap and volume edit Roblox's GlobalBasicSettings file (a "
              ".ram-backup copy is kept). RAM re-applies preset, cap and volume before each launch.")
@@ -949,6 +981,119 @@ class App(tk.Tk):
             if self.window_manager.close_window(window):
                 count += 1
         self.log(f"Asked {count} client(s) to close.")
+
+    def _signal_bridge_failure(self) -> None:
+        self._bridge_failure_event.set()
+
+    def _poll_bridge_failure(self) -> None:
+        """Bridge hỏng toàn pool liên tiếp: tự dò lại pool mới ở nền (chỉ auto)."""
+        event = getattr(self, "_bridge_failure_event", None)
+        if event is None or not event.is_set():
+            return
+        event.clear()
+        if (self.settings.get("sg_route_enabled")
+                and self.settings.get("sg_route_mode") == "auto"
+                and not self._closing):
+            self.log("Singapore route: every pooled upstream failed; "
+                     "searching for a fresh pool in the background.")
+            self.ensure_sg_route_async(force=True)
+
+    def _start_macro_now(self) -> None:
+        if self._macro_thread is not None and self._macro_thread.is_alive():
+            return
+        if not self._require_window_backend():
+            return
+        infos = [w for w in self._tracked_window_infos() if w.has_window]
+        if not infos:
+            self.log(self.tr("No tracked client windows for macro."), "warning")
+            return
+        preset = clean_macro_preset(self.macro_preset_var.get())
+        self._macro_stop_event = threading.Event()
+        self._macro_outcome = None
+        stop_event = self._macro_stop_event
+        steps = macro_steps(preset)
+
+        def _run() -> None:
+            result = self.macro_runner.run(infos, steps, stop_event)
+            self._macro_outcome = {"preset": preset, "result": result}
+
+        self._macro_thread = threading.Thread(target=_run, name="ram-macro", daemon=True)
+        self._macro_thread.start()
+        start_button = getattr(self, "macro_start_button", None)
+        if start_button is not None:
+            start_button.configure(state="disabled")
+        stop_button = getattr(self, "macro_stop_button", None)
+        if stop_button is not None:
+            stop_button.configure(state="normal")
+        status_label = getattr(self, "macro_status_label", None)
+        if status_label is not None:
+            status_label.configure(text=f"Macro running ({preset})...")
+        self.log(f"Macro started ({preset}) on {len(infos)} client(s).")
+
+    def _stop_macro_now(self) -> None:
+        if self._macro_stop_event is not None:
+            self._macro_stop_event.set()
+            status_label = getattr(self, "macro_status_label", None)
+            if status_label is not None:
+                status_label.configure(text="Macro stopping...")
+
+    def _poll_macro_finished(self) -> None:
+        thread = getattr(self, "_macro_thread", None)
+        if thread is None or thread.is_alive():
+            return
+        self._macro_thread = None
+        outcome = self._macro_outcome or {}
+        self._macro_outcome = None
+        result = outcome.get("result")
+        start_button = getattr(self, "macro_start_button", None)
+        if start_button is not None:
+            start_button.configure(state="normal")
+        stop_button = getattr(self, "macro_stop_button", None)
+        if stop_button is not None:
+            stop_button.configure(state="disabled")
+        status_label = getattr(self, "macro_status_label", None)
+        if status_label is not None:
+            if result is not None:
+                status_label.configure(
+                    text=f"Macro off ({result.steps_run} steps, {result.windows_touched} client(s))")
+            else:
+                status_label.configure(text="Macro off")
+        if result is not None:
+            self.log(f"Macro stopped ({outcome.get('preset', '?')}): {result.steps_run} steps "
+                     f"on {result.windows_touched} client(s).")
+
+    def _restore_ram_files_now(self) -> None:
+        if not messagebox.askyesno(
+                "Restore settings files?",
+                "Restore your original Roblox settings files from before RAM edited them? "
+                "GlobalBasicSettings is copied back from the .ram-backup and RAM-managed "
+                "graphics flags are removed from ClientAppSettings.json. Other keys stay untouched."):
+            return
+        restored_count, restored_names = restore_ram_setting_backups()
+        path = client_settings_path(str(self.settings.get("roblox_exe") or ""))
+        previously = self.settings.get("gfx_managed_keys") or []
+        result = write_client_settings(
+            path, "default",
+            [str(k) for k in previously] if isinstance(previously, list) else [])
+        if result.ok:
+            self.settings["gfx_managed_keys"] = list(result.managed_flags)
+        self.gfx_preset_var.set("default")
+        self.fps_cap_var.set("0")
+        self.volume_var.set("-1")
+        self.settings["fps_cap_written"] = False
+        self.settings["volume_written"] = False
+        self.save_settings(self.settings)
+        parts = []
+        if restored_count:
+            parts.append(f"{restored_count} file(s) restored from .ram-backup ({', '.join(restored_names)})")
+        if result.ok and result.changed:
+            parts.append("RAM graphics flags removed from ClientAppSettings.json")
+        if parts:
+            message = "Settings files restored: " + "; ".join(parts) + "."
+        else:
+            message = "Nothing to restore (no RAM backups or managed flags found)."
+        self.log(message)
+        self.toast("RAM-modified settings files restored", "success")
 
     def _pulse_anti_afk_now(self) -> None:
         if not self._require_window_backend():
@@ -1124,6 +1269,8 @@ class App(tk.Tk):
                 self.after(2500, self._window_tick)
 
     def _window_tick_inner(self) -> None:
+        self._poll_bridge_failure()
+        self._poll_macro_finished()
         manager = self.window_manager
         if not manager.available:
             return
@@ -1392,9 +1539,10 @@ class App(tk.Tk):
                 pool_urls = ([entry.url for entry in sg_cache_pool(self._sg_cache)]
                              if self.settings.get("sg_route_mode") == "auto" else [])
                 if pool_urls:
-                    ensure_bridge_pool(pool_urls)
+                    bridge = ensure_bridge_pool(pool_urls)
                 else:
-                    ensure_bridge(proxy_url)
+                    bridge = ensure_bridge(proxy_url)
+                bridge.set_failure_callback(self._signal_bridge_failure)
             except Exception as exc:
                 self.log(f"Singapore route unavailable: {safe_exception(exc)}", "warning")
                 return
@@ -1550,10 +1698,9 @@ class App(tk.Tk):
             self.browser.set_proxy_url(proxy_url)
             try:
                 pool_urls = [entry.url for entry in pool]
-                if pool_urls:
-                    ensure_bridge_pool(pool_urls)
-                else:
-                    ensure_bridge(proxy_url)
+                bridge = (ensure_bridge_pool(pool_urls) if pool_urls
+                          else ensure_bridge(proxy_url))
+                bridge.set_failure_callback(self._signal_bridge_failure)
             except Exception:  # noqa: S110 - first request surfaces it cleanly
                 pass
             self._sg_status = {

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import json
+import queue
 import socket
 import ssl
 import threading
@@ -39,6 +40,14 @@ _PROXY_SCHEMES = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
 _MAX_HEADER_BYTES = 65536
 _HANDSHAKE_TIMEOUT = 15.0
 _FAILOVER_TIMEOUT = 8.0
+_PREFERRED_QUICK_TIMEOUT = 3.0
+_RACE_WAIT_TIMEOUT = 12.0
+_BRIDGE_FAILURE_TRIGGER = 4
+_BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
+_BRIDGE_IDLE_TIMEOUT = 180.0
+_BRIDGE_MAX_CONNECTIONS = 192
+_BRIDGE_ALLOWED_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
@@ -338,6 +347,11 @@ class LocalBridgeProxy:
         self._server: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stopped = threading.Event()
+        self._conn_semaphore = threading.BoundedSemaphore(_BRIDGE_MAX_CONNECTIONS)
+        self._fail_lock = threading.Lock()
+        self._fail_streak = 0
+        self._last_failure_notify = 0.0
+        self._failure_callback = None
         self.set_upstreams([proxy_url, *fallback_urls])
 
     @property
@@ -360,6 +374,38 @@ class LocalBridgeProxy:
     def upstream_urls(self) -> tuple[str, ...]:
         with self._upstreams_lock:
             return tuple(proxy.url for proxy in self._upstreams)
+
+    @property
+    def failure_streak(self) -> int:
+        with self._fail_lock:
+            return self._fail_streak
+
+    def set_failure_callback(self, callback) -> None:
+        """Đặt callback khi mọi upstream hỏng liên tiếp (gọi từ thread
+        bridge — callback chỉ được đặt cờ/việc nền, không đụng Tk thread;
+        UI tự dò lại pool mới khi nhận tín hiệu)."""
+        with self._fail_lock:
+            self._failure_callback = callback
+
+    def _record_tunnel_success(self) -> None:
+        with self._fail_lock:
+            self._fail_streak = 0
+
+    def _record_tunnel_failure(self) -> None:
+        callback = None
+        with self._fail_lock:
+            self._fail_streak += 1
+            now = time.monotonic()
+            if (self._fail_streak >= _BRIDGE_FAILURE_TRIGGER
+                    and now - self._last_failure_notify >= _BRIDGE_FAILURE_COOLDOWN_SECONDS):
+                self._fail_streak = 0
+                self._last_failure_notify = now
+                callback = self._failure_callback
+        if callback is not None:
+            try:
+                callback()
+            except Exception:  # noqa: BLE001, S110 - tín hiệu nền hỏng cũng bỏ qua
+                pass
 
     def set_upstreams(self, urls) -> None:
         """Đặt lại danh sách upstream (winner trước, dự phòng sau) mà không
@@ -385,33 +431,117 @@ class LocalBridgeProxy:
             self._preferred = next(
                 (index for index, proxy in enumerate(parsed_list)
                  if proxy.url == previous), 0)
+            self._fail_streak = 0
 
     def _open_with_failover(self, target_host: str, target_port: int):
-        """Mở tunnel tới đích qua upstream ưu tiên; lỗi thì lần lượt thử các
-        upstream dự phòng (upstream duy nhất được thử lại một lần cuối).
-        Thành công qua upstream nào thì ghi nhớ upstream đó cho lần sau."""
+        """Mở tunnel tới đích qua pool upstream.
+
+        Pha A: thử nhanh upstream ưu tiên (upstream khỏe thì xong ngay,
+        không tốn thêm tunnel nào thừa). Pha B: đua song song mọi upstream
+        trong pool — upstream nào nối được trước thì dùng luôn, các tunnel
+        thắng muộn tự đóng. Nhờ vậy một upstream treo/chết không bắt các
+        upstream khỏe phía sau phải chờ hết thời gian chờ của nó (kiến trúc
+        cũ nối tiếp từng con một là nguyên nhân trang login chết dù pool
+        còn đường sống). Pool một upstream thì thử lại một lần cuối.
+        Thành công qua upstream nào thì ghi nhớ upstream đó; hỏng toàn bộ
+        thì tăng bộ đếm hỏng liên tiếp để UI tự dò pool mới ở nền."""
         with self._upstreams_lock:
             upstreams = list(self._upstreams)
             preferred = self._preferred
-        order = [preferred] + [
-            index for index in range(len(upstreams)) if index != preferred]
-        if len(upstreams) == 1:
-            order.append(preferred)
         last_error: Exception | None = None
-        for index in order:
+
+        def _remember(index: int) -> None:
+            with self._upstreams_lock:
+                self._preferred = index
+            self._record_tunnel_success()
+
+        if len(upstreams) == 1:
+            for _attempt in range(2):
+                try:
+                    sock, leftover = _open_tunnel(
+                        upstreams[preferred], target_host, target_port,
+                        timeout=_FAILOVER_TIMEOUT)
+                except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
+                    last_error = exc
+                    continue
+                _remember(preferred)
+                return sock, leftover
+            self._record_tunnel_failure()
+            raise _UpstreamError(
+                "All Singapore upstreams failed to open a tunnel.") from last_error
+
+        # Pha A: upstream ưu tiên khỏe thì xong tại đây.
+        try:
+            sock, leftover = _open_tunnel(
+                upstreams[preferred], target_host, target_port,
+                timeout=_PREFERRED_QUICK_TIMEOUT)
+            _remember(preferred)
+            return sock, leftover
+        except Exception as exc:  # noqa: BLE001 - chuyển sang đua cả pool
+            last_error = exc
+
+        # Pha B: đua song song toàn bộ pool, cái nào nối được trước dùng luôn.
+        results: queue.Queue = queue.Queue()
+        stop = threading.Event()
+
+        def _worker(index: int) -> None:
             try:
                 sock, leftover = _open_tunnel(
                     upstreams[index], target_host, target_port,
                     timeout=_FAILOVER_TIMEOUT)
-            except Exception as exc:  # noqa: BLE001 - thử upstream kế tiếp
-                last_error = exc
-                continue
-            with self._upstreams_lock:
-                self._preferred = index
-            return sock, leftover
+            except Exception:  # noqa: BLE001 - upstream này thua, báo cáo và thôi
+                results.put((index, None, None))
+                return
+            if stop.is_set():
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+                return
+            results.put((index, sock, leftover))
+
+        order = [preferred] + [
+            index for index in range(len(upstreams)) if index != preferred]
+        threads = [
+            threading.Thread(target=_worker, args=(index,),
+                             name="ram-sg-bridge-race", daemon=True)
+            for index in order
+        ]
+        for thread in threads:
+            thread.start()
+        winner = None
+        received = 0
+        deadline = time.monotonic() + _RACE_WAIT_TIMEOUT
+        while received < len(threads):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                index, sock, leftover = results.get(timeout=remaining)
+            except queue.Empty:
+                break
+            received += 1
+            if sock is not None:
+                winner = (index, sock, leftover)
+                break
+        stop.set()
+        # Đóng các tunnel thắng muộn đã kịp vào hàng trước khi stop bật.
+        while True:
+            try:
+                _late_index, late_sock, _late_leftover = results.get_nowait()
+            except queue.Empty:
+                break
+            if late_sock is not None:
+                try:
+                    late_sock.close()
+                except OSError:
+                    pass
+        if winner is not None:
+            _remember(winner[0])
+            return winner[1], winner[2]
+        self._record_tunnel_failure()
         raise _UpstreamError(
             "All Singapore upstreams failed to open a tunnel.") from last_error
-
     def start(self) -> LocalBridgeProxy:
         if self._server is not None:
             return self
@@ -450,8 +580,20 @@ class LocalBridgeProxy:
                 continue
             except OSError:
                 break
-            threading.Thread(target=self._handle_client, args=(client,),
+            if not self._conn_semaphore.acquire(blocking=False):
+                try:
+                    client.close()
+                except OSError:
+                    pass
+                continue
+            threading.Thread(target=self._client_main, args=(client,),
                              name="ram-sg-bridge-conn", daemon=True).start()
+
+    def _client_main(self, client: socket.socket) -> None:
+        try:
+            self._handle_client(client)
+        finally:
+            self._conn_semaphore.release()
 
     def _handle_client(self, client: socket.socket) -> None:
         upstream = None
@@ -485,6 +627,10 @@ class LocalBridgeProxy:
                     target_host, target_port)
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 self._relay(client, upstream, leftover, upstream_leftover)
+                return
+            if method not in _BRIDGE_ALLOWED_METHODS:
+                client.sendall(
+                    b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")
                 return
             # Absolute-form (http:// qua proxy): mở tunnel tới origin rồi gửi lại
             # request dạng origin-form bên trong tunnel.
@@ -529,7 +675,10 @@ class LocalBridgeProxy:
                client_leftover: bytes, upstream_leftover: bytes) -> None:
         for sock in (client, upstream):
             try:
-                sock.settimeout(None)
+                # Idle timeout: tunnel treo quá lâu tự đóng thay vì giữ
+                # thread/socket vĩnh viễn. Lưu lượng thật "reset" hẹn giờ
+                # ở mỗi lần recv nên tải trang chậm không bị cắt giữa chừng.
+                sock.settimeout(_BRIDGE_IDLE_TIMEOUT)
             except OSError:
                 pass
         back = threading.Thread(target=_pump, args=(upstream, client, upstream_leftover),
@@ -593,6 +742,14 @@ def ensure_bridge_pool(proxy_urls) -> LocalBridgeProxy:
             return _bridge
         _bridge.set_upstreams(cleaned)
         return _bridge
+
+
+def set_bridge_failure_callback(callback) -> None:
+    """Gắn callback hỏng-toàn-pool cho bridge hiện tại (nếu bridge đang chạy)."""
+    with _bridge_lock:
+        bridge = _bridge
+    if bridge is not None:
+        bridge.set_failure_callback(callback)
 
 
 def stop_route_bridge() -> None:
@@ -1273,6 +1430,14 @@ def sg_cache_pool(cache: dict | None) -> list[DiscoveredProxy]:
     def _add(raw_url, latency_ms, exit_ip, country_code, checked_at) -> None:
         cleaned = clean_proxy_url(raw_url)
         if not cleaned or cleaned in seen:
+            return
+        # Cache chỉ chứa proxy public không thông tin đăng nhập; URL có
+        # tài khoản/mật khẩu trong cache là bị sửa tay -> bỏ qua.
+        try:
+            parsed_entry = parse_proxy_url(cleaned)
+        except ProxyConfigError:
+            return
+        if parsed_entry.username or parsed_entry.password:
             return
         seen.add(cleaned)
         try:

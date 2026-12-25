@@ -125,20 +125,22 @@ class ModernButton(tk.Button):
             speed = min(3.0, max(0.25, float(_setting(root, "animation_speed", 1.0))))
         except (TypeError, ValueError):
             speed = 1.0
-        delay = max(10, round(35 / speed))
+        steps = 8
+        delay = max(8, round(18 / speed))
 
         def frame(step: int) -> None:
             self._motion_id = None
             if not self.winfo_exists() or str(self.cget("state")) == "disabled":
                 return
-            ratio = step / 3
+            t_ratio = step / steps
+            ratio = 1.0 - (1.0 - t_ratio) ** 3  # ease-out cubic
             frame_bg = self._blend(start_bg, bg, ratio)
             frame_fg = self._blend(start_fg, fg, ratio)
             super(ModernButton, self).configure(
                 bg=frame_bg, fg=frame_fg,
                 activebackground=frame_bg, activeforeground=frame_fg,
             )
-            if step < 3:
+            if step < steps:
                 self._motion_id = root.after(delay, lambda: frame(step + 1))
 
         frame(1)

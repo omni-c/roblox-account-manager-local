@@ -2,8 +2,29 @@
 
 ## Publication boundary
 
-- **v1.0.1 is the current version.** v1.0.0 is the previous public release; these are the only two public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.2 is the current version.** v1.0.0 and v1.0.1 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.2 — 2026-12-24
+
+### Added
+
+- **Macro presets (Windows page).** Repeating input sequences for tracked clients — `idle`, `wander`, `jump_loop` — run with the same focus safety as anti-AFK (only tracked windows are touched, the previously focused window is restored) and stop immediately when requested.
+- **Restore RAM-modified settings files (Windows page → Performance).** One click copies your original `GlobalBasicSettings` back from RAM's `.ram-backup` and removes RAM-managed graphics flags from `ClientAppSettings.json`; your other keys stay untouched.
+
+### Changed
+
+- **Bridge failover upgraded to a race.** When the preferred Singapore upstream is dead or hanging, the loopback bridge now races the whole verified pool in parallel (upstream that connects first wins, late tunnels are closed) instead of trying upstreams one by one — one hung proxy no longer makes the healthy backups wait through its timeout. After repeated total-pool failures the bridge signals the app, which automatically searches for a fresh pool in the background; the open WebView2 window picks it up in place.
+- **Anti-AFK upgraded.** Pulse spacing now jitters proportionally to the configured interval (0.8–1.05x) and is hard-capped at 17 minutes so a 19-minute setting can no longer jitter past Roblox's ~20-minute idle kick. A new `rotate` pulse action cycles nudge → space → zoom per client.
+- **Smoother animation.** Button hover transitions use 8 eased (ease-out cubic) steps instead of 3, and the Singapore route status in the login dialog gets a spinning indicator with a faster refresh tick while discovery runs (both honour the existing animations setting).
+
+### Fixed
+
+- Fixed the login window dying with `ERR_TUNNEL_CONNECTION_FAILED` when the preferred proxy hung or died mid-session while healthy backups sat idle in the pool: the race plus automatic background rediscovery keep the same stable loopback port serving the WebView2 window throughout.
+
+### Security
+
+- Bridge hardening: concurrent-connection cap (192), idle timeout on relayed tunnels (180s; real traffic resets it per segment), an HTTP method allowlist for absolute-form requests (405 otherwise), and credentialed URLs are dropped when loading the SG route cache. Proxy passwords remain masked in all displayed route text.
 
 ## v1.0.1 — 2026-12-24
 
