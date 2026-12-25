@@ -49,7 +49,7 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem -Recurse -File -Include *.py,*.json,*.md,*.bat,*.yml |
-            Where-Object { $_.FullName -notmatch '\(build|dist|\.git)\' }
+            Where-Object { $_.FullName -notmatch '\\(build|dist|\.git)\\' }
           $hits = Select-String -Path $files.FullName -Pattern 'AKIA[0-9A-Z]{16}', '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
           if ($hits) { $hits | Format-Table; exit 1 }
 
