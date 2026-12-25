@@ -518,6 +518,25 @@ class RotationMaintenanceTests(unittest.TestCase):
         self.assertEqual(metadata.get("net_ctx"), ctx)
         self.assertEqual(metadata.get("maintained_at"), NOW.isoformat())
 
+    def test_network_context_extra_changes_fingerprint(self):
+        # Proxy gánh traffic Roblox: đổi winner = đổi mạng dù interface nhà
+        # không đổi. Extra nằm trong RAM, reset về "" là ngữ cảnh trực tiếp.
+        maintenance = self.require_maintenance()
+        with mock.patch.object(
+                maintenance, "_public_ip", return_value="203.0.113.7"), \
+             mock.patch.object(
+                maintenance, "_primary_egress_ip", return_value="192.0.2.10"):
+            maintenance.set_network_context_extra("")
+            direct = maintenance.network_context()
+            maintenance.set_network_context_extra("socks5://198.51.100.9:1080")
+            try:
+                proxied = maintenance.network_context()
+            finally:
+                maintenance.set_network_context_extra("")
+            self.assertTrue(direct)
+            self.assertNotEqual(direct, proxied)
+            self.assertEqual(maintenance.network_context(), direct)
+
     def test_maintenance_due_defers_on_other_network(self):
         maintenance = self.require_maintenance()
         crypto = FakeCrypto()

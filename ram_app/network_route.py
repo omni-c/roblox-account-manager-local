@@ -47,6 +47,10 @@ _RACE_WAIT_TIMEOUT = 12.0
 # Chromium nhân với pool 10 con sẽ thành bão kết nối dội vào chính các proxy
 # public — bão đó làm proxy sống sót gục và refuse hàng loạt.
 _RACE_FANOUT = 4
+# Trần tổng cho một lần mở tunnel qua bridge: pool chết phải trả 502
+# nhanh để WebView2 hiện trang lỗi và watchdog tải lại, thay vì treo
+# trắng gần nửa phút cho từng CONNECT như trước.
+_FAILOVER_BUDGET_SECONDS = 15.0
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
 _BRIDGE_IDLE_TIMEOUT = 180.0
@@ -466,6 +470,7 @@ class LocalBridgeProxy:
             upstreams = list(self._upstreams)
             preferred = self._preferred
         last_error: Exception | None = None
+        budget_end = time.monotonic() + _FAILOVER_BUDGET_SECONDS
 
         def _remember(index: int, duration: float = 0.0) -> None:
             with self._upstreams_lock:
@@ -491,11 +496,14 @@ class LocalBridgeProxy:
                     time.sleep(0.25)
                 elif attempt == 2:
                     time.sleep(0.75)
+                remaining = budget_end - time.monotonic()
+                if remaining <= 0.3:
+                    break
                 opened_at = time.monotonic()
                 try:
                     sock, leftover = _open_tunnel(
                         upstreams[preferred], target_host, target_port,
-                        timeout=_FAILOVER_TIMEOUT)
+                        timeout=min(_FAILOVER_TIMEOUT, remaining))
                 except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
                     last_error = exc
                     continue
@@ -525,7 +533,8 @@ class LocalBridgeProxy:
             try:
                 sock, leftover = _open_tunnel(
                     upstreams[preferred], target_host, target_port,
-                    timeout=phase_a_timeout)
+                    timeout=min(phase_a_timeout,
+                                max(0.5, budget_end - time.monotonic())))
                 _remember(preferred, time.monotonic() - opened_at)
                 return sock, leftover
             except Exception as exc:  # noqa: BLE001 - chuyển sang đua cả pool
@@ -545,7 +554,8 @@ class LocalBridgeProxy:
                 try:
                     wsock, wleftover = _open_tunnel(
                         upstreams[index], target_host, target_port,
-                        timeout=_FAILOVER_TIMEOUT)
+                        timeout=min(_FAILOVER_TIMEOUT,
+                                    max(0.5, budget_end - time.monotonic())))
                 except Exception:  # noqa: BLE001 - upstream này thua, báo cáo và thôi
                     results.put((index, None, None, 0.0))
                     return
@@ -567,7 +577,7 @@ class LocalBridgeProxy:
                 thread.start()
             winner = None
             received = 0
-            deadline = time.monotonic() + _RACE_WAIT_TIMEOUT
+            deadline = min(time.monotonic() + _RACE_WAIT_TIMEOUT, budget_end)
             while received < len(threads):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -604,6 +614,9 @@ class LocalBridgeProxy:
         winner = None
         all_fast = True
         for stage_index, stage in enumerate(stages):
+            if time.monotonic() >= budget_end:
+                all_fast = False
+                break
             stage_winner, all_reported = _race_once(stage)
             if stage_winner is not None:
                 winner = stage_winner
@@ -613,7 +626,7 @@ class LocalBridgeProxy:
                 break
             if stage_index + 1 < len(stages):
                 time.sleep(0.25)
-        if winner is None and all_fast:
+        if winner is None and all_fast and time.monotonic() < budget_end:
             time.sleep(0.4)
             winner, _all_reported = _race_once(order)
         if winner is not None:
@@ -1280,17 +1293,20 @@ def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
 
     Trả [(giây, thứ tự trong đợt, ứng viên)] đã sắp xếp tăng dần; hòa thời
     gian thì ứng viên đứng trước trong đợt thắng (xác định, không phụ thuộc
-    thứ tự thread hoàn thành)."""
+    thứ tự thread hoàn thành). Quá deadline thì dừng chờ ngay — các future
+    chậm bị huỷ/lờ đi thay vì giữ worker chờ hết timeout của chúng.
+    """
     measured: list[tuple[float, int, ParsedProxy]] = []
     if not candidates:
         return measured
-    with ThreadPoolExecutor(max_workers=12,
-                            thread_name_prefix="ram-sg-speed") as pool:
-        futures = {
-            pool.submit(_measure_roblox_get, candidate,
+    executor = ThreadPoolExecutor(
+        max_workers=12, thread_name_prefix="ram-sg-speed")
+    futures = {
+        executor.submit(_measure_roblox_get, candidate,
                         timeout=_SG_MEASURE_TIMEOUT): (order, candidate)
-            for order, candidate in enumerate(candidates)
-        }
+        for order, candidate in enumerate(candidates)
+    }
+    try:
         for future in as_completed(futures):
             if time.monotonic() > deadline:
                 break
@@ -1301,10 +1317,10 @@ def _measure_sg_candidates(candidates: list[ParsedProxy], deadline: float,
                 continue
             if elapsed is not None:
                 measured.append((elapsed, order, candidate))
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     measured.sort(key=lambda item: (item[0], item[1]))
     return measured
-
-
 def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
                         ) -> tuple[int, int, int, int, int, DiscoveredProxy] | None:
     """Xác minh một ứng viên: đường ra thật phải ở Singapore, roblox.com trả
@@ -1332,29 +1348,46 @@ def _verify_sg_finalist(item: tuple[float, int, ParsedProxy],
 
 
 def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
+                         deadline: float | None = None,
                          ) -> list[DiscoveredProxy]:
     """Xác minh song song các ứng viên nhanh nhất và xếp hạng theo khả năng
     tải trang thật: càng nhiều GET song song thành công càng tốt, rồi tới
     latency trung bình của đợt burst (tốc độ tải trang thật), rồi thời gian
     GET đơn. Không loại ứng viên chậm-nhưng-dùng-được — chúng chỉ xếp sau;
-    người thắng đầu danh sách, còn lại là pool dự phòng."""
+    người thắng đầu danh sách, còn lại là pool dự phòng.
+
+    ``deadline`` (monotonic) là trần cứng cho cả giai đoạn: trước đây một
+    finalist treo tới hết timeout từng lớp (route test 2 chặng + burst) có
+    thể giữ bước "verifying" chạy nhiều phút vượt xa ngân sách discovery —
+    đúng hiện tượng spinner quay mãi của người dùng. Quá hạn thì trả về
+    những ứng viên đã xác minh xong trong hạn.
+    """
     if not finalists:
         return []
     ranked: list[tuple[int, int, int, int, int, DiscoveredProxy]] = []
-    with ThreadPoolExecutor(max_workers=len(finalists),
-                            thread_name_prefix="ram-sg-verify") as pool:
-        futures = {pool.submit(_verify_sg_finalist, item): item for item in finalists}
-        for future in as_completed(futures):
-            try:
-                outcome = future.result()
-            except Exception:  # noqa: BLE001, S112 - ứng viên này rớt vòng xác minh
-                continue
-            if outcome is not None:
-                ranked.append(outcome)
+    executor = ThreadPoolExecutor(
+        max_workers=len(finalists), thread_name_prefix="ram-sg-verify")
+    futures = {executor.submit(_verify_sg_finalist, item): item for item in finalists}
+    try:
+        remaining = (
+            None if deadline is None
+            else max(0.0, deadline - time.monotonic()))
+        try:
+            completed = (as_completed(futures, timeout=remaining)
+                         if remaining is not None else as_completed(futures))
+            for future in completed:
+                try:
+                    outcome = future.result()
+                except Exception:  # noqa: BLE001, S112 - ứng viên này rớt vòng xác minh
+                    continue
+                if outcome is not None:
+                    ranked.append(outcome)
+        except TimeoutError:
+            pass  # hết ngân sách: giữ những gì đã xác minh kịp
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
     ranked.sort(key=lambda item: item[:5])
     return [entry for *_rank, entry in ranked]
-
-
 def discover_singapore_proxy(deadline_seconds: float = 60.0,
                              progress=None) -> DiscoveredProxy:
     """Tìm proxy Singapore public còn sống và nhanh nhất tới roblox.com.
@@ -1405,12 +1438,16 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
         finalists = measured[:_SG_VERIFY_MAX]
         if progress is not None:
             progress("verifying", len(finalists))
-        verified = _verify_sg_finalists(finalists)
+        verified = _verify_sg_finalists(finalists, deadline=deadline)
         for entry in verified:
             if entry.url not in collected_urls:
                 collected_urls.add(entry.url)
                 collected.append(entry)
         if len(collected) >= _SG_POOL_TARGET:
+            break
+        if collected and deadline - time.monotonic() < 15.0:
+            # Đã có đường thắng trong tay mà ngân sách sắp cạn: dừng ngay
+            # thay vì đốt nốt thời gian tìm thêm dự phòng.
             break
         # Pool còn mỏng (<_SG_POOL_TARGET đường đã burst-verify): còn đợt ứng
         # viên và thời gian thì dò tiếp để tích thêm dự phòng nhanh/mượt, thay

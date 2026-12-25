@@ -258,6 +258,7 @@ class WebLoginDialog(Dialog):
         self._discovery_poll_job = None
         self._route_open_fallback_job = None
         self._sg_stalled_refreshed = False
+        self._browser_started_without_proxy = False
         self.result_var = tk.StringVar(value=self.tr("The login window has not been opened."))
         self.result_label = tk.Label(
             self.body, textvariable=self.result_var, bg=self.colors["bg"],
@@ -313,6 +314,17 @@ class WebLoginDialog(Dialog):
         frame = _ROUTE_SPIN_FRAMES[index % len(_ROUTE_SPIN_FRAMES)]
         return f"{frame} {text}"
 
+    def _browser_page_state(self) -> str:
+        if not getattr(self, "owns_browser", False):
+            return ""
+        getter = getattr(self.app, "webview_page_state", None)
+        if not callable(getter):
+            return ""
+        try:
+            return str(getter() or "")
+        except Exception:
+            return ""
+
     def _refresh_route_status(self) -> None:
         """Cập nhật dòng trạng thái route Singapore ngay dưới hộp login."""
         getter = getattr(self.app, "sg_route_status", None)
@@ -322,7 +334,33 @@ class WebLoginDialog(Dialog):
             status = getter()
         except Exception:
             return
-        if not status.get("enabled"):
+        # Trạng thái trang thật thắng spinner dò proxy: discovery nền chạy
+        # hàng chục giây (và có thể lặp lại) không được che mất việc trang
+        # đã tải xong — hay việc nó kẹt hẳn và cần cứu.
+        page_state = self._browser_page_state()
+        if page_state != "stalled":
+            self._sg_stalled_refreshed = False
+        if page_state == "loaded":
+            text = self.tr(
+                "Roblox page loaded. Sign in and finish 2FA in the "
+                "WebView2 window.")
+            color = "green"
+        elif page_state == "stalled":
+            text = self.tr(
+                "The page seems stuck and is reloading automatically...")
+            color = "amber"
+            if not self._sg_stalled_refreshed:
+                # Trang kẹt hẳn: validate lại pool cache trước (nhanh, vài
+                # giây) thay vì dò toàn bộ; pool chết thật thì discovery
+                # toàn bộ tự chạy ở nền qua tick có backoff.
+                self._sg_stalled_refreshed = True
+                ensure = getattr(self.app, "ensure_sg_route_async", None)
+                if callable(ensure):
+                    try:
+                        ensure()
+                    except Exception:  # noqa: S110 - làm mới nền là best-effort
+                        pass
+        elif not status.get("enabled"):
             text = self.tr(
                 "Singapore route is OFF. Only turn it on if you are in "
                 "Vietnam and Roblox blocks your IP.")
@@ -356,36 +394,9 @@ class WebLoginDialog(Dialog):
                 time=when,
             )
             color = "green"
-            if getattr(self, "owns_browser", False):
-                page_getter = getattr(self.app, "webview_page_state", None)
-                page_state = ""
-                if callable(page_getter):
-                    try:
-                        page_state = str(page_getter() or "")
-                    except Exception:
-                        page_state = ""
-                if page_state != "stalled":
-                    self._sg_stalled_refreshed = False
-                if page_state == "loading":
-                    text += " " + self.tr(
-                        "Roblox is loading through the Singapore route...")
-                elif page_state == "loaded":
-                    text += " " + self.tr(
-                        "Roblox page loaded. Sign in and finish 2FA in the "
-                        "WebView2 window.")
-                elif page_state == "stalled":
-                    text += " " + self.tr(
-                        "The page seems stuck and is reloading automatically...")
-                    if not self._sg_stalled_refreshed:
-                        # Trang kẹt hẳn: dò lại pool mới ở nền (bridge đổi
-                        # upstream tại chỗ, cửa sổ WebView không cần mở lại).
-                        self._sg_stalled_refreshed = True
-                        ensure = getattr(self.app, "ensure_sg_route_async", None)
-                        if callable(ensure):
-                            try:
-                                ensure(force=True)
-                            except Exception:  # noqa: S110 - làm mới nền là best-effort
-                                pass
+            if page_state == "loading":
+                text += " " + self.tr(
+                    "Roblox is loading through the Singapore route...")
         elif status.get("state") == "error":
             text = self.tr(
                 "Singapore route error. Open Settings, then Test route.")
@@ -399,7 +410,6 @@ class WebLoginDialog(Dialog):
                 self.route_label.configure(fg=self.colors.get(color, self.colors["muted"]))
             except tk.TclError:
                 pass
-
     def _schedule_route_refresh(self) -> None:
         """Lặp refresh dòng route trong lúc chờ dò/validate proxy."""
         if getattr(self, "_discovery_poll_job", None) is not None:
@@ -462,6 +472,15 @@ class WebLoginDialog(Dialog):
         self._route_open_fallback_job = None
         if self.closed or not self.exists() or self.owns_browser:
             return
+        needs = getattr(self.app, "sg_route_needs_discovery", None)
+        if callable(needs) and needs() and not getattr(
+                self.app.browser, "proxy_url", ""):
+            # Chưa có bridge/proxy nào cả: mở cửa sổ bây giờ sẽ đi thẳng ra
+            # mạng (bị chặn) và helper không nhận proxy muộn được vì env
+            # chốt lúc spawn. Chờ callback route xong rồi mở bằng bridge thật.
+            self._route_open_fallback_job = self.app.after(
+                5000, self._open_browser_after_wait)
+            return
         self.busy = False
         self._open_browser()
 
@@ -471,6 +490,20 @@ class WebLoginDialog(Dialog):
         self._cancel_route_open_fallback()
         self._cancel_route_refresh()
         if self.owns_browser:
+            if ok and getattr(self, "_browser_started_without_proxy", False) \
+                    and getattr(self.app.browser, "proxy_url", ""):
+                # Cửa sổ đã mở đi đường thẳng khi chưa có proxy (fallback):
+                # helper không tự nhận proxy muộn được nên khởi động lại
+                # một lần bằng bridge hiện tại.
+                self._browser_started_without_proxy = False
+                try:
+                    self.app.browser.cancel()
+                except Exception:  # noqa: S110 - khởi động lại là best-effort
+                    pass
+                self.owns_browser = False
+                self.busy = False
+                self._open_browser()
+                return
             # Fallback đã mở cửa sổ bằng pool cũ: không mở thêm cửa sổ nữa,
             # chỉ làm tươi dòng trạng thái route.
             self._refresh_route_status()
@@ -488,6 +521,8 @@ class WebLoginDialog(Dialog):
         if self.busy:
             return
         try:
+            self._browser_started_without_proxy = not bool(
+                getattr(self.app.browser, "proxy_url", ""))
             self.app.browser.start()
             self.owns_browser = True
             self.busy = True

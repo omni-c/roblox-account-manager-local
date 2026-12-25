@@ -375,6 +375,21 @@ def _public_ip() -> str:
     return value
 
 
+_context_extra = ""
+
+
+def set_network_context_extra(value: str) -> None:
+    """Fold an app-level egress identity (e.g. the active route proxy) into
+    ``network_context``. The UI sets this while the Singapore route handles
+    Roblox traffic: local interfaces and the direct public IP cannot see a
+    proxy exit change, but Roblox sessions react to it — a winner/proxy
+    switch must look like a network change, not like repeated rejections
+    on the validated network. In-memory only; "" restores direct context.
+    """
+    global _context_extra
+    _context_extra = str(value or "")[:256]
+
+
 def network_context() -> str:
     """Fingerprint of the current network path (interfaces + public egress).
 
@@ -383,7 +398,7 @@ def network_context() -> str:
     fingerprint, while ordinary browsing does not. Returns "" when nothing
     can be determined; callers then fall back to the plain two-strike gate.
     """
-    parts = [_primary_egress_ip(), _public_ip()]
+    parts = [_primary_egress_ip(), _public_ip(), _context_extra]
     try:
         infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
         parts.extend(sorted({str(info[4][0]) for info in infos}))

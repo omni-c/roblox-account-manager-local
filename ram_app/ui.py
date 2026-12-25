@@ -90,6 +90,7 @@ from .session_maintenance import (
     maintenance_due,
     network_context,
     record_expiry_probe,
+    set_network_context_extra,
     write_maintenance_result_metadata,
 )
 from .theme import THEMES, ThemeManager
@@ -162,6 +163,7 @@ class App(tk.Tk):
         self._sg_status: dict = {}
         self._sg_discovery_running = False
         self._sg_pending_callbacks: list = []
+        self._sg_last_attempt_at = 0.0
         self.api = RobloxAPI(proxy_url=self._active_proxy_url())
         self.launcher = RobloxLauncher()
         self.network_lock = threading.RLock()
@@ -1737,6 +1739,7 @@ class App(tk.Tk):
         self.api.set_proxy_url(proxy_url)
         if not self.settings.get("sg_route_enabled"):
             self.browser.set_proxy_url("")
+            set_network_context_extra("")
             stop_route_bridge()
             self._sg_status = {"state": "off"}
             return
@@ -1755,6 +1758,9 @@ class App(tk.Tk):
                 # UI process qua local_url — đưa thẳng URL upstream thắng
                 # là tự tạo bridge một-proxy trong helper, mất failover.
                 self.browser.set_proxy_url(bridge.local_url)
+                # Ngữ cảnh mạng của cookie phải nhìn thấy proxy đang gánh
+                # traffic Roblox: đổi proxy khác winner = đổi mạng.
+                set_network_context_extra(proxy_url)
                 if self.settings.get("sg_route_mode") != "auto":
                     # Custom mode không có discovery cập nhật mốc trạng thái:
                     # làm tươi mốc "updated" tại đây để dialog không hiện
@@ -1779,6 +1785,7 @@ class App(tk.Tk):
                      "(Roblox Web login + API checks)")
         elif self.settings.get("sg_route_mode") == "auto":
             self.browser.set_proxy_url("")
+            set_network_context_extra("")
             self.log("Finding the fastest Singapore proxy...")
             self.ensure_sg_route_async()
 
@@ -1810,6 +1817,7 @@ class App(tk.Tk):
                 self._sg_pending_callbacks.append(callback)
             return
         self._sg_discovery_running = True
+        self._sg_last_attempt_at = time.time()
         self._sg_pending_callbacks = [callback] if callback is not None else []
         self._sg_status = {"state": "searching", "updated_at": time.time()}
         threading.Thread(
@@ -1943,6 +1951,7 @@ class App(tk.Tk):
                 }
             proxy_url = str(outcome.get("url", ""))
             self.api.set_proxy_url(proxy_url)
+            set_network_context_extra(proxy_url)
             bridge = None
             try:
                 pool_urls = [entry.url for entry in pool]
@@ -1993,11 +2002,19 @@ class App(tk.Tk):
             if self.settings.get("sg_route_enabled") \
                     and self.settings.get("sg_route_mode") == "auto":
                 state = (getattr(self, "_sg_status", {}) or {}).get("state", "")
+                # Backoff: discovery thất bại không được lặp lại mỗi phút
+                # (mỗi vòng dò tốn hàng chục giây + spinner không bao giờ
+                # tắt). Lỗi thì chờ 5 phút giữa các lần dò lại toàn bộ;
+                # làm mới cache thường chờ 2 phút sau lần dò gần nhất.
+                last_attempt = float(
+                    getattr(self, "_sg_last_attempt_at", 0.0) or 0.0)
+                now = time.time()
                 if state == "error":
-                    # Tự phục hồi: buộc dò lại toàn bộ cho tới khi có proxy chạy.
-                    self.ensure_sg_route_async(force=True)
-                elif sg_cache_needs_refresh(self._sg_cache) \
-                        or not self._active_proxy_url():
+                    if now - last_attempt >= 300:
+                        self.ensure_sg_route_async(force=True)
+                elif (sg_cache_needs_refresh(self._sg_cache)
+                        or not self._active_proxy_url()) \
+                        and now - last_attempt >= 120:
                     self.ensure_sg_route_async()
         finally:
             if not self._closing:

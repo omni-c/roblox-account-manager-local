@@ -479,6 +479,55 @@ class BridgeTunnelTests(unittest.TestCase):
             sock.close()
         self.assertEqual(bridge.parsed.url, good_url)
 
+    def test_bridge_dead_pool_fails_fast_within_budget(self):
+        # Pool toàn upstream treo (accept TCP, không trả lời SOCKS5): CONNECT
+        # phải nhận 502 trong ngân sách tổng, không treo trắng WebView2.
+        import ram_app.network_route as nr
+
+        hung = socket.socket()
+        hung.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        hung.bind(("127.0.0.1", 0))
+        hung.listen(16)
+        hung_port = hung.getsockname()[1]
+        held: list[socket.socket] = []
+        stop_hung = threading.Event()
+
+        def _hold() -> None:
+            hung.settimeout(0.2)
+            while not stop_hung.is_set():
+                try:
+                    conn, _addr = hung.accept()
+                except (TimeoutError, OSError):
+                    continue
+                held.append(conn)
+
+        def _cleanup_hung() -> None:
+            stop_hung.set()
+            for conn in held:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+            hung.close()
+
+        self.addCleanup(_cleanup_hung)
+        threading.Thread(target=_hold, daemon=True).start()
+        bridge = LocalBridgeProxy(f"socks5://127.0.0.1:{hung_port}").start()
+        self.bridges.append(bridge)
+        started = time.monotonic()
+        with mock.patch.object(nr, "_FAILOVER_BUDGET_SECONDS", 2.0):
+            sock = socket.create_connection(
+                ("127.0.0.1", bridge.port), timeout=15)
+            try:
+                sock.sendall(
+                    f"CONNECT 127.0.0.1:{self.origin.port} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{self.origin.port}\r\n\r\n".encode())
+                response = sock.recv(4096)
+            finally:
+                sock.close()
+        self.assertTrue(response.startswith(b"HTTP/1.1 502"), response[:60])
+        self.assertLess(time.monotonic() - started, 8.0)
+
     def test_bridge_failure_callback_after_repeated_total_failures(self):
         def _dead_url() -> str:
             probe = socket.socket()
@@ -848,6 +897,22 @@ class AutoDiscoveryTests(unittest.TestCase):
             patches.append(mock.patch.object(
                 nr, "test_proxy_route", return_value=route_result))
         return patches
+
+    def test_verify_finalists_respect_deadline(self):
+        # Một finalist treo quá hạn: giai đoạn verifying phải cắt đúng
+        # deadline thay vì chờ hết timeout từng lớp (spinner quay mãi).
+        import ram_app.network_route as nr
+
+        def _slow(item):
+            time.sleep(3.0)
+
+        finalists = [(0.1, 0, parse_proxy_url("socks5://127.0.0.1:1080"))]
+        started = time.monotonic()
+        with mock.patch.object(nr, "_verify_sg_finalist", side_effect=_slow):
+            result = nr._verify_sg_finalists(
+                finalists, deadline=time.monotonic() + 0.3)
+        self.assertEqual(result, [])
+        self.assertLess(time.monotonic() - started, 2.5)
 
     def test_discovery_picks_fastest_singapore_candidate(self):
         import ram_app.network_route as nr

@@ -132,6 +132,56 @@ class UiIntegrationTests(unittest.TestCase):
         dialog._open_after_route(True, "")
         self.assertEqual(opened, [True])
 
+    def test_login_dialog_waits_for_bridge_and_restarts_proxyless_browser(self):
+        from ram_app.dialogs import WebLoginDialog
+
+        dialog = object.__new__(WebLoginDialog)
+        dialog.closed = False
+        dialog.busy = True
+        dialog.owns_browser = False
+        dialog._route_open_fallback_job = None
+        dialog._discovery_poll_job = None
+        dialog._browser_started_without_proxy = False
+        browser = mock.Mock()
+        browser.proxy_url = ""
+        app = mock.Mock()
+        app.browser = browser
+        app.sg_route_needs_discovery.return_value = True
+        dialog.app = app
+        dialog.exists = lambda: True
+        dialog._refresh_route_status = lambda: None
+        opened: list[bool] = []
+        dialog._open_browser = lambda: opened.append(True)
+        # Chưa có bridge: fallback không mở cửa sổ đi thẳng, hẹn lại sau.
+        dialog._open_browser_after_wait()
+        self.assertEqual(opened, [])
+        self.assertIsNotNone(dialog._route_open_fallback_job)
+        # Bridge đã sẵn sàng: mới mở.
+        browser.proxy_url = "http://127.0.0.1:18080"
+        dialog._open_browser_after_wait()
+        self.assertEqual(opened, [True])
+        # Cửa sổ lỡ mở không proxy trước đó: route xong thì khởi động lại
+        # helper một lần để nhận proxy qua env.
+        dialog.owns_browser = True
+        dialog._browser_started_without_proxy = True
+        dialog._open_after_route(True, "")
+        browser.cancel.assert_called_once()
+        self.assertEqual(opened, [True, True])
+        self.assertFalse(dialog._browser_started_without_proxy)
+
+    def test_sg_tick_backs_off_after_failed_discovery(self):
+        self.app.settings["sg_route_enabled"] = True
+        self.app.settings["sg_route_mode"] = "auto"
+        self.app._sg_status = {"state": "error"}
+        self.app._sg_last_attempt_at = time.time()
+        with mock.patch.object(self.app, "ensure_sg_route_async") as ensure:
+            self.app._sg_route_tick()
+        ensure.assert_not_called()
+        self.app._sg_last_attempt_at = time.time() - 301
+        with mock.patch.object(self.app, "ensure_sg_route_async") as ensure:
+            self.app._sg_route_tick()
+        ensure.assert_called_once_with(force=True)
+
     def test_details_update_preserves_draft_and_skips_selection_only_rebuild(self):
         account = self.add_account()
         self.app.focus_account(account["id"])

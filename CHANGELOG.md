@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.3.0 is the current version.** v1.2.1 is the previous public release; v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.1 is the current version.** v1.3.0 is the previous public release; v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.1 — 2026-12-25
+
+### Fixed
+
+- **Singapore-route Web login can no longer spin forever on a black window.** The report: the login dialog sits on "Verifying the fastest Singapore exits..." while the WebView2 window stays black. Three compounding causes, all fixed at the root: (1) `discover_singapore_proxy`'s 60-second deadline was only checked between chunks — the finalist-verification stage (route test with two sequential timed stages + a burst test per candidate) could overrun it by minutes per chunk, and topping up to a 5-proxy pool kept the spinner alive indefinitely. Verification and measurement are now hard-bounded by the discovery deadline (late finalists are cancelled, already-verified ones are kept), and discovery stops topping up once it holds a winner and the budget is nearly spent. (2) The route tick re-ran a forced full discovery every minute while the route state was "error", and the dialog's stalled-page recovery also forced full discovery. Failed attempts now back off (5 minutes between forced retries, 2 minutes for cache refreshes), and a stalled page first revalidates the cached pool (seconds) instead. (3) When the whole proxy pool was dead, a single CONNECT could wait ~30-40 s through every failover stage before the bridge answered 502, so the WebView sat on its dark background through repeated watchdog reloads. Tunnel opening now has a global 15-second budget across all phases; a dead pool fails fast with a reloadable error page.
+- **The login dialog no longer hides a working page behind the search spinner, and never opens a proxy-less window it cannot fix.** Page state (loaded/stalled) now outranks the background-discovery spinner in the route line. The 5-second "open with whatever pool exists" fallback also no longer fires when no bridge/proxy exists at all — the helper's proxy is fixed by environment at spawn time, so opening direct first meant a permanently blocked window; the dialog now waits for the route callback, and if a window did start without a proxy, it restarts the helper once when the route becomes ready.
+- **Cookie network contexts include the active route proxy.** With the Singapore route carrying Roblox traffic, local interfaces and the direct public IP cannot see exit changes; the validated-network fingerprint now folds in the active proxy identity, so switching proxies/winners is a network-context change (inconclusive rejections, no strikes) instead of repeated rejections on the validated network.
 
 ## v1.3.0 — 2026-12-25
 
