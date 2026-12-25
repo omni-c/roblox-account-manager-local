@@ -137,7 +137,9 @@ class AccountRow(Card):
             text, color = labels.get(stage, (stage.title(), "accent"))
         elif status == "valid":
             text, color = ("Valid", "green")
-            if error:
+            if account_id in getattr(self.app, "expiry_suspects", ()):
+                text, color = ("Valid · rechecking", "amber")
+            elif error:
                 text, color = ("Valid · last known", "amber")
         elif status == "expired":
             text, color = ("Expired", "red")
@@ -170,9 +172,9 @@ class AccountRow(Card):
         self.stripe.configure(bg=self.colors["accent"] if selected or focused else self.colors["panel"])
         photo = self.app.avatar_photo(account)
         if photo is not None:
-            self.avatar.configure(image=photo, text="")
+            self.avatar.configure(image=photo, text="", width=0, height=0)
         else:
-            self.avatar.configure(image="", text=self._initials(account))
+            self.avatar.configure(image="", text=self._initials(account), width=3, height=1)
         self.app.localize_tree(self)
 
     def destroy(self) -> None:

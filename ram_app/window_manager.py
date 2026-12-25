@@ -756,6 +756,9 @@ class Win32Backend:
         self._mirror_last_source = 0
         self._mirror_last_sweep = 0.0
         self._mirror_last_point = None
+        self._mirror_last_targets: list[int] = []
+        self._mirror_key_retry_after: dict[int, float] = {}
+        self._mirror_dropped_count = 0
         if sys.platform.startswith("win"):
             errors: list[str] = []
 
@@ -1285,6 +1288,10 @@ class Win32Backend:
         """Số input event đã nhân bản thành công (để UI hiển thị tiến độ)."""
         return int(self._mirror_stats_count)
 
+    def input_mirror_dropped(self) -> int:
+        """Số event bị drop vì hàng đợi đầy (chẩn đoán; 0 khi không có)."""
+        return int(getattr(self, "_mirror_dropped_count", 0) or 0)
+
     def input_mirror_error_text(self) -> str:
         """Lý do cài hook thất bại gần nhất (rỗng nếu không có)."""
         return str(self._mirror_error or "")
@@ -1322,6 +1329,9 @@ class Win32Backend:
         self._mirror_last_source = 0
         self._mirror_last_sweep = 0.0
         self._mirror_last_point = None
+        self._mirror_last_targets = []
+        self._mirror_key_retry_after = {}
+        self._mirror_dropped_count = 0
         self._mirror_queue = queue.Queue(maxsize=512)
         self._mirror_stop = threading.Event()
         ready = threading.Event()
@@ -1368,8 +1378,9 @@ class Win32Backend:
         def _enqueue(item) -> None:
             try:
                 events.put_nowait(item)
-            except Exception:  # noqa: S110 - queue full: drop copy, input unaffected
-                pass
+            except Exception:  # queue full: drop copy, input unaffected
+                self._mirror_dropped_count = int(
+                    getattr(self, "_mirror_dropped_count", 0) or 0) + 1
 
         buttons_down = [0]  # số nút chuột đang giữ (chỉ enqueue move khi kéo)
 
@@ -1491,10 +1502,14 @@ class Win32Backend:
         foreground = int(self._user32.GetForegroundWindow() or 0)
         if foreground in hwnds:
             self._mirror_last_source = foreground
-            return foreground, [h for h in hwnds if h != foreground], True
+            targets = [h for h in hwnds if h != foreground]
+            self._mirror_last_targets = list(targets)
+            return foreground, targets, True
         if self._mirror_last_source in hwnds:
             source = int(self._mirror_last_source)
-            return source, [h for h in hwnds if h != source], False
+            targets = [h for h in hwnds if h != source]
+            self._mirror_last_targets = list(targets)
+            return source, targets, False
         return None
 
     def _restore_mirror_source(self, source: int) -> None:
@@ -1716,6 +1731,9 @@ class Win32Backend:
         vk = int(vk)
         user32 = self._user32
         if key_up:
+            retry_after_map = getattr(self, "_mirror_key_retry_after", None)
+            if retry_after_map:
+                retry_after_map.pop(vk, None)
             held = self._mirror_held_keys.pop(vk, None)
             if held is None:
                 return  # thả phím chưa từng mirror (gõ ở app khác): bỏ qua
@@ -1726,14 +1744,26 @@ class Win32Backend:
                 return  # auto-repeat khi đang giữ: trạng thái đã mirror xong
             if not live:
                 return  # bấm ngoài cửa sổ tracked: không bao giờ mirror
+            retry_after_map = getattr(self, "_mirror_key_retry_after", None) or {}
+            if time.monotonic() < float(retry_after_map.get(vk, 0.0)):
+                return  # lần thử trước thất bại toàn bộ: chờ nhịp thử lại
             if not scan_code:
                 scan_code = int(user32.MapVirtualKeyW(vk, 0))
             extended = bool(flags & LLKHF_EXTENDED)
             self._mirror_held_keys[vk] = (int(scan_code), extended)
             edge_up = False
         if self._mirror_mode == "focus":
-            self._mirror_focus_keys(source, targets,
-                                    [(vk, int(scan_code), extended, edge_up)])
+            delivered = self._mirror_focus_keys(
+                source, targets, [(vk, int(scan_code), extended, edge_up)])
+            if not edge_up and delivered == 0:
+                # No target accepted the keydown (foreground-locked): do not
+                # mark it held, or every later repeat is swallowed and the key
+                # is lost for the whole hold. The next auto-repeat retries
+                # once this short window opens instead.
+                self._mirror_held_keys.pop(vk, None)
+                retry_after = getattr(self, "_mirror_key_retry_after", None)
+                if retry_after is not None:
+                    retry_after[vk] = time.monotonic() + 0.25
         else:
             self._mirror_stats_count += self._mirror_post_key(
                 targets, vk, int(scan_code), extended, edge_up, bool(system))
@@ -1814,7 +1844,13 @@ class Win32Backend:
             return
         resolved = self._mirror_resolve()
         if resolved is None:
-            return
+            # The provider may answer empty right now (a target is closing);
+            # still release into the last targets that accepted input so a
+            # held key cannot stick in a window that is still alive.
+            cached = [int(h) for h in getattr(self, "_mirror_last_targets", []) if h]
+            if not cached:
+                return
+            resolved = (int(getattr(self, "_mirror_last_source", 0) or 0), cached, False)
         source, targets, _live = resolved
         if held_keys:
             ups = [(vk, scan, extended, True)
@@ -2094,6 +2130,16 @@ class RobloxWindowManager:
     def input_mirror_stats(self) -> int:
         """Số input event mirror đã gửi thành công (0 nếu backend không hỗ trợ)."""
         getter = getattr(self.backend, "input_mirror_stats", None)
+        if getter is None:
+            return 0
+        try:
+            return int(getter())
+        except Exception:
+            return 0
+
+    def input_mirror_dropped(self) -> int:
+        """Số event mirror bị drop vì hàng đợi đầy (0 nếu không hỗ trợ)."""
+        getter = getattr(self.backend, "input_mirror_dropped", None)
         if getter is None:
             return 0
         try:

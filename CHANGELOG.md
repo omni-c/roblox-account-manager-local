@@ -2,8 +2,20 @@
 
 ## Publication boundary
 
-- **v1.2.0 is the current version.** v1.1.1 is the previous public release; v1.0.0–v1.1.0 are earlier public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.2.1 is the current version.** v1.2.0 is the previous public release; v1.0.0–v1.1.1 are earlier public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.2.1 — 2026-12-25
+
+### Fixed
+
+- **One bad network moment can no longer brand an account "Expired" — expiry now requires two independent authoritative rejections (the root fix for the "turn VPN off → Session expired" report).** Previously a single identity-endpoint 401 on the stored cookie, inside a single check/launch/maintenance chain lasting seconds, persisted `status="expired"` immediately. When the exit IP changes mid-flight (VPN toggled), every probe in that window can 401 while the session is actually fine — and the other accounts checked the same minute stay Valid, which is exactly the reported symptom. Results now flow through a two-strike gate: the first authoritative rejection of the exact stored cookie is recorded as a strike in the DPAPI cookie metadata (bound to the credential fingerprint, so rotation resets it), the account keeps its last-known status and shows "Valid · rechecking", and a background recheck re-probes it in a fresh window at least 2 minutes later. Only a repeat rejection confirms expiry; any validated probe (check, maintenance, or a successful launch) clears the strikes. The gate sits on all four persistence paths — manual check, maintenance results, manual renewal, and launch results — and launch-time maintenance likewise proceeds on a first strike instead of aborting as `relogin_required`.
+- **Launches retry the ticket when identity still validates.** If the ticket request is rejected but the identity probe confirms the session is alive (the exit-IP-just-changed pattern), the launch now retries the ticket twice with spacing (2 s, then 5 s) instead of failing outright or refreshing from that state; refresh is only attempted after identity itself rejects. A confirmed rejection still stops the launch exactly as before.
+- **Avatars render at readable sizes with download backoff.** Account rows now show a true 48px image (the label no longer squeezes it into a text-sized cell) and the details panel a dedicated 132px image instead of the shared 64px thumbnail; loading also retries opportunistically on row refreshes, with a 2–5 minute backoff after failures instead of re-downloading on every refresh or never again after one failure.
+
+### Changed
+
+- **Input link self-healing:** a keydown that no target window accepted (foreground-locked) is no longer marked as held — the next auto-repeat retries delivery after a 250 ms window instead of the key being lost for the whole hold; stopping the mirror flushes held keys/buttons into the last known targets even if the window provider answers empty at that moment; and events dropped because the 512-deep mirror queue was full are now counted and shown in the Windows-page status line (`· N dropped`) instead of vanishing silently. Held-state edge delivery, repeat suppression, cursor/focus restore, and the "including your own clicks" behavior are unchanged.
 
 ## v1.2.0 — 2026-12-25
 

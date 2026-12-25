@@ -35,6 +35,14 @@ MAINTENANCE_EXPIRY_SKEW = timedelta(minutes=5)
 METADATA_VERSION = 1
 _METADATA_FIELDS = ("maintained_at", "expires_at", "retry_after")
 
+# An authoritative identity rejection is only treated as proof of expiry when
+# it repeats in an independent probe at least this long after the first one.
+# A single 401 inside one network window (e.g. the user just toggled a VPN off
+# and the exit IP changed mid-check) is recorded as a "strike" and rechecked
+# automatically instead of marking the account expired.
+EXPIRY_PROBE_MIN_INTERVAL = timedelta(minutes=2)
+EXPIRY_PROBES_REQUIRED = 2
+
 
 @dataclass
 class MaintenanceResult:
@@ -82,18 +90,61 @@ def _same_cookie(left: str | None, right: str | None) -> bool:
         return False
 
 
+def _read_raw_payload(crypto, account: dict) -> dict:
+    """Decrypt the stored metadata payload without fingerprint filtering."""
+    try:
+        stored = account.get("cookie_meta_enc", "")
+        if not stored:
+            return {}
+        payload = json.loads(crypto.decrypt(stored))
+        if not isinstance(payload, dict) or payload.get("version") != METADATA_VERSION:
+            return {}
+        return payload
+    except Exception:
+        return {}
+
+
+def _validated_expiry_evidence(payload: dict) -> tuple[int, str]:
+    strikes = payload.get("expiry_strikes")
+    if not isinstance(strikes, int) or isinstance(strikes, bool) or not (0 < strikes <= 99):
+        return 0, ""
+    first_seen = payload.get("expiry_first_seen")
+    if not isinstance(first_seen, str) or _parse_time(first_seen) is None:
+        return 0, ""
+    return strikes, first_seen
+
+
 def write_cookie_metadata(crypto, account: dict, cookie: str, *, maintained_at: str = "",
-                          expires_at: str = "", retry_after: str = "") -> None:
+                          expires_at: str = "", retry_after: str = "",
+                          expiry_strikes: int = -1, expiry_first_seen: str = "") -> None:
     """Encrypt schedule metadata and bind it to the exact cookie fingerprint.
 
     The fingerprint is inside the DPAPI payload as well; accounts.json contains
     neither the cookie nor a plaintext credential-derived identifier.
+
+    ``expiry_strikes=-1`` (the default for routine schedule writes) preserves
+    any expiry evidence already bound to this exact credential; ``0`` clears
+    it and a positive value replaces it.
     """
     payload = {"version": METADATA_VERSION, "cookie_sha256": _fingerprint(cookie)}
     for field, value in (("maintained_at", maintained_at), ("expires_at", expires_at),
                          ("retry_after", retry_after)):
         if value and _parse_time(value) is not None:
             payload[field] = value
+    if expiry_strikes > 0:
+        payload["expiry_strikes"] = int(expiry_strikes)
+        if _parse_time(expiry_first_seen) is not None:
+            payload["expiry_first_seen"] = expiry_first_seen
+    elif expiry_strikes < 0:
+        old = _read_raw_payload(crypto, account)
+        old_fingerprint = old.get("cookie_sha256")
+        if isinstance(old_fingerprint, str) and hmac.compare_digest(
+            old_fingerprint, payload["cookie_sha256"],
+        ):
+            strikes, first_seen = _validated_expiry_evidence(old)
+            if strikes:
+                payload["expiry_strikes"] = strikes
+                payload["expiry_first_seen"] = first_seen
     encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     account["cookie_meta_enc"] = crypto.encrypt(encoded)
 
@@ -112,11 +163,16 @@ def read_cookie_metadata(crypto, account: dict, cookie: str) -> dict:
             fingerprint, _fingerprint(cookie),
         ):
             return {}
-        return {
+        result = {
             field: payload[field]
             for field in _METADATA_FIELDS
             if isinstance(payload.get(field), str) and payload[field]
         }
+        strikes, first_seen = _validated_expiry_evidence(payload)
+        if strikes:
+            result["expiry_strikes"] = strikes
+            result["expiry_first_seen"] = first_seen
+        return result
     except Exception:
         return {}
 
@@ -175,6 +231,95 @@ def maintenance_due(account: dict, cookie: str, now: datetime | None = None,
     # cohort maintained together does not become due together again.
     offset = timedelta(seconds=_account_spread_seconds(account, 1800))
     return maintained_at + MAINTENANCE_INTERVAL + offset <= moment
+
+
+def expiry_probe_state(crypto, account: dict, cookie: str) -> tuple[int, datetime | None]:
+    """Return (strikes, first_seen) expiry evidence bound to this exact cookie."""
+    if crypto is None:
+        return 0, None
+    metadata = read_cookie_metadata(crypto, account, cookie)
+    strikes = metadata.get("expiry_strikes") or 0
+    return int(strikes), _parse_time(metadata.get("expiry_first_seen"))
+
+
+def expiry_recheck_due(crypto, account: dict, cookie: str,
+                       now: datetime | None = None) -> bool:
+    """Whether a suspect account is due for its independent confirmation probe.
+
+    The caller is responsible for skipping accounts already confirmed expired
+    or busy with another operation.
+    """
+    strikes, first_seen = expiry_probe_state(crypto, account, cookie)
+    if strikes < 1 or first_seen is None:
+        return False
+    moment = _utc(now or datetime.now(UTC))
+    return moment - first_seen >= EXPIRY_PROBE_MIN_INTERVAL
+
+
+def _write_metadata_preserving_schedule(crypto, account: dict, cookie: str,
+                                        metadata: dict, **overrides) -> None:
+    write_cookie_metadata(
+        crypto, account, cookie,
+        maintained_at=overrides.get("maintained_at", metadata.get("maintained_at", "")),
+        expires_at=overrides.get("expires_at", metadata.get("expires_at", "")),
+        retry_after=overrides.get("retry_after", metadata.get("retry_after", "")),
+        expiry_strikes=overrides.get("expiry_strikes", -1),
+        expiry_first_seen=overrides.get("expiry_first_seen", ""),
+    )
+
+
+def record_expiry_probe(crypto, account: dict, cookie: str, rejected: bool,
+                        now: datetime | None = None) -> str:
+    """Gate an authoritative identity rejection behind an independent repeat.
+
+    ``rejected=True`` means the identity endpoint authoritatively rejected
+    *this exact cookie* (see ``validation_rejects_cookie``). One such probe is
+    never enough to call the account expired: transient 401s (IP changed
+    mid-check, proxy failover, server-side propagation lag) are common, and a
+    false "expired" persisted from a single bad moment is exactly the bug
+    users report after toggling a VPN. Returns:
+
+    - ``"confirmed"``: this rejection repeats an earlier strike from at least
+      ``EXPIRY_PROBE_MIN_INTERVAL`` ago — expiry may be persisted now.
+    - ``"suspect"``: first strike (or a repeat inside the same window, which
+      does not count twice and does not extend the window). Keep the last
+      known status; ``expiry_recheck_due`` will schedule an automatic recheck.
+    - ``"cleared"``: a probe validated the cookie; strikes were wiped.
+
+    Evidence is stored inside the DPAPI cookie metadata, so it is bound to the
+    exact credential fingerprint: rotating or replacing the cookie resets it.
+    Without a usable crypto/cookie the legacy single-probe verdict is kept
+    (``"confirmed"`` for a rejection) so callers never lose the expired path.
+    """
+    moment = _utc(now or datetime.now(UTC))
+    fallback = "confirmed" if rejected else "cleared"
+    if crypto is None:
+        return fallback
+    try:
+        normalize_cookie(cookie)
+    except CookieError:
+        return fallback
+    try:
+        metadata = read_cookie_metadata(crypto, account, cookie)
+        strikes = int(metadata.get("expiry_strikes") or 0)
+        first_seen = _parse_time(metadata.get("expiry_first_seen"))
+        if not rejected:
+            if strikes or first_seen:
+                _write_metadata_preserving_schedule(
+                    crypto, account, cookie, metadata, expiry_strikes=0,
+                )
+            return "cleared"
+        if strikes >= 1 and first_seen is not None:
+            if moment - first_seen >= EXPIRY_PROBE_MIN_INTERVAL:
+                return "confirmed"
+            return "suspect"
+        _write_metadata_preserving_schedule(
+            crypto, account, cookie, metadata,
+            expiry_strikes=1, expiry_first_seen=_iso(moment),
+        )
+        return "suspect"
+    except Exception:
+        return fallback
 
 
 def _retry_delay_for(result: MaintenanceResult) -> timedelta:

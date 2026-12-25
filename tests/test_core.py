@@ -1052,6 +1052,10 @@ class FakeLaunchAPI:
         self.ticket_calls = []
         self.refresh_calls = []
         self.events = []
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
 
     @staticmethod
     def _value(mapping, cookie, default):
@@ -1110,7 +1114,7 @@ class LaunchWorkflowTests(unittest.TestCase):
         self.assertEqual(launcher.calls[0][0], "ticket")
         self.assertFalse(result.cookie_validated)
 
-    def test_ticket_401_with_valid_identity_probe_does_not_refresh_or_expire(self):
+    def test_ticket_401_with_valid_identity_probe_retries_then_fails_without_refresh(self):
         api = FakeLaunchAPI(
             validation={COOKIE_OLD: ValidationResult("valid", 200, USER)},
             ticket={COOKIE_OLD: ApiResult(False, status=401, error="ticket rejected", auth_rejected=True)},
@@ -1120,11 +1124,32 @@ class LaunchWorkflowTests(unittest.TestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error_code, "ticket_failed")
         self.assertFalse(result.auth_error)
-        self.assertEqual(api.validate_calls, [COOKIE_OLD])
+        # Initial attempt + two spaced retries, each re-confirmed against the
+        # identity endpoint; never a refresh, never an expiry verdict.
+        self.assertEqual(api.ticket_calls, [COOKIE_OLD, COOKIE_OLD, COOKIE_OLD])
+        self.assertEqual(api.validate_calls, [COOKIE_OLD, COOKIE_OLD, COOKIE_OLD])
+        self.assertEqual(api.sleeps, [2.0, 5.0])
         self.assertEqual(api.refresh_calls, [])
         self.assertEqual(launcher.calls, [])
         self.assertTrue(result.cookie_validated)
         self.assertEqual(result.user, USER)
+
+    def test_ticket_retry_succeeds_after_transient_rejection(self):
+        api = FakeLaunchAPI(
+            validation={COOKIE_OLD: ValidationResult("valid", 200, USER)},
+            ticket={COOKIE_OLD: [
+                ApiResult(False, status=401, error="ticket rejected", auth_rejected=True),
+                ApiResult(True, "ticket", 200),
+            ]},
+        )
+        launcher = FakeLauncher()
+        result = perform_launch(request(), api, launcher, auto_refresh="always")
+        self.assertTrue(result.ok, result.error)
+        self.assertFalse(result.auth_error)
+        self.assertEqual(api.ticket_calls, [COOKIE_OLD, COOKIE_OLD])
+        self.assertEqual(api.refresh_calls, [])
+        self.assertEqual(api.sleeps, [2.0])
+        self.assertEqual(launcher.calls[0][0], "ticket")
 
     def test_ticket_401_with_unknown_identity_probe_is_inconclusive(self):
         api = FakeLaunchAPI(

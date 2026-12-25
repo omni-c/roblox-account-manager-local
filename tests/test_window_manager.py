@@ -698,6 +698,9 @@ def _make_mirror_backend(mode: str, refresh_ms: int = 0) -> Win32Backend:
     backend._mirror_last_source = 0
     backend._mirror_last_sweep = 0.0
     backend._mirror_last_point = None
+    backend._mirror_last_targets = []
+    backend._mirror_key_retry_after = {}
+    backend._mirror_dropped_count = 0
     backend.sent_inputs = []
     backend.sent_batches = []
 
@@ -915,6 +918,46 @@ class InputMirrorTests(unittest.TestCase):
         self.assertTrue(all(batch[0].u.ki.dwFlags & KEYEVENTF_KEYUP
                             for batch in backend.sent_batches[2:]))
         self.assertEqual(backend.input_mirror_held(), ())
+
+    def test_failed_keydown_is_retried_by_repeat_after_window(self):
+        backend = _make_mirror_backend("focus")
+        attempts = []
+        backend.force_foreground = lambda hwnd: attempts.append(hwnd) or False
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))  # W down
+        # Both targets refused foreground: nothing delivered, key NOT held.
+        self.assertEqual(attempts, [222, 333])
+        self.assertEqual(backend.sent_batches, [])
+        self.assertEqual(backend.input_mirror_held(), ())
+        # Immediate auto-repeat is rate-limited by the retry window: no retry yet.
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        self.assertEqual(attempts, [222, 333])
+        # Window opens and targets accept foreground again: repeat delivers.
+        backend._mirror_key_retry_after[0x57] = 0.0
+        del backend.force_foreground
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))
+        self.assertEqual(len(backend.sent_batches), 2)
+        self.assertEqual(backend.input_mirror_held(), (0x57,))
+
+    def test_flush_uses_last_targets_when_provider_goes_empty(self):
+        backend = _make_mirror_backend("focus")
+        backend._dispatch_mirror_event(("key", 0x57, 0, 0, False, False))  # W held
+        self.assertEqual(backend.input_mirror_held(), (0x57,))
+        backend._mirror_provider = lambda: ()
+        backend.sent_batches.clear()
+        backend._mirror_flush_held()
+        # Keyup still reaches the last targets that accepted input.
+        self.assertEqual(len(backend.sent_batches), 2)
+        self.assertTrue(all(batch[0].u.ki.dwFlags & KEYEVENTF_KEYUP
+                            for batch in backend.sent_batches))
+        self.assertEqual(backend.input_mirror_held(), ())
+
+    def test_mirror_dropped_defaults_to_zero(self):
+        backend = _make_mirror_backend("focus")
+        self.assertEqual(backend.input_mirror_dropped(), 0)
+        backend._mirror_dropped_count = 3
+        self.assertEqual(backend.input_mirror_dropped(), 3)
+        manager = RobloxWindowManager(backend=FakeBackend())
+        self.assertEqual(manager.input_mirror_dropped(), 0)
 
     def test_flush_held_releases_all_held_keys(self):
         backend = _make_mirror_backend("focus")

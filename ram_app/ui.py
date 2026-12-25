@@ -83,8 +83,11 @@ from .network_route import (
 from .session_maintenance import (
     MaintenanceResult,
     clear_cookie_metadata,
+    expiry_probe_state,
+    expiry_recheck_due,
     maintain_session,
     maintenance_due,
+    record_expiry_probe,
     write_maintenance_result_metadata,
 )
 from .theme import THEMES, ThemeManager
@@ -205,7 +208,13 @@ class App(tk.Tk):
         self.busy_stages: dict[str, str] = {}
         self.launch_ids: set[str] = set()
         self.avatar_images = {}
+        self.avatar_images_big = {}
         self.avatar_loading = set()
+        self.avatar_retry_after: dict[str, float] = {}
+        # Accounts with one unconfirmed expiry strike (display cache only; the
+        # authoritative evidence lives in DPAPI cookie metadata).
+        self.expiry_suspects: set[str] = set()
+        self.expiry_thread = None
         self.logs: list[tuple[str, str, str]] = []
         self.current_page = "accounts"
         self.toast_win = None
@@ -295,6 +304,8 @@ class App(tk.Tk):
                 "warning",
             )
             self.after(1500, self.maintain_sessions)
+        # Suspect sessions left over from a previous run get their probe.
+        self.after(5000, self._queue_expiry_rechecks)
 
     # ------------------------------------------------------------------
     # Main-thread event queue và error boundary
@@ -1075,11 +1086,13 @@ class App(tk.Tk):
                 return
             linked = len(self._mirror_hwnds())
             events = self.window_manager.input_mirror_stats()
+            dropped = self.window_manager.input_mirror_dropped()
             held_text = self._mirror_held_text()
             suffix = f" · holding {held_text}" if held_text else ""
+            dropped_suffix = f" · {dropped} dropped" if dropped else ""
             label.configure(
                 text=f"Input mirror: ON ({self._input_mirror_mode()}) — "
-                     f"{linked} window(s) linked · {events} event(s) mirrored{suffix}")
+                     f"{linked} window(s) linked · {events} event(s) mirrored{dropped_suffix}{suffix}")
         except Exception:  # noqa: S110 - status label is best-effort diagnostics
             pass
 
@@ -2023,6 +2036,7 @@ class App(tk.Tk):
     # Account list, selection, details và avatar
     # ------------------------------------------------------------------
     def rebuild_account_rows(self) -> None:
+        self._refresh_expiry_suspects()
         for child in self.list_scroll.interior.winfo_children():
             child.destroy()
         self.rows = {}
@@ -2056,6 +2070,7 @@ class App(tk.Tk):
         for account_id, row in self.rows.items():
             account = self._find_account(account_id)
             if account:
+                self.load_avatar(account)
                 row.update(account)
         if self.search_var.get():
             self.apply_filter()
@@ -2153,6 +2168,7 @@ class App(tk.Tk):
         user_id = user.get("id") if user else None
         if account.get("user_id") != user_id:
             self.avatar_images.pop(account["id"], None)
+            self.avatar_images_big.pop(account["id"], None)
         account["user_id"] = user_id
         account["username"] = str(user.get("name") or "") if user else ""
         account["display_name"] = str(
@@ -2184,11 +2200,16 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
         account = self._find_account(self.focused_id) if self.focused_id else None
-        photo = self.avatar_photo(account) if account else None
-        account_signature = None if not account else tuple(account.get(key) for key in (
-            "alias", "label", "display_name", "username", "user_id", "description",
-            "status", "last_error", "last_check", "last_launch",
-        ))
+        photo = self.avatar_photo_big(account) if account else None
+        if photo is None and account:
+            photo = self.avatar_photo(account)
+        account_signature = None if not account else (
+            tuple(account.get(key) for key in (
+                "alias", "label", "display_name", "username", "user_id", "description",
+                "status", "last_error", "last_check", "last_launch",
+            ))
+            + (account["id"] in self.expiry_suspects,)
+        )
         signature = (
             self.theme.name, self.translator.language, self.focused_id,
             self.busy_stages.get(self.focused_id),
@@ -2225,7 +2246,8 @@ class App(tk.Tk):
             return
         avatar = tk.Label(container, text="" if photo else AccountRow._initials(account),
                           image=photo or "", bg=c["panel_alt"], fg=c["accent"],
-                          font=("Segoe UI", 16, "bold"), width=5, height=2)
+                          font=("Segoe UI", 16, "bold"),
+                          **({} if photo else {"width": 5, "height": 2}))
         avatar._ram_i18n_skip = True
         avatar.pack(anchor="w")
         self.load_avatar(account)
@@ -2247,7 +2269,9 @@ class App(tk.Tk):
         if account["id"] in self.busy_stages:
             status.set(self.busy_stages[account["id"]].title(), c["accent"])
         elif account.get("status") == "valid":
-            if account.get("last_error"):
+            if account["id"] in self.expiry_suspects:
+                status.set("Valid · rechecking", c["amber"])
+            elif account.get("last_error"):
                 status.set("Valid · last known", c["amber"])
             else:
                 status.set("Valid session", c["green"])
@@ -2271,6 +2295,14 @@ class App(tk.Tk):
             )
             error_label._ram_i18n_skip = True
             error_label.pack(anchor="w", pady=(6, 0))
+        if account["id"] in self.expiry_suspects and account.get("status") != "expired":
+            tk.Label(
+                container,
+                text=self.tr("Not confirmed expired — rechecking automatically. "
+                             "A network/IP change can cause a temporary 401."),
+                bg=c["panel"], fg=c["amber"], font=("Segoe UI", 8),
+                wraplength=210, justify="left",
+            ).pack(anchor="w", pady=(3, 0))
         tk.Frame(container, bg=c["border"], height=1).pack(fill="x", pady=8)
         tk.Label(container, text="Alias", bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
         alias_value, description_value = draft if draft is not None else (
@@ -2328,10 +2360,16 @@ class App(tk.Tk):
     def avatar_photo(self, account: dict):
         return self.avatar_images.get(account["id"])
 
+    def avatar_photo_big(self, account: dict):
+        return self.avatar_images_big.get(account["id"])
+
     def load_avatar(self, account: dict) -> None:
         uid = account.get("user_id")
         account_id = account["id"]
         if not uid or not HAS_PIL or account_id in self.avatar_images or account_id in self.avatar_loading:
+            return
+        retry_after = self.avatar_retry_after.get(account_id)
+        if retry_after is not None and time.monotonic() < retry_after:
             return
         cache = self.avatar_dir / f"{int(uid)}.png"
         if cache.exists():
@@ -2350,6 +2388,10 @@ class App(tk.Tk):
 
     def _on_avatar_ready(self, account_id: str, cache: Path) -> None:
         self.avatar_loading.discard(account_id)
+        if not cache.exists():
+            # Download failed (offline, CDN blocked, avatar still pending):
+            # back off instead of retrying on every row refresh.
+            self.avatar_retry_after[account_id] = time.monotonic() + 120
         self._read_avatar(account_id, cache)
         row = self.rows.get(account_id)
         account = self._find_account(account_id)
@@ -2363,14 +2405,20 @@ class App(tk.Tk):
             return
         try:
             with Image.open(cache) as image:
-                image = image.convert("RGBA")
-                image.thumbnail((64, 64), Image.Resampling.LANCZOS)
-                self.avatar_images[account_id] = ImageTk.PhotoImage(image)
+                base = image.convert("RGBA")
+                row_image = base.copy()
+                row_image.thumbnail((48, 48), Image.Resampling.LANCZOS)
+                big_image = base.copy()
+                big_image.thumbnail((132, 132), Image.Resampling.LANCZOS)
+                self.avatar_images[account_id] = ImageTk.PhotoImage(row_image)
+                self.avatar_images_big[account_id] = ImageTk.PhotoImage(big_image)
+            self.avatar_retry_after.pop(account_id, None)
         except Exception:
             try:
                 cache.unlink()
             except OSError:
                 pass
+            self.avatar_retry_after[account_id] = time.monotonic() + 300
 
     # ------------------------------------------------------------------
     # Storage và account actions (chỉ gọi trên Tk main thread)
@@ -2614,6 +2662,26 @@ class App(tk.Tk):
             self.busy_stages.pop(account_id, None)
         self.update_account_rows()
 
+    # Exact wording appended to last_error when the first expiry strike lands.
+    _EXPIRY_SUSPECT_SUFFIX = (
+        "; not confirmed expired yet — a network/IP change can cause a temporary "
+        "401, so automatic recheck is scheduled and the last-known status is kept"
+    )
+
+    def _apply_expiry_gate(self, account: dict, cookie: str, rejected: bool) -> str:
+        """Record expiry evidence for one probe and sync the display cache.
+
+        Returns ``record_expiry_probe``'s verdict. Only ``"confirmed"`` may
+        persist status ``"expired"``; ``"suspect"`` keeps the last-known
+        status and schedules an automatic independent recheck.
+        """
+        verdict = record_expiry_probe(self.crypto, account, cookie, rejected)
+        if verdict == "suspect":
+            self.expiry_suspects.add(account["id"])
+        else:
+            self.expiry_suspects.discard(account["id"])
+        return verdict
+
     def _on_check_result(self, account_id: str, name: str, result: ValidationResult,
                          generation: int | None = None) -> None:
         if generation is not None and generation != self.check_generation:
@@ -2662,19 +2730,36 @@ class App(tk.Tk):
         account["last_check"] = utc_now_iso()
         if unsaved_rotation:
             self._set_identity_metadata(account, None)
+        stored_cookie = effective_cookie if save_replacement else original_cookie
         if validated:
             account["status"] = "valid"
             account["last_error"] = ""
             if result.user:
                 self._set_identity_metadata(account, result.user)
+            if stored_cookie:
+                self._apply_expiry_gate(account, stored_cookie, False)
             self.log(f"{name}: cookie valid")
         elif confirmed_expired:
-            account["status"] = "expired"
+            verdict = (
+                self._apply_expiry_gate(account, original_cookie, True)
+                if original_cookie else "confirmed"
+            )
             error = redact_text(result.error or "Reauthentication required", 500)
             if unsaved_rotation:
                 error = redact_text(error + "; rejected replacement was not saved", 500)
-            account["last_error"] = error
-            self.log(f"{name}: stored cookie received authoritative rejection/invalidation", "warning")
+            if verdict == "confirmed":
+                account["status"] = "expired"
+                account["last_error"] = error
+                self.log(f"{name}: stored cookie received authoritative rejection/invalidation", "warning")
+            else:
+                # One 401 in one network window is never enough: keep the
+                # last-known status and let the scheduled recheck decide.
+                account["last_error"] = redact_text(error + self._EXPIRY_SUSPECT_SUFFIX, 500)
+                self.log(
+                    f"{name}: identity endpoint rejected the stored cookie once; "
+                    "not marked expired without an independent repeat",
+                    "warning",
+                )
         elif unsaved_rotation:
             account["status"] = "unknown"
             detail = result.error or (
@@ -2713,6 +2798,9 @@ class App(tk.Tk):
     def _maintenance_timer(self) -> None:
         if self._closing:
             return
+        # Suspect sessions always get their independent confirmation probe,
+        # regardless of the (opt-in) rotation-maintenance setting.
+        self._queue_expiry_rechecks()
         if self.settings.get("session_maintenance", False) and self.accounts:
             self.maintain_sessions(silent=True)
         if not self._closing:
@@ -2796,6 +2884,72 @@ class App(tk.Tk):
         self.maintenance_thread = None
         self.update_account_rows()
 
+    def _refresh_expiry_suspects(self) -> None:
+        """Rebuild the display-only suspect set from DPAPI expiry evidence."""
+        suspects = set()
+        for account in self.accounts:
+            if account.get("status") == "expired":
+                continue
+            try:
+                cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+            except (SecurityError, CookieError):
+                continue
+            if expiry_probe_state(self.crypto, account, cookie)[0] >= 1:
+                suspects.add(account["id"])
+        self.expiry_suspects = suspects
+
+    def _queue_expiry_rechecks(self) -> None:
+        """Probe suspect accounts whose confirmation window has elapsed.
+
+        A suspect is an account with one authoritative identity rejection on
+        record. The recheck is a plain validation (no refresh) run
+        sequentially in a worker; its result flows through
+        ``_on_check_result`` so the two-strike gate decides the outcome:
+        a repeat rejection after the interval confirms expiry, a valid
+        result clears the strike, and a network failure keeps it for the
+        next timer cycle.
+        """
+        if self._closing:
+            return
+        if self.expiry_thread is not None and self.expiry_thread.is_alive():
+            return
+        snapshots = []
+        for account in list(self.accounts):
+            if account.get("status") == "expired" or account["id"] in self.busy_stages:
+                continue
+            try:
+                cookie = normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", "")))
+            except (SecurityError, CookieError):
+                continue
+            if not expiry_recheck_due(self.crypto, account, cookie):
+                continue
+            snapshots.append((account["id"], account_display_name(account), cookie))
+        if not snapshots:
+            return
+        self.expiry_thread = threading.Thread(
+            target=self._expiry_recheck_worker, args=(snapshots,), daemon=True,
+            name="roblox-expiry-recheck",
+        )
+        self.expiry_thread.start()
+
+    def _expiry_recheck_worker(self, snapshots: list) -> None:
+        try:
+            for account_id, name, cookie in snapshots:
+                if self._closing:
+                    break
+                try:
+                    with self.network_lock:
+                        result = validate_latest_cookie(self.api, cookie)
+                except Exception as exc:
+                    result = ValidationResult("unknown", error=safe_exception(exc))
+                self.post_event(self._on_check_result, account_id, name, result, None)
+                time.sleep(random.uniform(1.0, 3.0))
+        finally:
+            self.post_event(self._on_expiry_recheck_done)
+
+    def _on_expiry_recheck_done(self) -> None:
+        self.expiry_thread = None
+
     def _apply_maintenance_result(self, account_id: str, name: str,
                                   result: MaintenanceResult, finish_busy: bool) -> dict:
         """Apply one worker result on the Tk thread and return launch guidance."""
@@ -2828,7 +2982,8 @@ class App(tk.Tk):
 
         cookie_changed = self._cookie_changed(account, candidate)
         is_valid = bool(result.status == "valid" and result.validated and result.user)
-        confirmed_expired = bool(result.status == "expired" and result.auth_error)
+        auth_rejected = bool(result.status == "expired" and result.auth_error)
+        expiry_verdict = None
         save_replacement = bool(result.cookie and cookie_changed and is_valid)
         unsaved_rotation = bool(cookie_changed and not save_replacement)
         stored_cookie = candidate if save_replacement else original
@@ -2867,9 +3022,19 @@ class App(tk.Tk):
             account["status"] = "valid"
             account["last_error"] = redact_text(result.error, 500)
             self._set_identity_metadata(account, result.user)
-        elif confirmed_expired:
-            account["status"] = "expired"
-            account["last_error"] = redact_text(result.error or "Reauthentication required", 500)
+            if stored_cookie:
+                expiry_verdict = self._apply_expiry_gate(account, stored_cookie, False)
+        elif auth_rejected:
+            expiry_verdict = self._apply_expiry_gate(account, stored_cookie, True)
+            error = result.error or "Reauthentication required"
+            if unsaved_rotation:
+                error += "; rejected replacement was not saved"
+            if expiry_verdict == "confirmed":
+                account["status"] = "expired"
+                account["last_error"] = redact_text(error, 500)
+            else:
+                # Suspect only: keep last-known status; the recheck decides.
+                account["last_error"] = redact_text(error + self._EXPIRY_SUSPECT_SUFFIX, 500)
         else:
             error = result.error or "Session maintenance is inconclusive"
             if unsaved_rotation:
@@ -2888,6 +3053,7 @@ class App(tk.Tk):
                 "error": "Could not save session maintenance", "http_status": result.http_status,
             }
 
+        confirmed_expired = bool(auth_rejected and expiry_verdict == "confirmed")
         outcome_status = "valid" if is_valid else "expired" if confirmed_expired else "unknown"
         if is_valid and result.maintained:
             self.log(f"{name}: rotation maintenance complete; validated cookie saved")
@@ -2895,6 +3061,12 @@ class App(tk.Tk):
             self.log(f"{name}: session valid; rotation maintenance unconfirmed", "warning")
         elif confirmed_expired:
             self.log(f"{name}: identity endpoint confirmed reauthentication is required", "warning")
+        elif expiry_verdict == "suspect":
+            self.log(
+                f"{name}: identity endpoint rejected the stored cookie once; "
+                "not marked expired without an independent repeat",
+                "warning",
+            )
         else:
             self.log(f"{name}: maintenance inconclusive: {account['last_error']}", "warning")
         self.update_account_rows()
@@ -2904,6 +3076,7 @@ class App(tk.Tk):
             "validated": is_valid,
             "maintained": bool(result.maintained and is_valid and not unsaved_rotation),
             "auth_error": confirmed_expired,
+            "expiry_suspect": expiry_verdict == "suspect",
             "error": account["last_error"],
             "http_status": result.http_status,
         }
@@ -3023,6 +3196,9 @@ class App(tk.Tk):
             account["last_error"] = ""
             if validation.user:
                 self._set_identity_metadata(account, validation.user)
+            stored_cookie = effective_cookie if save_replacement else original_cookie
+            if stored_cookie:
+                self._apply_expiry_gate(account, stored_cookie, False)
         else:
             error = ((validation.error if validation else "") or
                      (refreshed.error if refreshed else "") or "Refresh failed")
@@ -3030,9 +3206,16 @@ class App(tk.Tk):
                 error = "Cookie rotated; the replacement still needs validation."
             if unsaved_rotation:
                 error += "; replacement cookie was not saved because it was not validated"
+            expiry_verdict = None
+            if confirmed_expired and original_cookie:
+                expiry_verdict = self._apply_expiry_gate(account, original_cookie, True)
+                if expiry_verdict != "confirmed":
+                    error += self._EXPIRY_SUSPECT_SUFFIX
             account["last_error"] = redact_text(error, 500)
-            if confirmed_expired:
+            if confirmed_expired and expiry_verdict == "confirmed":
                 account["status"] = "expired"
+            elif confirmed_expired:
+                pass  # suspect: keep last-known status; recheck decides
             elif cookie_changed:
                 account["status"] = "unknown"
             # No replacement + network/inconclusive response preserves last-known
@@ -3416,7 +3599,17 @@ class App(tk.Tk):
             if unsaved_rotation:
                 error += "; rotated cookie was not saved because it was not validated"
             account["last_error"] = redact_text(error, 500)
-            if confirmed_expired:
+            if confirmed_expired and original_cookie:
+                verdict = self._apply_expiry_gate(account, original_cookie, True)
+                if verdict == "confirmed":
+                    account["status"] = "expired"
+                else:
+                    # Suspect only: a launch-chain 401 in one network window
+                    # must not persist "expired" on its own.
+                    account["last_error"] = redact_text(
+                        account["last_error"] + self._EXPIRY_SUSPECT_SUFFIX, 500,
+                    )
+            elif confirmed_expired:
                 account["status"] = "expired"
             elif result.cookie_validated and result.user and not unsaved_rotation:
                 account["status"] = "valid"
@@ -3429,6 +3622,12 @@ class App(tk.Tk):
             self.toast(redact_text(account["last_error"], 240), "error")
             if result.error_code == "multi_instance_blocked":
                 self.update_multi_status()
+        if (result.ok or (result.cookie_validated and result.user)) and not cookie_error:
+            # A successful ticket (or a validated identity) proves the stored
+            # session is alive right now — wipe any earlier expiry strike.
+            stored_cookie = result.cookie_update if save_replacement else original_cookie
+            if stored_cookie:
+                self._apply_expiry_gate(account, stored_cookie, False)
         if not self._save_accounts():
             self.accounts = snapshot
             self.rebuild_account_rows()

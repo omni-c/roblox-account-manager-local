@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -2565,6 +2565,25 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
     ticket_result, confirmation = request_ticket()
     if confirmation is not None and confirmation.status == "unknown":
         return confirmation_failure(ticket_result, confirmation)
+
+    # Ticket rejected while the identity probe still validates the session:
+    # the classic transient pattern (exit IP just changed — VPN toggled — or a
+    # proxy failed over mid-launch). The session is alive, so retry the ticket
+    # with spacing instead of failing or refreshing from this state.
+    ticket_retries = 0
+    ticket_sleep = getattr(api, "sleep", None) or time.sleep
+    while (not ticket_result.ok and confirmation is not None and confirmation.ok
+           and not auth_error and ticket_retries < 2):
+        ticket_retries += 1
+        ticket_sleep(2.0 if ticket_retries == 1 else 5.0)
+        report(
+            "ticket",
+            f"{request.account_name}: identity probe still validates the session; "
+            "retrying the ticket request...",
+        )
+        ticket_result, confirmation = request_ticket()
+        if confirmation is not None and confirmation.status == "unknown":
+            return confirmation_failure(ticket_result, confirmation)
 
     if (auth_error and not refreshed
             and not getattr(ticket_result, "cookie_invalidated", False)):

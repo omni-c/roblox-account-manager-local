@@ -360,6 +360,75 @@ class RotationMaintenanceTests(unittest.TestCase):
                 f"http_status={status}",
             )
 
+    def test_expiry_gate_requires_independent_repeat_after_interval(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        # First authoritative rejection: suspect only, never expiry proof.
+        verdict = maintenance.record_expiry_probe(crypto, account, COOKIE_OLD, True, now=NOW)
+        self.assertEqual(verdict, "suspect")
+        strikes, first_seen = maintenance.expiry_probe_state(crypto, account, COOKIE_OLD)
+        self.assertEqual(strikes, 1)
+        self.assertIsNotNone(first_seen)
+        # A repeat inside the same window neither counts twice nor moves it.
+        verdict = maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True, now=NOW + timedelta(seconds=30))
+        self.assertEqual(verdict, "suspect")
+        _, first_seen_after = maintenance.expiry_probe_state(crypto, account, COOKIE_OLD)
+        self.assertEqual(first_seen_after, first_seen)
+        self.assertFalse(maintenance.expiry_recheck_due(
+            crypto, account, COOKIE_OLD, now=NOW + timedelta(seconds=30)))
+        self.assertTrue(maintenance.expiry_recheck_due(
+            crypto, account, COOKIE_OLD, now=NOW + timedelta(minutes=3)))
+        # An independent repeat after the interval confirms expiry.
+        verdict = maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True, now=NOW + timedelta(minutes=3))
+        self.assertEqual(verdict, "confirmed")
+
+    def test_expiry_gate_valid_probe_clears_strikes_and_keeps_schedule(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        maintained_at = (NOW - timedelta(hours=1)).isoformat(timespec="seconds")
+        retry_after = (NOW + timedelta(minutes=10)).isoformat(timespec="seconds")
+        maintenance.write_cookie_metadata(
+            crypto, account, COOKIE_OLD,
+            maintained_at=maintained_at, retry_after=retry_after,
+        )
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True, now=NOW), "suspect")
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        # Recording a strike must not wipe the maintenance schedule.
+        self.assertEqual(metadata.get("maintained_at"), maintained_at)
+        self.assertEqual(metadata.get("retry_after"), retry_after)
+        # A validated probe clears the strike; the schedule stays intact.
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW), "cleared")
+        self.assertEqual(
+            maintenance.expiry_probe_state(crypto, account, COOKIE_OLD), (0, None))
+        metadata = maintenance.read_cookie_metadata(crypto, account, COOKIE_OLD)
+        self.assertEqual(metadata.get("maintained_at"), maintained_at)
+        self.assertEqual(metadata.get("retry_after"), retry_after)
+
+    def test_expiry_evidence_bound_to_exact_cookie_and_survives_schedule_writes(self):
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        self.assertEqual(maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, True, now=NOW), "suspect")
+        # Routine maintenance metadata writes preserve the strike.
+        result = maintenance.MaintenanceResult(
+            "unknown", cookie=COOKIE_OLD, http_status=0, error="boom")
+        maintenance.write_maintenance_result_metadata(
+            crypto, account, COOKIE_OLD, result, now=NOW)
+        strikes, _ = maintenance.expiry_probe_state(crypto, account, COOKIE_OLD)
+        self.assertEqual(strikes, 1)
+        # Evidence never leaks onto a different credential.
+        self.assertEqual(
+            maintenance.expiry_probe_state(crypto, account, COOKIE_NEW), (0, None))
+        self.assertEqual(
+            maintenance.read_cookie_metadata(crypto, account, COOKIE_NEW), {})
+
 
 class WebCaptureValidationTests(unittest.TestCase):
     class Window:

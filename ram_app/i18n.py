@@ -151,6 +151,7 @@ VI = {
     "Not checked": "Chưa kiểm tra",
     "Check failed": "Kiểm tra thất bại",
     "Valid · last known": "Hợp lệ · lần biết gần nhất",
+    "Valid · rechecking": "Hợp lệ · đang kiểm tra lại",
     "Valid session": "Phiên hợp lệ",
     "Expired — relogin required": "Hết hạn — cần đăng nhập lại",
     "Check inconclusive": "Kiểm tra chưa kết luận",
@@ -269,7 +270,7 @@ JA = {
     "Relink with Web login": "Webログインで再リンク", "Paste new cookie": "新しいCookieを貼り付け",
     "Renew current session": "現在のセッションを更新", "Copy user ID": "ユーザーIDをコピー", "Remove": "削除",
     "Remove account": "アカウントを削除", "Valid": "有効", "Expired": "期限切れ", "Not checked": "未確認",
-    "Check failed": "確認失敗", "Valid · last known": "有効・最後に確認済み", "Valid session": "有効なセッション",
+    "Check failed": "確認失敗", "Valid · last known": "有効・最後に確認済み", "Valid · rechecking": "有効・再確認中", "Valid session": "有効なセッション",
     "Expired — relogin required": "期限切れ・再ログインが必要", "Check inconclusive": "確認結果は不明",
     "Queued": "待機中", "Checking": "確認中", "Validating": "検証中", "Refreshing": "更新中",
     "Validating renewal": "更新を検証中", "Getting ticket": "チケットを取得中", "Launching": "起動中",
@@ -346,7 +347,7 @@ KO = {
     "Save details": "세부 정보 저장", "Launch": "실행", "Check session": "세션 확인", "Relink with Web login": "웹 로그인으로 다시 연결",
     "Paste new cookie": "새 쿠키 붙여넣기", "Renew current session": "현재 세션 갱신", "Copy user ID": "사용자 ID 복사",
     "Remove": "제거", "Remove account": "계정 제거", "Valid": "유효함", "Expired": "만료됨", "Not checked": "확인 안 함",
-    "Check failed": "확인 실패", "Valid · last known": "유효함 · 마지막 확인", "Valid session": "유효한 세션",
+    "Check failed": "확인 실패", "Valid · last known": "유효함 · 마지막 확인", "Valid · rechecking": "유효함 · 재확인 중", "Valid session": "유효한 세션",
     "Expired — relogin required": "만료됨 — 다시 로그인 필요", "Check inconclusive": "확인 결과 불명확",
     "Queued": "대기 중", "Checking": "확인 중", "Validating": "검증 중", "Refreshing": "새로 고치는 중",
     "Validating renewal": "갱신 검증 중", "Getting ticket": "티켓 가져오는 중", "Launching": "실행 중", "Never": "없음",
@@ -417,7 +418,7 @@ ZH = {
     "Alias": "别名", "Description": "描述", "Save details": "保存详情", "Launch": "启动", "Check session": "检查会话",
     "Relink with Web login": "通过网页登录重新关联", "Paste new cookie": "粘贴新 Cookie", "Renew current session": "续期当前会话",
     "Copy user ID": "复制用户 ID", "Remove": "移除", "Remove account": "移除账户", "Valid": "有效", "Expired": "已过期",
-    "Not checked": "未检查", "Check failed": "检查失败", "Valid · last known": "有效 · 上次已知", "Valid session": "会话有效",
+    "Not checked": "未检查", "Check failed": "检查失败", "Valid · last known": "有效 · 上次已知", "Valid · rechecking": "有效 · 正在复检", "Valid session": "会话有效",
     "Expired — relogin required": "已过期 — 需要重新登录", "Check inconclusive": "检查结果不确定", "Queued": "排队中",
     "Checking": "检查中", "Validating": "验证中", "Refreshing": "正在刷新", "Validating renewal": "正在验证续期",
     "Getting ticket": "正在获取票据", "Launching": "正在启动", "Never": "从未", "No username": "无用户名", "unknown": "未知",
@@ -746,6 +747,7 @@ WINDOW_TRANSLATIONS = {
         "Graphics preset could not be applied": "Không áp dụng được cấu hình đồ họa",
         "Client memory trimmed": "Đã giải phóng bộ nhớ client",
         "Windows arranged": "Đã sắp xếp cửa sổ",
+        "Not confirmed expired — rechecking automatically. A network/IP change can cause a temporary 401.": "Chưa xác nhận hết hạn — đang tự động kiểm tra lại. Thay đổi mạng/IP có thể gây 401 tạm thời.",
     },
     "ja": {
         "Windows": "ウィンドウ",
@@ -817,6 +819,7 @@ WINDOW_TRANSLATIONS = {
         "Graphics preset could not be applied": "グラフィックスプリセットを適用できませんでした",
         "Client memory trimmed": "クライアントメモリを解放しました",
         "Windows arranged": "ウィンドウを整列しました",
+        "Not confirmed expired — rechecking automatically. A network/IP change can cause a temporary 401.": "期限切れは未確定です — 自動で再確認しています。ネットワーク/IPの変更により一時的な401が発生することがあります。",
     },
     "ko": {
         "Windows": "창",
@@ -888,6 +891,7 @@ WINDOW_TRANSLATIONS = {
         "Graphics preset could not be applied": "그래픽 프리셋을 적용할 수 없습니다",
         "Client memory trimmed": "클라이언트 메모리를 정리했습니다",
         "Windows arranged": "창을 정렬했습니다",
+        "Not confirmed expired — rechecking automatically. A network/IP change can cause a temporary 401.": "만료 확정 아님 — 자동으로 재확인 중입니다. 네트워크/IP 변경으로 일시적인 401이 발생할 수 있습니다.",
     },
     "zh": {
         "Windows": "窗口",
@@ -959,6 +963,7 @@ WINDOW_TRANSLATIONS = {
         "Graphics preset could not be applied": "无法应用图形预设",
         "Client memory trimmed": "客户端内存已释放",
         "Windows arranged": "窗口已排列",
+        "Not confirmed expired — rechecking automatically. A network/IP change can cause a temporary 401.": "尚未确认过期 — 正在自动复检。网络/IP 变更可能导致临时 401。",
     },
 }
 

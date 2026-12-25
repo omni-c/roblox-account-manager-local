@@ -571,7 +571,11 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
         self.assertIsNone(account["user_id"])
 
-    def test_check_original_rejection_expires_without_saving_rejected_replacement(self):
+    def test_check_original_rejection_needs_repeat_before_expiring(self):
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import record_expiry_probe
+
         account = self.add_account()
         self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
         self.app.busy_stages[account["id"]] = "checking"
@@ -580,7 +584,24 @@ class UiIntegrationTests(unittest.TestCase):
             rejected_cookies=(COOKIE_OLD, COOKIE_NEW),
         )
         self.app._on_check_result(account["id"], "Account", result)
+        # One authoritative rejection is only a strike: status is preserved
+        # and an independent recheck is scheduled. Nothing is saved.
+        self.assertEqual(account["status"], "valid")
+        self.assertIn("not confirmed expired", account["last_error"])
+        self.assertIn(account["id"], self.app.expiry_suspects)
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
+        # A second rejection in an independent window confirms expiry, still
+        # without saving the rejected replacement.
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, False,
+        )
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, True,
+            now=datetime.now(UTC) - timedelta(minutes=10),
+        )
+        self.app._on_check_result(account["id"], "Account", result)
         self.assertEqual(account["status"], "expired")
+        self.assertNotIn(account["id"], self.app.expiry_suspects)
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
 
     def test_check_same_cookie_inconclusive_preserves_last_known_identity(self):
@@ -639,6 +660,140 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(account["status"], "unknown")
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
 
+    def test_launch_rejection_first_strike_keeps_status_until_repeat(self):
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import record_expiry_probe
+
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        result = LaunchResult(
+            False, account["id"], stage="refresh",
+            error="refresh confirmation (HTTP 401): User is not authenticated — "
+                  "the cookie expired or was signed out.",
+            error_code="relogin_required", auth_error=True,
+            rejected_cookies=(COOKIE_OLD,),
+        )
+        self.app.launch_ids.add(account["id"])
+        self.app.busy_stages[account["id"]] = "launching"
+        self.app._on_launch_result(account["id"], result)
+        # The exact VPN-toggle failure from the field report: one launch chain
+        # of 401s must not persist "expired".
+        self.assertEqual(account["status"], "valid")
+        self.assertIn("not confirmed expired", account["last_error"])
+        self.assertIn(account["id"], self.app.expiry_suspects)
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
+        record_expiry_probe(self.app.crypto, account, COOKIE_OLD, False)
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, True,
+            now=datetime.now(UTC) - timedelta(minutes=10),
+        )
+        self.app.launch_ids.add(account["id"])
+        self.app.busy_stages[account["id"]] = "launching"
+        self.app._on_launch_result(account["id"], result)
+        self.assertEqual(account["status"], "expired")
+        self.assertNotIn(account["id"], self.app.expiry_suspects)
+
+    def test_successful_launch_clears_expiry_strike(self):
+        from ram_app.session_maintenance import record_expiry_probe
+
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        self.assertEqual(
+            record_expiry_probe(self.app.crypto, account, COOKIE_OLD, True), "suspect")
+        self.app.expiry_suspects.add(account["id"])
+        self.app.launch_ids.add(account["id"])
+        self.app.busy_stages[account["id"]] = "launching"
+        result = LaunchResult(
+            True, account["id"], method="direct", pid=55,
+            user=USER, cookie_validated=True,
+        )
+        self.app._on_launch_result(account["id"], result)
+        self.assertEqual(account["status"], "valid")
+        self.assertNotIn(account["id"], self.app.expiry_suspects)
+
+    def test_maintenance_first_rejection_is_suspect_not_expired(self):
+        from ram_app.session_maintenance import MaintenanceResult
+
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        result = MaintenanceResult(
+            "expired", cookie=COOKIE_OLD, error="identity rejected", auth_error=True,
+        )
+        outcome = self.app._apply_maintenance_result(
+            account["id"], "Account", result, finish_busy=False,
+        )
+        self.assertEqual(account["status"], "valid")
+        self.assertIn("not confirmed expired", account["last_error"])
+        self.assertFalse(outcome["auth_error"])
+        self.assertTrue(outcome["expiry_suspect"])
+        self.assertIn(account["id"], self.app.expiry_suspects)
+
+    def test_due_expiry_recheck_probes_and_clears_suspect(self):
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import record_expiry_probe
+
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, True,
+            now=datetime.now(UTC) - timedelta(minutes=10),
+        )
+        self.app.expiry_suspects.add(account["id"])
+        valid = ValidationResult("valid", 200, USER, validated_cookie=COOKIE_OLD)
+        with mock.patch("ram_app.ui.validate_latest_cookie", return_value=valid):
+            self.app._queue_expiry_rechecks()
+            self.assertTrue(self.pump_until(lambda: self.app.expiry_thread is None))
+        self.assertEqual(account["status"], "valid")
+        self.assertNotIn(account["id"], self.app.expiry_suspects)
+
+    def _settle_avatar(self, account):
+        self.assertTrue(self.pump_until(
+            lambda: account["id"] not in self.app.avatar_loading))
+        self.app.avatar_images.pop(account["id"], None)
+        self.app.avatar_images_big.pop(account["id"], None)
+        self.app.avatar_retry_after.pop(account["id"], None)
+        cache = self.app.avatar_dir / f"{USER['id']}.png"
+        cache.unlink(missing_ok=True)
+        return cache
+
+    def test_avatar_failure_backs_off_instead_of_retrying_every_refresh(self):
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        self._settle_avatar(account)
+        calls = []
+
+        def fake_url(_uid):
+            calls.append(1)
+
+        with mock.patch.object(self.app.api, "get_avatar_url", side_effect=fake_url):
+            self.app.load_avatar(account)
+            self.assertTrue(self.pump_until(
+                lambda: account["id"] not in self.app.avatar_loading))
+            self.assertEqual(len(calls), 1)
+            self.assertIn(account["id"], self.app.avatar_retry_after)
+            # Row refreshes inside the backoff window must not re-download.
+            self.app.load_avatar(account)
+            self.app.update_account_rows()
+            self.assertEqual(len(calls), 1)
+
+    def test_avatar_cache_produces_row_and_details_sizes(self):
+        from PIL import Image
+
+        account = self.add_account()
+        self.app.save_account_from_dialog("relink", account, COOKIE_OLD, USER, "Account")
+        cache = self._settle_avatar(account)
+        Image.new("RGBA", (150, 150), (10, 20, 30, 255)).save(cache)
+        self.app.load_avatar(account)
+        row_photo = self.app.avatar_photo(account)
+        big_photo = self.app.avatar_photo_big(account)
+        self.assertIsNotNone(row_photo)
+        self.assertIsNotNone(big_photo)
+        self.assertEqual((row_photo.width(), row_photo.height()), (48, 48))
+        self.assertEqual((big_photo.width(), big_photo.height()), (132, 132))
+        self.assertNotIn(account["id"], self.app.avatar_retry_after)
+
     def test_manual_refresh_unconfirmed_401_preserves_last_known_status(self):
         account = self.add_account()
         account["status"] = "valid"
@@ -690,12 +845,29 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(account["last_error"], "")
         self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
 
-    def test_manual_refresh_confirmed_identity_401_marks_expired(self):
+    def test_manual_refresh_identity_401_needs_repeat_before_expiring(self):
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import record_expiry_probe
+
         account = self.add_account()
         account["status"] = "valid"
         self.app.busy_stages[account["id"]] = "refreshing"
         refreshed = ApiResult(False, status=401, error="refresh rejected", auth_rejected=True)
         validation = ValidationResult("expired", 401, error="identity rejected")
+        with mock.patch("ram_app.ui.messagebox.showerror"):
+            self.app._on_refresh_account_result(account["id"], refreshed, validation)
+        # First strike only: last-known status preserved, recheck scheduled.
+        self.assertEqual(account["status"], "valid")
+        self.assertIn("not confirmed expired", account["last_error"])
+        self.assertIn(account["id"], self.app.expiry_suspects)
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, False,
+        )
+        record_expiry_probe(
+            self.app.crypto, account, COOKIE_OLD, True,
+            now=datetime.now(UTC) - timedelta(minutes=10),
+        )
         with mock.patch("ram_app.ui.messagebox.showerror"):
             self.app._on_refresh_account_result(account["id"], refreshed, validation)
         self.assertEqual(account["status"], "expired")
