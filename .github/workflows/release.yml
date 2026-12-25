@@ -1,7 +1,7 @@
 name: Release (Windows EXE + source)
 
 # Builds the Windows x64 and ARM64 executables on matching real Windows
-# runners (PyInstaller cannot cross-compile), gates and hashes each arch,
+# runners (PyInstaller cannot cross-compile), gates each arch,
 # then a separate publish job attaches every arch's assets plus the source
 # archive to one GitHub release. RELEASE_NOTES.md becomes the release body.
 
@@ -125,15 +125,40 @@ jobs:
           Write-Host "EXE --self-check exit=$($check.ExitCode)"
           if ($check.ExitCode -ne 0) { throw "Built EXE --self-check exited $($check.ExitCode)" }
 
+      - name: Preserve the onedir build
+        shell: pwsh
+        run: |
+          Move-Item dist\RobloxAccountManager dist\onedir-app
+
+      - name: Build single-file executable
+        shell: pwsh
+        run: |
+          $env:RAM_ONEFILE = "1"
+          python -m PyInstaller --clean --noconfirm RobloxAccountManager.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify the single-file executable
+        shell: pwsh
+        run: |
+          $exe = "dist\RobloxAccountManager.exe"
+          if (-not (Test-Path $exe)) { throw "PyInstaller did not produce $exe" }
+          $size = (Get-Item $exe).Length
+          if ($size -lt 5MB) { throw "Single-file EXE is suspiciously small ($size bytes)" }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--version" -PassThru
+          if (-not $proc.WaitForExit(30000)) { $proc.Kill(); throw "Single-file EXE --version timed out (startup dialog?)" }
+          if ($proc.ExitCode -ne 0) { throw "Single-file EXE --version exited $($proc.ExitCode)" }
+          $check = Start-Process -FilePath $exe -ArgumentList "--self-check" -PassThru
+          if (-not $check.WaitForExit(30000)) { $check.Kill(); throw "Single-file EXE --self-check timed out (startup dialog?)" }
+          Write-Host "Single-file EXE --version/--self-check exit=$($check.ExitCode) size=$size"
+          if ($check.ExitCode -ne 0) { throw "Single-file EXE --self-check exited $($check.ExitCode)" }
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Test and build ram-core (Rust)
+      - name: Test ram-core (Rust)
         shell: pwsh
         run: |
           cargo test --manifest-path rust\Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release --manifest-path rust\Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package release assets
@@ -141,19 +166,11 @@ jobs:
         run: |
           $version = (python -c "import ram_app.core as core; print(core.VERSION)").Trim()
           New-Item -ItemType Directory -Force dist\release | Out-Null
-          Copy-Item -Recurse dist\RobloxAccountManager\* dist\release\
+          Copy-Item -Recurse dist\onedir-app\* dist\release\
           Copy-Item README.md, README.vi.md, CHANGELOG.md, VERIFICATION.md, CORE_NOTES.md, SECURITY.md, RELEASE_NOTES.md dist\release\
           Compress-Archive -Path dist\release\* -DestinationPath "dist\RAM-$version-windows-${{ matrix.arch }}.zip" -Force
-          $hash = (Get-FileHash .\dist\RAM-$version-windows-${{ matrix.arch }}.zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  RAM-$version-windows-${{ matrix.arch }}.zip" | Set-Content -Path "dist\RAM-$version-windows-${{ matrix.arch }}.zip.sha256" -Encoding ascii
-          if ("${{ matrix.arch }}" -eq "x64") { git archive --format=zip --prefix="roblox-account-manager-$version/" -o "dist\RAM-$version-source.zip" HEAD }
-          New-Item -ItemType Directory -Force dist\ram-core | Out-Null
-          Copy-Item rust\target\release\ram-core.exe dist\ram-core\
-          Copy-Item -Recurse ram_app\webui dist\ram-core\webui
-          Compress-Archive -Path dist\ram-core\* -DestinationPath "dist\ram-core-$version-windows-${{ matrix.arch }}.zip" -Force
-          $coreHash = (Get-FileHash .\dist\ram-core\ram-core.exe -Algorithm SHA256).Hash.ToLower()
-          "$coreHash  ram-core.exe" | Set-Content -Path "dist\ram-core-$version-windows-${{ matrix.arch }}.exe.sha256" -Encoding ascii
-          Get-ChildItem dist\*.zip, dist\*.sha256, dist\*.exe | Select-Object Name, Length
+          Copy-Item dist\RobloxAccountManager.exe "dist\RAM-$version-windows-${{ matrix.arch }}.exe"
+          Get-ChildItem dist\RAM-* | Select-Object Name, Length
 
       - name: Upload build artifacts (kept even if a gate fails)
         if: always()
@@ -162,10 +179,7 @@ jobs:
           name: ram-windows-${{ matrix.arch }}-build
           path: |
             dist/RAM-*-windows-${{ matrix.arch }}.zip
-            dist/RAM-*-source.zip
-            dist/RAM-*-windows-${{ matrix.arch }}.zip.sha256
-            dist/ram-core-*-windows-${{ matrix.arch }}.zip
-            dist/ram-core-*-windows-${{ matrix.arch }}.exe.sha256
+            dist/RAM-*-windows-${{ matrix.arch }}.exe
           if-no-files-found: warn
           retention-days: 14
 
@@ -193,15 +207,10 @@ jobs:
           if ($tag) { $tag = "v$tag" } else { $tag = $env:GITHUB_REF_NAME }
           $version = $tag.TrimStart('v')
           $assets = @(
-            "dist\RAM-$version-source.zip",
+            "dist\RAM-$version-windows-x64.exe",
             "dist\RAM-$version-windows-x64.zip",
-            "dist\RAM-$version-windows-x64.zip.sha256",
-            "dist\RAM-$version-windows-arm64.zip",
-            "dist\RAM-$version-windows-arm64.zip.sha256",
-            "dist\ram-core-$version-windows-x64.zip",
-            "dist\ram-core-$version-windows-x64.exe.sha256",
-            "dist\ram-core-$version-windows-arm64.zip",
-            "dist\ram-core-$version-windows-arm64.exe.sha256"
+            "dist\RAM-$version-windows-arm64.exe",
+            "dist\RAM-$version-windows-arm64.zip"
           )
           foreach ($asset in $assets) {
             if (-not (Test-Path $asset)) { throw "Missing release asset: $asset" }

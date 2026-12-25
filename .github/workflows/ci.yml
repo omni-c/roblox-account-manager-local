@@ -40,8 +40,8 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.0.6') {
-            Write-Error "Expected 1.0.6, got: $version"
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.0.7') {
+            Write-Error "Expected 1.0.7, got: $version"
             exit 1
           }
       - name: Complete test suite

@@ -1,10 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Windows onedir build; preserve helper dispatch and WebView2 runtime assets.
+"""Windows build; preserve helper dispatch and WebView2 runtime assets.
 
 Onedir (not onefile) is deliberate: onefile extracts to %TEMP%\\_MEIxxxxx and
 users hit "Tcl data directory ..._tcl_data not found" when that extraction
 is disturbed by antivirus or temp cleanup. Onedir keeps _internal beside
-the EXE so nothing is extracted at startup.
+the EXE so nothing is extracted at startup. Set RAM_ONEFILE=1 to build the
+single-file EXE instead (self-extracts to %TEMP% at each start): Tcl/Tk data
+is bundled explicitly either way, and release CI probes --self-check (a real
+Tcl interpreter) on the built EXE before publishing.
 """
 import glob
 import os
@@ -66,11 +69,7 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
+_exe_kwargs = dict(
     name="RobloxAccountManager",
     debug=False,
     bootloader_ignore_signals=False,
@@ -84,12 +83,32 @@ exe = EXE(
     entitlements_file=None,
 )
 
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    upx_exclude=[],
-    name="RobloxAccountManager",
-)
+if os.environ.get("RAM_ONEFILE") == "1":
+    # Single-file EXE: binaries+datas go inside the bootloader archive.
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        exclude_binaries=False,
+        **_exe_kwargs,
+    )
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        **_exe_kwargs,
+    )
+
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        upx_exclude=[],
+        name="RobloxAccountManager",
+    )

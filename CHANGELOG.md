@@ -2,8 +2,14 @@
 
 ## Publication boundary
 
-- **v1.0.6 is the current version.** v1.0.0–v1.0.5 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.7 is the current version.** v1.0.0–v1.0.6 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.7 — 2026-12-24
+
+### Changed
+
+- **Release assets slimmed to four files.** Each release now publishes only the single-file EXE and the onedir ZIP for x64 and for ARM64 (`RAM-<version>-windows-x64.exe/.zip`, `RAM-<version>-windows-arm64.exe/.zip`). The onefile EXE runs directly after download — no extraction step — at the cost of a few seconds' self-extraction on each start; the ZIP remains the full onedir package (`_internal` beside the EXE) for faster startups. The spec gained a `RAM_ONEFILE=1` mode for the single-file build, and release CI probes `--version`/`--self-check` (a real Tcl interpreter) on the onefile EXE exactly as it does on the onedir build. The source archive, ram-core packages, and SHA-256 sidecars are no longer attached as release assets (source remains available as the GitHub tag archive; every asset carries a SHA-256 digest on the release page). The Rust core is still tested in CI.
 
 ## v1.0.6 — 2026-12-24
 

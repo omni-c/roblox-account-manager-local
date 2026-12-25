@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.0.6 — Tiếng Việt
+# Roblox Account Manager (RAM) v1.0.7 — Tiếng Việt
 
-Bản **source candidate hiện tại, tăng cứng bảo mật session, parser cookie và storage — v1.0.6**, dành cho Windows x64 và ARM64. Các nhãn làm việc cục bộ trước đây và bản internal 3.x không phải bản phát hành public; tài liệu này không khẳng định đã public release. Gói source **không chứa EXE**, và tài liệu không chứng nhận EXE trên Windows/Roblox.
+Bản **source candidate hiện tại, tăng cứng bảo mật session, parser cookie và storage — v1.0.7**, dành cho Windows x64 và ARM64. Các nhãn làm việc cục bộ trước đây và bản internal 3.x không phải bản phát hành public; tài liệu này không khẳng định đã public release. Gói source **không chứa EXE**, và tài liệu không chứng nhận EXE trên Windows/Roblox.
 
 RAM dùng để quản lý cookie của **chính các tài khoản Roblox của bạn** và không liên kết với Roblox Corporation hoặc VNGGames.
 
@@ -8,7 +8,7 @@ RAM dùng để quản lý cookie của **chính các tài khoản Roblox của 
 
 Tài liệu chính tiếng Anh: [README.md](README.md).
 
-## Nội dung trong v1.0.6
+## Nội dung trong v1.0.7
 
 - Hàng **Expired** có nút **Re-login** thay vì Launch mù; mốc thời gian được ghi rõ là **Last check**, không phải hạn cookie do Roblox cấp.
 - Duplicate `Set-Cookie` mâu thuẫn, Domain/Path scope không rõ ràng, duplicate security attribute, expiry sai định dạng và cookie bị gộp bằng dấu phảy được xử lý là **inconclusive**, không áp dụng first/last-wins và không tự suy ra cookie hết hạn. Trạng thái ambiguous chặn candidate trong validation/launch/maintenance/renew.
@@ -27,6 +27,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 - **Automatic maintenance `/v1` mặc định TẮT** với cài đặt mới/thiếu khóa; lựa chọn bật rõ ràng trước đó vẫn được giữ.
 - Sửa lỗi khôi phục vị trí cuộn của Details sau khi Tk rebuild canvas.
 - **Trang Windows (chỉ trên Windows):** bố cục cửa sổ client (tự động/lưới/cố định, đo kích thước tối thiểu Roblox chấp nhận, đa màn hình, không viền/luôn trên cùng), **chống AFK** theo từng cửa sổ (nhịp nudge/space/zoom có jitter, bỏ qua cửa sổ đang dùng, khôi phục focus/con trỏ), độ ưu tiên CPU, giải phóng bộ nhớ, preset đồ họa gộp vào `ClientAppSettings.json` (giữ nguyên khóa riêng của bạn), giới hạn FPS/âm lượng trong `GlobalBasicSettings` (có `.ram-backup`), và theo dõi tự khởi động lại khi crash có giới hạn số lần + cooldown. Chỉ cửa sổ do RAM khởi chạy trong phiên hiện tại mới bị đụng tới; mọi tùy chọn mặc định **TẮT**.
+- **v1.0.7 rút gói phát hành còn bốn file:** EXE một file chạy ngay sau khi tải (không cần giải nén; lúc khởi động tự bung vài giây) và ZIP onedir đầy đủ, cho cả x64 lẫn ARM64. Không còn asset source/ram-core/sha256 lẻ (archive theo tag của GitHub + digest SHA-256 từng asset vẫn còn).
 - **v1.0.6 tối ưu đường Singapore theo độ trễ thấp nhất và độ mượt:** dò tìm xác minh tối đa mười ứng viên, gom tới khi có ít nhất năm đường thoát đã qua burst-verify, cache giữ đường thắng + tối đa chín dự phòng, và xếp hạng ứng viên theo điểm mượt (latency burst trung bình + jitter) để đường đều thắng đường xóc; bridge chờ thử nhanh tỉ lệ theo thời gian mở đo được (sàn 0,5 giây), đưa đường dự phòng nhanh hơn >15% lên ưu tiên sớm hơn, và socket tunnel dùng SO_KEEPALIVE cùng TCP_NODELAY.
 - **Bản build Windows ARM64 native:** từ bản này phát hành kèm gói `windows-arm64` (app Python + Rust core) build trên ARM64 runner bên cạnh gói x64 — máy Snapdragon/Copilot+ chạy native thay vì mô phỏng x64.
 - **v1.0.5 sửa lỗi HTTPS trong bản đóng gói:** EXE bị mất codec `idna` của Python nên mọi lần kiểm tra session/launch đều lỗi `unknown encoding: idna`. Bản build nay đóng gói đầy đủ gói `encodings`, có cổng `--self-check` bắt buộc qua trước khi phát hành, và lỗi transport được báo sạch (không suy ra hết hạn). Bản này cũng chuẩn hoá **Rust core** (`rust/`) vào cây mã nguồn: cùng định dạng lưu trữ, CI chạy `cargo test`, phát hành kèm `ram-core-1.0.5-windows-x64.zip` (binary + web UI) bên cạnh EXE Python chính.
@@ -48,7 +49,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 
 ## Cài đặt
 
-**Package source không chứa EXE hay file SHA-256. Nếu dùng candidate v1.0.6 được cung cấp riêng, phải so hash đúng artifact; candidate không phải bản được chứng nhận Windows/Roblox.**
+**Package source không chứa EXE. Nếu dùng candidate v1.0.7 được cung cấp riêng, phải so hash đúng artifact; candidate không phải bản được chứng nhận Windows/Roblox.**
 
 1. Sao lưu `%LOCALAPPDATA%\RobloxAccountManager\` trước khi nâng cấp.
 2. Đọc `VERIFICATION.md`, cài Python 3.12 đúng kiến trúc máy (x64 trên Intel/AMD, ARM64 trên máy ARM) và dependencies được pin, rồi chạy các lệnh kiểm tra trong phần **Build và test từ source**.
@@ -56,7 +57,7 @@ Tài liệu chính tiếng Anh: [README.md](README.md).
 4. Mở **Settings → Session safety**, đọc cảnh báo trước khi bật maintenance. Nên giữ `/v2` ở chế độ `ask`.
 5. Dùng tài khoản disposable để test Web login/launch đầu tiên.
 
-Nếu sau này có EXE Windows, chỉ tải EXE và `.sha256` từ cùng một release rồi so sánh hash trước khi chạy. Không được gọi EXE internal 3.x cũ là v1.0.6.
+Nếu sau này có EXE Windows, chỉ tải EXE và `.sha256` từ cùng một release rồi so sánh hash trước khi chạy. Không được gọi EXE internal 3.x cũ là v1.0.7.
 
 Yêu cầu: Windows 10/11 x64 hoặc Windows 11 ARM64 (máy Snapdragon/Copilot+ PC — dùng gói windows-arm64; gói x64 chạy qua mô phỏng nhưng chậm hơn); .NET Framework 4.7.2+ và Edge WebView2 Runtime Evergreen cho Web login; Roblox client cho tính năng launch.
 
@@ -81,7 +82,7 @@ python main.py --version
 python main.py
 ```
 
-Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.0.6`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
+Chạy `build_exe.bat` để xóa output `build`/`dist` cũ, compile, lint, test, kiểm tra version source và build onefile bằng `RobloxAccountManager.spec`. Kết quả phiên bản phải là `1.0.7`. Build thành công vẫn chưa phải chứng nhận Windows/Roblox; cần kiểm tra đúng artifact và môi trường Windows thật trước khi phát hành.
 
 Trên Linux có Xvfb:
 

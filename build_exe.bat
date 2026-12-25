@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Build Roblox Account Manager v1.0.6
+title Build Roblox Account Manager v1.0.7
 cd /d "%~dp0"
 
 echo ============================================
@@ -33,11 +33,12 @@ python -m ruff check .
 if errorlevel 1 goto :test_error
 python -m unittest discover -s tests
 if errorlevel 1 goto :test_error
-python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.0.6' else 1)"
+python -c "import ram_app.core as core; raise SystemExit(0 if core.VERSION == '1.0.7' else 1)"
 if errorlevel 1 goto :test_error
 python main.py --version
 if errorlevel 1 goto :test_error
 
+:: Set RAM_ONEFILE=1 before running this script to build a single-file EXE (dist\RobloxAccountManager.exe) instead of the onedir folder.
 echo Building the Windows candidate with PyInstaller...
 python -m PyInstaller --clean --noconfirm RobloxAccountManager.spec
 if errorlevel 1 (
@@ -51,7 +52,7 @@ echo.
 echo ============================================
 echo  DONE: dist\RobloxAccountManager\RobloxAccountManager.exe (+ _internal folder beside it)
 echo  Verify the exact artifact before release:
-echo    dist\RobloxAccountManager\RobloxAccountManager.exe --version  (expected: 1.0.6)
+echo    dist\RobloxAccountManager\RobloxAccountManager.exe --version  (expected: 1.0.7)
 echo    Keep the _internal folder beside the EXE; do not move the EXE alone.
 echo  Web login requires WebView2 Runtime and .NET Framework 4.7.2+.
 echo  A successful build is not Windows/Roblox certification.
