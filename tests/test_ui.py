@@ -1027,8 +1027,21 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(read_cookie_metadata(self.app.crypto, account, COOKIE_NEW), {})
 
     def test_launch_due_maintenance_saves_validated_cookie_before_ticket(self):
-        from ram_app.session_maintenance import MaintenanceResult, read_cookie_metadata
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import (
+            MaintenanceResult,
+            read_cookie_metadata,
+            write_cookie_metadata,
+        )
         account = self.add_account()
+        # Deterministically due: first-ever maintenance is spread across a
+        # 6h window per account id, so an old maintained_at is required.
+        write_cookie_metadata(
+            self.app.crypto, account, COOKIE_OLD,
+            maintained_at=(datetime.now(UTC) - timedelta(days=8)).isoformat(),
+        )
+        account["last_check"] = ""
         self.app.settings["session_maintenance"] = True
         self.app.place_var.set("12345")
         events = []
@@ -1065,26 +1078,47 @@ class UiIntegrationTests(unittest.TestCase):
             self.app.crypto, account, COOKIE_NEW,
         ).get("maintained_at"))
 
-    def test_launch_maintenance_unknown_stops_before_ticket_without_expired_label(self):
-        from ram_app.session_maintenance import MaintenanceResult
+    def test_launch_maintenance_unknown_proceeds_without_expired_label(self):
+        from datetime import UTC, datetime, timedelta
+
+        from ram_app.session_maintenance import MaintenanceResult, write_cookie_metadata
+
         account = self.add_account()
         account["status"] = "valid"
+        account["last_check"] = ""
+        write_cookie_metadata(
+            self.app.crypto, account, COOKIE_OLD,
+            maintained_at=(datetime.now(UTC) - timedelta(days=8)).isoformat(),
+        )
         self.app.settings["session_maintenance"] = True
         self.app.place_var.set("12345")
         unknown = MaintenanceResult(
             "unknown", cookie=COOKIE_OLD, error="maintenance timeout",
         )
+        launched = []
+
+        def fake_launch(request, _api, _launcher, **_kwargs):
+            launched.append(request.cookie)
+            return LaunchResult(
+                True, request.account_id, method="direct", pid=777,
+                user=USER, cookie_validated=True,
+            )
+
         with (
             mock.patch("ram_app.ui.maintain_session", return_value=unknown),
-            mock.patch("ram_app.ui.perform_launch") as launch,
+            mock.patch("ram_app.ui.perform_launch", side_effect=fake_launch),
         ):
             self.app.launch_accounts([account])
             self.assertTrue(self.pump_until(
                 lambda: not self.app.launch_ids and self.app.launch_thread is None,
             ))
-        launch.assert_not_called()
-        self.assertNotEqual(account["status"], "expired")
-        self.assertIn("maintenance timeout", account["last_error"])
+        # Inconclusive (network) maintenance must not block a launch whose
+        # stored session may be perfectly fine; only an authoritative,
+        # repeated rejection (expiry gate) stops it. No false "expired".
+        self.assertEqual(launched, [COOKIE_OLD])
+        self.assertEqual(account["status"], "valid")
+        self.assertEqual(account["last_error"], "")
+        self.assertEqual(self.app.crypto.decrypt(account["cookie_enc"]), COOKIE_OLD)
 
     def test_launch_skips_maintenance_when_recently_validated(self):
         from ram_app.core import utc_now_iso
@@ -1151,6 +1185,12 @@ class UiIntegrationTests(unittest.TestCase):
         from ram_app.session_maintenance import MaintenanceResult, write_cookie_metadata
         self.app.settings["session_maintenance"] = True
         due = self.add_account("Due", COOKIE_OLD)
+        # Deterministically due despite the first-ever spread window.
+        from datetime import UTC, datetime, timedelta
+        write_cookie_metadata(
+            self.app.crypto, due, COOKIE_OLD,
+            maintained_at=(datetime.now(UTC) - timedelta(days=8)).isoformat(),
+        )
         later = self.add_account("Later", COOKIE_NEW)
         write_cookie_metadata(
             self.app.crypto, later, COOKIE_NEW, maintained_at=utc_now_iso(),

@@ -83,6 +83,7 @@ from .network_route import (
 from .session_maintenance import (
     MaintenanceResult,
     clear_cookie_metadata,
+    clear_schedule_preserving_expiry,
     expiry_probe_state,
     expiry_recheck_due,
     maintain_session,
@@ -2714,8 +2715,14 @@ class App(tk.Tk):
         try:
             if cookie_changed:
                 # Observed rotation invalidates schedule metadata even when the
-                # replacement is deliberately not persisted.
-                clear_cookie_metadata(account)
+                # replacement is deliberately not persisted. Expiry strikes
+                # bound to the still-stored cookie must survive that reset.
+                if save_replacement:
+                    clear_cookie_metadata(account)
+                else:
+                    clear_schedule_preserving_expiry(
+                        self.crypto, account, original_cookie,
+                    )
             if save_replacement:
                 rotated = normalize_cookie(effective_cookie)
                 account["cookie_enc"] = self.crypto.encrypt(rotated)
@@ -2997,7 +3004,15 @@ class App(tk.Tk):
             }
         try:
             if cookie_changed:
-                clear_cookie_metadata(account)
+                # Observed rotation invalidates schedule metadata even when the
+                # replacement is deliberately not persisted. Expiry strikes
+                # bound to the still-stored cookie must survive that reset.
+                if save_replacement:
+                    clear_cookie_metadata(account)
+                else:
+                    clear_schedule_preserving_expiry(
+                        self.crypto, account, original,
+                    )
             if save_replacement:
                 account["cookie_enc"] = self.crypto.encrypt(candidate)
             # Metadata is always bound to the credential actually left in DPAPI,
@@ -3181,7 +3196,15 @@ class App(tk.Tk):
         )
         try:
             if cookie_changed:
-                clear_cookie_metadata(account)
+                # Observed rotation invalidates schedule metadata even when the
+                # replacement is deliberately not persisted. Expiry strikes
+                # bound to the still-stored cookie must survive that reset.
+                if save_replacement:
+                    clear_cookie_metadata(account)
+                else:
+                    clear_schedule_preserving_expiry(
+                        self.crypto, account, original_cookie,
+                    )
             if save_replacement:
                 account["cookie_enc"] = self.crypto.encrypt(normalize_cookie(effective_cookie))
         except (SecurityError, CookieError) as exc:
@@ -3544,7 +3567,15 @@ class App(tk.Tk):
         cookie_error = ""
         try:
             if cookie_changed:
-                clear_cookie_metadata(account)
+                # Observed rotation invalidates schedule metadata even when the
+                # replacement is deliberately not persisted. Expiry strikes
+                # bound to the still-stored cookie must survive that reset.
+                if save_replacement:
+                    clear_cookie_metadata(account)
+                else:
+                    clear_schedule_preserving_expiry(
+                        self.crypto, account, original_cookie,
+                    )
             if save_replacement:
                 account["cookie_enc"] = self.crypto.encrypt(
                     normalize_cookie(result.cookie_update),

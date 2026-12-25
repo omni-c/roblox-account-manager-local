@@ -181,6 +181,24 @@ def clear_cookie_metadata(account: dict) -> None:
     account["cookie_meta_enc"] = ""
 
 
+def clear_schedule_preserving_expiry(crypto, account: dict, cookie: str) -> None:
+    """Drop schedule metadata after an observed-but-unsaved rotation.
+
+    Expiry strikes are bound to the cookie actually stored in DPAPI, which
+    does not change when a rejected/unvalidated replacement is discarded —
+    so the evidence must survive the schedule reset. (When the replacement
+    IS saved, callers use plain ``clear_cookie_metadata`` instead; the new
+    credential's fingerprint makes old evidence inert anyway.)
+    """
+    strikes, first_seen = expiry_probe_state(crypto, account, cookie)
+    clear_cookie_metadata(account)
+    if strikes and first_seen is not None:
+        write_cookie_metadata(
+            crypto, account, cookie,
+            expiry_strikes=strikes, expiry_first_seen=first_seen.isoformat(),
+        )
+
+
 def _account_spread_seconds(account: dict, modulo: int) -> int:
     """Deterministic per-account offset in [0, modulo) seconds.
 
