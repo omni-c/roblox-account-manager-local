@@ -582,6 +582,56 @@ class BridgeTunnelTests(unittest.TestCase):
         self.assertEqual(bridge.parsed.url, "socks5://127.0.0.1:18081")
         self.assertEqual(counts["socks5://127.0.0.1:18081"], 2)
 
+    def test_race_reaches_upstreams_beyond_first_stage(self):
+        # Pool 6 upstream, chỉ con cuối sống: đua theo đợt (fan-out 4) vẫn
+        # phải tới được đợt hai thay vì chết ở đợt một.
+        import ram_app.network_route as nr
+
+        urls = [f"socks5://127.0.0.1:{18100 + index}" for index in range(6)]
+        bridge = LocalBridgeProxy(urls[0], urls[1:])
+        self.bridges.append(bridge)
+        good_sock, peer = socket.socketpair()
+        self.addCleanup(good_sock.close)
+        self.addCleanup(peer.close)
+
+        def fake_open(parsed, host, port, timeout=None):
+            if parsed.port == 18105:
+                return good_sock, b""
+            raise OSError("refused")
+
+        with mock.patch.object(nr, "_open_tunnel", side_effect=fake_open):
+            sock, _leftover = bridge._open_with_failover("127.0.0.1", 443)
+        self.assertIs(sock, good_sock)
+        self.assertEqual(bridge.parsed.port, 18105)
+
+    def test_first_connections_race_without_ema_seed(self):
+        # Chưa có EMA nào (bridge mới đặt pool): không chờ Phase A ở upstream
+        # chậm — đua ngay, backup nhanh thắng và thành preferred.
+        import ram_app.network_route as nr
+
+        bridge = LocalBridgeProxy(
+            "socks5://127.0.0.1:18080", ["socks5://127.0.0.1:18081"])
+        self.bridges.append(bridge)
+        slow_sock, slow_peer = socket.socketpair()
+        fast_sock, fast_peer = socket.socketpair()
+        for sock in (slow_sock, slow_peer, fast_sock, fast_peer):
+            self.addCleanup(sock.close)
+
+        def fake_open(parsed, host, port, timeout=None):
+            if parsed.port == 18080:
+                time.sleep(1.5)
+                return slow_sock, b""
+            time.sleep(0.02)
+            return fast_sock, b""
+
+        with mock.patch.object(nr, "_open_tunnel", side_effect=fake_open):
+            started = time.monotonic()
+            sock, _leftover = bridge._open_with_failover("127.0.0.1", 443)
+            elapsed = time.monotonic() - started
+        self.assertIs(sock, fast_sock)
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(bridge.parsed.port, 18081)
+
     def test_bridge_prefers_fastest_recent_upstream(self):
         # Upstream ưu tiên đo được là chậm (>0.7s): kết nối sau phải đua ngay
         # và đường dự phòng nhanh thắng, rồi được đưa lên làm ưu tiên mặc định.
@@ -919,6 +969,75 @@ class AutoDiscoveryTests(unittest.TestCase):
         self.assertEqual(avg_ms, 250)
         # Deviations from the 250 ms mean are 150/50/50/150 -> MAD 100 ms.
         self.assertEqual(jitter_ms, 100)
+
+    def test_ui_hands_helper_the_pool_bridge_loopback_url(self):
+        # Regression guard: the WebView2 helper must be given the UI pool
+        # bridge loopback URL, never the winning upstream URL (that made
+        # the helper build a single-upstream bridge with no failover).
+        from pathlib import Path
+
+        ui_source = (Path(__file__).resolve().parent.parent
+                     / "ram_app" / "ui.py").read_text(encoding="utf-8")
+        self.assertIn("self.browser.set_proxy_url(bridge.local_url)",
+                      ui_source)
+        self.assertIn("bridge.local_url if bridge is not None else proxy_url",
+                      ui_source)
+        self.assertIn("self.browser.set_proxy_url(_startup_bridge.local_url)",
+                      ui_source)
+        self.assertNotIn("self.browser.set_proxy_url(proxy_url)", ui_source)
+
+    def test_validate_cached_pool_ranks_by_burst_smoothness(self):
+        import ram_app.network_route as nr
+
+        def entry(url, latency):
+            return nr.DiscoveredProxy(
+                url=url, latency_ms=latency, exit_ip="203.0.113.1",
+                country_code="SG", checked_at=1.0)
+
+        jittery = entry("socks5://203.0.113.1:18080", 250)
+        steady = entry("socks5://203.0.113.2:18081", 260)
+        dead = entry("socks5://203.0.113.3:18082", 999)
+        bursts = {jittery.url: (6, 250, 200), steady.url: (6, 260, 10),
+                  dead.url: (0, 0, 0)}
+        with mock.patch.object(
+                nr, "_burst_check",
+                side_effect=lambda parsed, **kw: bursts[parsed.url]):
+            ranked = nr.validate_cached_pool([jittery, steady, dead],
+                                             timeout=6.0)
+        self.assertEqual([item.url for item in ranked],
+                         [steady.url, jittery.url, dead.url])
+        self.assertEqual(ranked[0].latency_ms, 260)
+
+    def test_validate_cached_pool_fallback_single_get(self):
+        import ram_app.network_route as nr
+
+        def entry(url):
+            return nr.DiscoveredProxy(
+                url=url, latency_ms=111, exit_ip="203.0.113.1",
+                country_code="SG", checked_at=1.0)
+
+        first = entry("socks5://203.0.113.1:18080")
+        second = entry("socks5://203.0.113.2:18081")
+
+        def measure(parsed, timeout=8.0, path="/"):
+            return 0.3 if parsed.host == "203.0.113.2" else None
+
+        with mock.patch.object(nr, "_burst_check", return_value=(2, 300, 40)), \
+                mock.patch.object(nr, "_measure_roblox_get", side_effect=measure):
+            ranked = nr.validate_cached_pool([first, second], timeout=6.0)
+        self.assertEqual([item.url for item in ranked], [second.url, first.url])
+        self.assertEqual(ranked[0].latency_ms, 300)
+
+    def test_validate_cached_pool_empty_when_nothing_reaches(self):
+        import ram_app.network_route as nr
+
+        entry = nr.DiscoveredProxy(
+            url="socks5://203.0.113.1:18080", latency_ms=100,
+            exit_ip="203.0.113.1", country_code="SG", checked_at=1.0)
+        with mock.patch.object(nr, "_burst_check", return_value=(0, 0, 0)), \
+                mock.patch.object(
+                    nr, "_measure_roblox_get", return_value=None):
+            self.assertEqual(nr.validate_cached_pool([entry], timeout=6.0), [])
 
     def test_finalist_ranking_prefers_smooth_burst(self):
         import ram_app.network_route as nr

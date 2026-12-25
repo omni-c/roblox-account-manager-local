@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.0.7 is the current version.** v1.0.0–v1.0.6 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.8 is the current version.** v1.0.0–v1.0.7 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.8 — 2026-12-24
+
+### Fixed
+
+- **The WebView2 login window now actually uses the pooled bridge.** The helper process was handed only the winning upstream URL and built its own single-upstream bridge, so the login page had no failover or racing at all — when that one proxy (the same 952 ms exit in every report) choked under Chromium's connection burst, the page died with `ERR_TUNNEL_CONNECTION_FAILED` and only a full rediscovery could save it. The helper now receives the UI-process pool bridge's loopback URL at startup, on settings apply, and on every discovery finish, so the login window rides the same raced/failover pool (with in-place pool swaps on the stable port) as API checks.
+- **Cached pools are burst-revalidated, not single-GET raced.** A half-dead cache entry passes one GET and collapses under Chromium's parallel load; cache validation now runs the same parallel burst test as discovery (ranked by the smoothness score), falling back to single-GET order only when nothing passes the burst, and to full discovery when nothing reaches roblox.com.
+- **Bridge races in stages.** Parallel races now fan out to at most four upstreams per stage (the remaining upstreams form the next stage), so a Chromium connection burst multiplied by a 10-proxy pool no longer storms the public proxies into refusal; and the first connections after a pool is set race immediately instead of waiting out the 3s Phase A timeout to seed the timing EMA.
 
 ## v1.0.7 — 2026-12-24
 

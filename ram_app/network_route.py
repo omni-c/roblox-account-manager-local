@@ -43,6 +43,10 @@ _FAILOVER_TIMEOUT = 8.0
 _PREFERRED_QUICK_TIMEOUT = 3.0
 _SLOW_PREFERRED_SECONDS = 0.7
 _RACE_WAIT_TIMEOUT = 12.0
+# Mỗi đợt đua mở tối đa bấy nhiêu upstream song song: burst kết nối của
+# Chromium nhân với pool 10 con sẽ thành bão kết nối dội vào chính các proxy
+# public — bão đó làm proxy sống sót gục và refuse hàng loạt.
+_RACE_FANOUT = 4
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
 _BRIDGE_IDLE_TIMEOUT = 180.0
@@ -507,7 +511,10 @@ class LocalBridgeProxy:
         # nhanh theo đường nhanh nhất, không bám proxy thắng cũ đã chậm).
         with self._upstreams_lock:
             preferred_ema = self._open_ema.get(preferred)
-        skip_phase_a = preferred_ema is not None and preferred_ema > _SLOW_PREFERRED_SECONDS
+        # Chưa có EMA (mới đặt pool, đúng lúc burst kết nối đầu tiên của
+        # Chromium ập vào): đua ngay thay vì chờ Phase A tới 3s ở một upstream
+        # chưa biết nhanh hay chậm — kết quả đua đầu tiên sẽ seed EMA.
+        skip_phase_a = preferred_ema is None or preferred_ema > _SLOW_PREFERRED_SECONDS
         # Sàn chờ tỉ lệ theo EMA (0.5s): upstream đang nhanh thì phát hiện
         # treo và đua ngay thay vì chờ cứng 1s như trước.
         phase_a_timeout = (
@@ -528,7 +535,7 @@ class LocalBridgeProxy:
         order = [preferred] + [
             index for index in range(len(upstreams)) if index != preferred]
 
-        def _race_once():
+        def _race_once(indices):
             """Một lượt đua: trả (winner|None, mọi upstream đã báo cáo)."""
             results: queue.Queue = queue.Queue()
             stop = threading.Event()
@@ -554,7 +561,7 @@ class LocalBridgeProxy:
             threads = [
                 threading.Thread(target=_worker, args=(index,),
                                  name="ram-sg-bridge-race", daemon=True)
-                for index in order
+                for index in indices
             ]
             for thread in threads:
                 thread.start()
@@ -587,16 +594,31 @@ class LocalBridgeProxy:
                         pass
             return winner, received == len(threads)
 
-        for race_pass in range(2):
-            winner, all_reported = _race_once()
-            if winner is not None:
-                _remember(winner[0], winner[3])
-                return winner[1], winner[2]
-            # Lượt hai chỉ khi mọi upstream đều thất bại nhanh (bị từ chối
-            # thoáng qua lúc nghẹt kết nối); đã chờ hết hạn đua thì thôi.
-            if not all_reported or race_pass == 1:
+        # Đua theo đợt (mỗi đợt tối đa _RACE_FANOUT upstream): đợt sau chỉ
+        # chạy khi đợt trước thất bại nhanh toàn bộ. Mọi đợt đều thất bại
+        # nhanh thì đua lại toàn pool một lượt sau khoảng nghỉ (proxy từ
+        # chối thoáng qua lúc nghẹt); đã chờ hết hạn đua thì thôi.
+        stages = [order[:_RACE_FANOUT]]
+        if len(order) > _RACE_FANOUT:
+            stages.append(order[_RACE_FANOUT:])
+        winner = None
+        all_fast = True
+        for stage_index, stage in enumerate(stages):
+            stage_winner, all_reported = _race_once(stage)
+            if stage_winner is not None:
+                winner = stage_winner
                 break
+            if not all_reported:
+                all_fast = False
+                break
+            if stage_index + 1 < len(stages):
+                time.sleep(0.25)
+        if winner is None and all_fast:
             time.sleep(0.4)
+            winner, _all_reported = _race_once(order)
+        if winner is not None:
+            _remember(winner[0], winner[3])
+            return winner[1], winner[2]
         self._record_tunnel_failure()
         raise _UpstreamError(
             "All Singapore upstreams failed to open a tunnel.") from last_error
@@ -1436,6 +1458,69 @@ def first_reachable_proxy(urls, timeout: float = 6.0) -> tuple[str, int] | None:
         return None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def validate_cached_pool(pool, timeout: float = 6.0,
+                         limit: int = 6) -> list[DiscoveredProxy]:
+    """Xác minh lại pool cache bằng burst song song như lúc dò tìm thật.
+
+    Validate cũ chỉ đua một GET đơn: proxy "sống nửa vời" qua được một GET
+    lẻ nhưng gục ngay dưới burst kết nối của Chromium, khiến trang login
+    chết dù trạng thái hiện "ready". Ở đây tối đa ``limit`` proxy đầu được
+    burst-check song song; proxy đạt >=4/6 GET xếp theo điểm mượt (trung
+    bình burst + jitter), các entry còn lại giữ phía sau làm dự phòng.
+    Không proxy nào đạt burst thì hạ xuống tiêu chí GET đơn như cũ (không
+    bao giờ loại lựa chọn sống-duy-nhất); không proxy nào tới được
+    roblox.com thì trả [] để caller dò tìm mới toàn bộ."""
+    entries = [entry for entry in pool
+               if clean_proxy_url(getattr(entry, "url", ""))][:limit]
+    if not entries:
+        return []
+
+    def _check(entry):
+        try:
+            parsed = parse_proxy_url(entry.url)
+        except Exception:  # noqa: BLE001 - entry cache hỏng thì bỏ qua
+            return None
+        successes, avg_ms, jitter_ms = _burst_check(parsed, timeout=timeout)
+        return successes, avg_ms, jitter_ms, entry
+
+    with ThreadPoolExecutor(max_workers=min(6, len(entries)),
+                            thread_name_prefix="ram-sg-cacheval") as executor:
+        outcomes = [item for item in executor.map(_check, entries) if item]
+    good = [item for item in outcomes if item[0] >= 4]
+    if good:
+        good.sort(key=lambda item: (-item[0], item[1] + item[2], item[1],
+                                    item[3].latency_ms))
+        ranked: list[DiscoveredProxy] = [
+            DiscoveredProxy(
+                url=entry.url,
+                latency_ms=avg_ms or entry.latency_ms,
+                exit_ip=entry.exit_ip,
+                country_code=entry.country_code,
+                checked_at=entry.checked_at,
+            )
+            for _successes, avg_ms, _jitter_ms, entry in good
+        ]
+        good_urls = {entry.url for entry in ranked}
+        ranked.extend(entry for entry in pool if entry.url not in good_urls)
+        return ranked
+    hit = first_reachable_proxy([entry.url for entry in entries],
+                                timeout=timeout)
+    if hit is None:
+        return []
+    url, latency_ms = hit
+    head = next(entry for entry in entries if entry.url == url)
+    return [
+        DiscoveredProxy(
+            url=head.url,
+            latency_ms=latency_ms,
+            exit_ip=head.exit_ip,
+            country_code=head.country_code,
+            checked_at=head.checked_at,
+        ),
+        *(entry for entry in entries if entry.url != url),
+    ]
 
 
 def load_sg_cache(path: Path) -> dict | None:

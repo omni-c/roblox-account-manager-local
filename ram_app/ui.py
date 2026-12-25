@@ -70,7 +70,6 @@ from .network_route import (
     discover_singapore_proxy,
     ensure_bridge,
     ensure_bridge_pool,
-    first_reachable_proxy,
     load_sg_cache,
     redact_proxy_url,
     save_sg_pool,
@@ -78,6 +77,7 @@ from .network_route import (
     sg_cache_needs_refresh,
     sg_cache_pool,
     stop_route_bridge,
+    validate_cached_pool,
 )
 from .session_maintenance import (
     MaintenanceResult,
@@ -166,7 +166,25 @@ class App(tk.Tk):
         if self.settings.get("apply_773_fix", True):
             self.cookie_lock.enable()
         self.browser = BrowserLoginManager(self.config_dir, self.crypto)
-        self.browser.set_proxy_url(self._active_proxy_url())
+        # Bridge pool của UI process ngay từ khởi động: helper WebView2 dùng
+        # cổng loopback này (failover/race thật), không dùng thẳng URL
+        # upstream thắng như trước (bridge một-proxy trong helper).
+        _startup_proxy = self._active_proxy_url()
+        if _startup_proxy and self.settings.get("sg_route_enabled"):
+            try:
+                _startup_pool = (
+                    [entry.url for entry in sg_cache_pool(self._sg_cache)]
+                    if self.settings.get("sg_route_mode") == "auto" else [])
+                _startup_bridge = (ensure_bridge_pool(_startup_pool)
+                                   if _startup_pool
+                                   else ensure_bridge(_startup_proxy))
+                _startup_bridge.set_failure_callback(
+                    self._signal_bridge_failure)
+                self.browser.set_proxy_url(_startup_bridge.local_url)
+            except Exception:  # startup fallback: giữ URL upstream
+                self.browser.set_proxy_url(_startup_proxy)
+        else:
+            self.browser.set_proxy_url("")
         self.theme = ThemeManager(
             self, self.settings.get("theme", "midnight"),
             custom_themes=self.custom_themes, settings=self.settings,
@@ -1549,8 +1567,8 @@ class App(tk.Tk):
         """Đồng bộ SG route cho API + WebView login; tắt thì dừng bridge."""
         proxy_url = self._active_proxy_url()
         self.api.set_proxy_url(proxy_url)
-        self.browser.set_proxy_url(proxy_url)
         if not self.settings.get("sg_route_enabled"):
+            self.browser.set_proxy_url("")
             stop_route_bridge()
             self._sg_status = {"state": "off"}
             return
@@ -1565,6 +1583,10 @@ class App(tk.Tk):
                 else:
                     bridge = ensure_bridge(proxy_url)
                 bridge.set_failure_callback(self._signal_bridge_failure)
+                # Helper (tiến trình riêng) phải dùng cổng bridge pool của
+                # UI process qua local_url — đưa thẳng URL upstream thắng
+                # là tự tạo bridge một-proxy trong helper, mất failover.
+                self.browser.set_proxy_url(bridge.local_url)
                 if self.settings.get("sg_route_mode") != "auto":
                     # Custom mode không có discovery cập nhật mốc trạng thái:
                     # làm tươi mốc "updated" tại đây để dialog không hiện
@@ -1588,6 +1610,7 @@ class App(tk.Tk):
             self.log(f"Singapore route ON via {redact_proxy_url(proxy_url)} "
                      "(Roblox Web login + API checks)")
         elif self.settings.get("sg_route_mode") == "auto":
+            self.browser.set_proxy_url("")
             self.log("Finding the fastest Singapore proxy...")
             self.ensure_sg_route_async()
 
@@ -1635,18 +1658,18 @@ class App(tk.Tk):
         }
         try:
             if not force:
-                pool = sg_cache_pool(self._sg_cache)
-                hit = first_reachable_proxy(
-                    [entry.url for entry in pool], timeout=6.0)
-                if hit is not None:
-                    url, latency_ms = hit
-                    entry = next(p for p in pool if p.url == url)
+                # Burst-validate như lúc dò thật: một GET đơn lẻ cho qua cả
+                # proxy gục dưới tải song song của Chromium.
+                pool = validate_cached_pool(
+                    sg_cache_pool(self._sg_cache), timeout=6.0)
+                if pool:
+                    entry = pool[0]
                     outcome.update(
-                        ok=True, url=url, latency_ms=latency_ms,
+                        ok=True, url=entry.url, latency_ms=entry.latency_ms,
                         exit_ip=entry.exit_ip,
                         country_code=entry.country_code or "SG",
-                        pool=[entry, *(p for p in pool if p.url != url)],
-                        message="Cached Singapore proxy is still reachable.",
+                        pool=list(pool),
+                        message="Cached Singapore proxy pool revalidated.",
                     )
                     self.post_event(self._finish_sg_route, outcome)
                     return
@@ -1752,7 +1775,7 @@ class App(tk.Tk):
                 }
             proxy_url = str(outcome.get("url", ""))
             self.api.set_proxy_url(proxy_url)
-            self.browser.set_proxy_url(proxy_url)
+            bridge = None
             try:
                 pool_urls = [entry.url for entry in pool]
                 bridge = (ensure_bridge_pool(pool_urls) if pool_urls
@@ -1760,6 +1783,12 @@ class App(tk.Tk):
                 bridge.set_failure_callback(self._signal_bridge_failure)
             except Exception:  # noqa: S110 - first request surfaces it cleanly
                 pass
+            # WebView2 nằm ở helper tiến trình riêng: cho nó dùng cổng bridge
+            # pool của UI process (local_url) để được failover/race thật;
+            # đưa thẳng URL upstream thắng vào env là bridge một-proxy
+            # trong helper — proxy thắng gục là trang login chết theo.
+            self.browser.set_proxy_url(
+                bridge.local_url if bridge is not None else proxy_url)
             self._maybe_top_up_sg_pool(len(pool))
             self._sg_status = {
                 "state": "ready",
