@@ -30,6 +30,7 @@ from ram_app.window_manager import (
     GWL_STYLE,
     SW_MINIMIZE,
     SW_RESTORE,
+    VK_SPACE,
     AntiAfkController,
     InstanceRegistry,
     LayoutSettings,
@@ -55,6 +56,9 @@ from ram_app.window_manager import (
     grid_size,
     macro_steps,
     merge_managed_flags,
+    mirror_char_for_vk,
+    mirror_client_point,
+    mirror_key_lparam,
     plan_layout,
     restore_ram_setting_backups,
     write_client_settings,
@@ -539,6 +543,70 @@ class BackendInitTests(unittest.TestCase):
         self.assertEqual(manager.backend_error(), "")
         backend.init_error = "user32: boom"
         self.assertEqual(manager.backend_error(), "user32: boom")
+
+
+class InputMirrorTests(unittest.TestCase):
+    def test_mirror_client_point_scales_and_clamps(self):
+        self.assertEqual(
+            mirror_client_point(100, 100, 200, 200, 400, 300), (200, 150))
+        self.assertEqual(mirror_client_point(0, 0, 200, 200, 400, 300), (0, 0))
+        self.assertEqual(
+            mirror_client_point(199, 199, 200, 200, 400, 300), (398, 298))
+        self.assertEqual(
+            mirror_client_point(250, -5, 200, 200, 400, 300), (399, 0))
+        # Same size keeps the exact pixel.
+        self.assertEqual(
+            mirror_client_point(37, 91, 800, 600, 800, 600), (37, 91))
+        # Degenerate sizes fall back to the raw point.
+        self.assertEqual(mirror_client_point(10, 20, 0, 0, 400, 300), (10, 20))
+
+    def test_mirror_key_lparam_bits(self):
+        down = mirror_key_lparam(0x11, False, False)
+        self.assertEqual(down & 0xFFFF, 1)
+        self.assertEqual((down >> 16) & 0xFF, 0x11)
+        self.assertEqual(down & (1 << 24), 0)
+        self.assertEqual(down & (3 << 30), 0)
+        up = mirror_key_lparam(0x11, True, True)
+        self.assertTrue(up & (1 << 24))
+        self.assertTrue(up & (1 << 30))
+        self.assertTrue(up & (1 << 31))
+
+    def test_mirror_char_for_vk(self):
+        self.assertEqual(mirror_char_for_vk(0x57), ord("w"))  # VK_W
+        self.assertEqual(mirror_char_for_vk(0x41), ord("a"))  # VK_A
+        self.assertEqual(mirror_char_for_vk(0x35), ord("5"))  # VK_5
+        self.assertEqual(mirror_char_for_vk(VK_SPACE), 0x20)
+        self.assertEqual(mirror_char_for_vk(0x10), 0)  # VK_SHIFT: no char
+
+    def test_backend_mirror_inert_without_win32(self):
+        backend = Win32Backend()
+        if backend.available:  # real Windows: hook install is manual-test territory
+            self.assertTrue(backend.set_input_mirror(False))
+            return
+        self.assertFalse(backend.set_input_mirror(True, lambda: (1, 2)))
+        self.assertTrue(backend.set_input_mirror(False))
+        self.assertFalse(backend.input_mirror_active())
+
+    def test_manager_delegates_to_backend_setter(self):
+        fake = FakeBackend()
+        calls = []
+
+        def fake_setter(enabled, provider=None):
+            calls.append((enabled, provider))
+            return True
+
+        fake.set_input_mirror = fake_setter
+        fake.input_mirror_active = lambda: True
+        manager = RobloxWindowManager(backend=fake)
+        provider = lambda: (111, 222)
+        self.assertTrue(manager.set_input_mirror(True, provider))
+        self.assertEqual(calls, [(True, provider)])
+        self.assertTrue(manager.input_mirror_active())
+
+    def test_manager_without_backend_mirror_support_fails_cleanly(self):
+        manager = RobloxWindowManager(backend=FakeBackend())  # no mirror API
+        self.assertFalse(manager.set_input_mirror(True, lambda: ()))
+        self.assertFalse(manager.input_mirror_active())
 
 
 class RegistryTests(unittest.TestCase):

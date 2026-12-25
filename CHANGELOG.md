@@ -2,8 +2,14 @@
 
 ## Publication boundary
 
-- **v1.0.8 is the current version.** v1.0.0–v1.0.7 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.0.9 is the current version.** v1.0.0–v1.0.8 are the previous public releases. Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.0.9 — 2026-12-24
+
+### Added
+
+- **Input link (mirror) for tracked Roblox windows (Windows page, OFF by default).** When enabled, key presses and clicks in the focused tracked Roblox window are mirrored live to every other tracked window: WASD/jump/shortcuts arrive as key messages with proper scan codes (plus `WM_CHAR`), and clicks (left/right/middle button and wheel) land at the same relative client position, scaled to each window's size, with the button state set on the preceding move message. Implementation uses low-level keyboard/mouse hooks that only *observe* real input — the focused window's own input is never altered or delayed beyond an immediate `CallNextHookEx`, injected/synthetic events are ignored so anti-AFK and macro pulses are not re-mirrored, and posted client messages reach background windows without focus-stealing flicker. Only windows RAM launched and currently tracks are ever linked, nothing is sent while the toggle is off, and mirroring stops the moment it is turned off (including at app shutdown). Note: input paths that bypass client messages (for example pointer-lock camera movement) cannot be duplicated this way — keyboard and clicks are the mirrored set.
 
 ## v1.0.8 — 2026-12-24
 

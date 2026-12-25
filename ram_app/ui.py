@@ -239,6 +239,9 @@ class App(tk.Tk):
         )
         self._last_launch_targets: dict[str, LaunchTarget] = {}
         self._tracked_windows: dict[int, WindowInfo] = {}
+        self._input_mirror_applied = False
+        self._apply_input_mirror(
+            bool(self.settings.get("input_mirror_enabled", False)), quiet=True)
         self._window_first_seen: dict[int, float] = {}
         self._priority_applied: dict[int, str] = {}
         self._relaunch_due: dict[str, float] = {}
@@ -713,6 +716,7 @@ class App(tk.Tk):
         self.afk_enabled_var = tk.BooleanVar(value=bool(s.get("anti_afk_enabled", False)))
         self.afk_interval_var = tk.StringVar(value=str(clean_anti_afk_interval_minutes(s.get("anti_afk_interval", 12))))
         self.afk_action_var = tk.StringVar(value=clean_anti_afk_action(s.get("anti_afk_action", "nudge")))
+        self.input_mirror_var = tk.BooleanVar(value=bool(s.get("input_mirror_enabled", False)))
         self.layout_mode_var = tk.StringVar(value=clean_choice(s.get("window_layout_mode"), ("auto", "grid", "fixed"), "auto"))
         self.layout_cols_var = tk.StringVar(value=str(clean_int(s.get("window_cols"), 0, 0, 16)))
         self.layout_rows_var = tk.StringVar(value=str(clean_int(s.get("window_rows"), 0, 0, 16)))
@@ -791,6 +795,10 @@ class App(tk.Tk):
                                            font=("Segoe UI", 8), anchor="w")
         self.macro_status_label._ram_i18n_skip = True
         self.macro_status_label.pack(side="left", padx=(10, 0))
+
+        section("Input link (mirror)")
+        check("Mirror keyboard + clicks to all linked Roblox windows", self.input_mirror_var)
+        hint("When a tracked Roblox window is focused, its key presses (WASD, jump, shortcuts) and clicks are mirrored to every other tracked Roblox window at the same relative position. Only windows RAM launched are linked, and your own input in the focused window is never altered. Turn this off when you do not want to drive every client at once.")
 
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
@@ -885,6 +893,7 @@ class App(tk.Tk):
             self.label_titles_var, self.sort_mode_var, self.monitor_var,
             self.priority_var, self.gfx_preset_var, self.fps_cap_var, self.volume_var,
             self.relaunch_enabled_var, self.relaunch_max_var, self.relaunch_cooldown_var,
+            self.input_mirror_var,
         ):
             variable.trace_add("write", lambda *_args: self._window_settings_changed())
         self._refresh_windows_list()
@@ -899,6 +908,7 @@ class App(tk.Tk):
         settings["anti_afk_enabled"] = bool(self.afk_enabled_var.get())
         settings["anti_afk_interval"] = clean_anti_afk_interval_minutes(self.afk_interval_var.get())
         settings["anti_afk_action"] = clean_anti_afk_action(self.afk_action_var.get())
+        settings["input_mirror_enabled"] = bool(self.input_mirror_var.get())
         settings["window_layout_mode"] = clean_choice(
             self.layout_mode_var.get(), ("auto", "grid", "fixed"), "auto")
         settings["window_cols"] = clean_int(self.layout_cols_var.get(), 0, 0, 16)
@@ -928,9 +938,46 @@ class App(tk.Tk):
         self.relaunch_breaker.max_times = settings["relaunch_max"]
         self.relaunch_breaker.cooldown_seconds = settings["relaunch_cooldown_min"] * 60.0
         self.save_settings(settings)
+        self._apply_input_mirror(bool(settings.get("input_mirror_enabled", False)))
         if settings["anti_afk_enabled"] and not self.window_manager.available:
             self.log(self._window_control_unavailable("Anti-AFK"),
                      "warning")
+
+    def _mirror_hwnds(self) -> tuple[int, ...]:
+        """HWND các cửa sổ Roblox RAM đang track (mirror worker đọc từ thread riêng)."""
+        try:
+            return tuple(window.hwnd
+                         for window in list(self._tracked_windows.values())
+                         if getattr(window, "hwnd", 0))
+        except Exception:
+            return ()
+
+    def _apply_input_mirror(self, enabled=None, *, quiet: bool = False) -> None:
+        """Bật/tắt link phím-chuột giữa các cửa sổ Roblox đã track. Idempotent:
+        chỉ gọi backend khi trạng thái thật thay đổi (trang Windows lưu
+        setting sau mỗi lần sửa biến nên không được log lặp)."""
+        if enabled is None:
+            var = getattr(self, "input_mirror_var", None)
+            if var is not None:
+                try:
+                    enabled = bool(var.get())
+                except Exception:
+                    enabled = bool(self.settings.get("input_mirror_enabled", False))
+            else:
+                enabled = bool(self.settings.get("input_mirror_enabled", False))
+        desired = bool(enabled) and self.window_manager.available
+        if desired == getattr(self, "_input_mirror_applied", False):
+            return
+        self._input_mirror_applied = desired
+        applied = self.window_manager.set_input_mirror(desired, self._mirror_hwnds)
+        if desired and not applied:
+            if not quiet:
+                self.log("Input link unavailable: "
+                         + self._window_control_unavailable("Input link"),
+                         "warning")
+        elif desired and not quiet:
+            self.log("Input link ON: keys and clicks mirror across tracked "
+                     "Roblox windows.", "success")
 
     def _tracked_instances_sorted(self):
         instances = []
@@ -3561,6 +3608,10 @@ class App(tk.Tk):
         if self._closing:
             return
         self._closing = True
+        try:
+            self.window_manager.set_input_mirror(False)
+        except Exception:  # noqa: S110 - shutdown must not hang
+            pass
         self.launch_cancel.set()
         self.check_cancel.set()
         self.maintenance_cancel.set()

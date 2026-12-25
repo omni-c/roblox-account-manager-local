@@ -25,6 +25,7 @@ from __future__ import annotations
 import ctypes
 import json
 import math
+import queue
 import random
 import re
 import sys
@@ -73,6 +74,32 @@ VK_A = 0x41
 VK_S = 0x53
 VK_D = 0x44
 
+# Input mirroring ("link" windows): low-level hook ids, messages, key bits.
+WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
+HC_ACTION = 0
+WM_QUIT = 0x0012
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_CHAR = 0x0102
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+WM_MOUSEMOVE = 0x0200
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP = 0x0208
+WM_MOUSEWHEEL = 0x020A
+MK_LBUTTON = 0x0001
+MK_RBUTTON = 0x0002
+MK_MBUTTON = 0x0010
+LLKHF_EXTENDED = 0x01
+LLKHF_INJECTED = 0x10
+LLKHF_UP = 0x80
+LLMHF_INJECTED = 0x01
+
 LAYOUT_MODES = ("auto", "grid", "fixed")
 SORT_MODES = ("manual", "name", "pid")
 ANTI_AFK_ACTIONS = ("nudge", "space", "zoom", "rotate")
@@ -84,6 +111,52 @@ _PRIORITY_CLASS = {
     "high": 0x00000100,
 }
 GFX_PRESETS = ("default", "light", "lowcpu", "lowest")
+
+
+def mirror_client_point(src_x: int, src_y: int, src_w: int, src_h: int,
+                        dst_w: int, dst_h: int) -> tuple[int, int]:
+    """Map a source client point to a target client point by relative position.
+
+    Same-size windows keep the exact pixel; differently sized windows scale
+    proportionally (top-left anchored), clamped inside the target client area.
+    """
+    if src_w <= 0 or src_h <= 0 or dst_w <= 0 or dst_h <= 0:
+        return int(src_x), int(src_y)
+    fraction_x = min(max(src_x / src_w, 0.0), 1.0)
+    fraction_y = min(max(src_y / src_h, 0.0), 1.0)
+    return (min(dst_w - 1, max(0, round(fraction_x * dst_w))),
+            min(dst_h - 1, max(0, round(fraction_y * dst_h))))
+
+
+def mirror_key_lparam(scan_code: int, extended: bool, key_up: bool,
+                      repeat: int = 1) -> int:
+    """Build the lParam for a mirrored WM_KEYDOWN/WM_KEYUP message."""
+    value = (repeat & 0xFFFF) | ((scan_code & 0xFF) << 16)
+    if extended:
+        value |= 1 << 24
+    if key_up:
+        value |= (1 << 30) | (1 << 31)
+    return value & 0xFFFFFFFF
+
+
+def mirror_char_for_vk(vk: int) -> int:
+    """Character code for the WM_CHAR that follows a key-down, or 0 for none."""
+    if 0x41 <= vk <= 0x5A:  # VK_A..VK_Z -> lowercase a-z
+        return vk + 0x20
+    if 0x30 <= vk <= 0x39:  # VK_0..VK_9
+        return vk
+    if vk == VK_SPACE:
+        return 0x20
+    if vk in (0x08, 0x09, 0x0D):  # VK_BACK, VK_TAB, VK_RETURN
+        return vk
+    return 0
+
+
+_MOUSE_MIRROR_STATES = {
+    WM_LBUTTONDOWN: MK_LBUTTON,
+    WM_RBUTTONDOWN: MK_RBUTTON,
+    WM_MBUTTONDOWN: MK_MBUTTON,
+}
 
 
 def clean_int(value: object, default: int, minimum: int, maximum: int) -> int:
@@ -453,6 +526,29 @@ def sort_windows(windows: list[WindowInfo], sort_mode: str,
 # Win32 backend
 # ---------------------------------------------------------------------------
 
+class _POINT(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", _POINT), ("mouseData", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", ctypes.c_uint32), ("scanCode", ctypes.c_uint32),
+                ("flags", ctypes.c_uint32), ("time", ctypes.c_uint32),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _MSG(ctypes.Structure):
+    _fields_ = [("hwnd", ctypes.c_void_p), ("message", ctypes.c_uint32),
+                ("wParam", ctypes.c_size_t), ("lParam", ctypes.c_size_t),
+                ("time", ctypes.c_uint32), ("pt", _POINT),
+                ("lPrivate", ctypes.c_uint32)]
+
+
 class _RECT(ctypes.Structure):
     _fields_ = [("left", ctypes.c_int32), ("top", ctypes.c_int32),
                 ("right", ctypes.c_int32), ("bottom", ctypes.c_int32)]
@@ -576,6 +672,15 @@ class Win32Backend:
         self._ntdll = None
         self.init_error = ""
         self._missing_functions: tuple[str, ...] = ()
+        self._mirror_thread: threading.Thread | None = None
+        self._mirror_worker_thread: threading.Thread | None = None
+        self._mirror_proc = None
+        self._mirror_hooks: dict[str, int] = {}
+        self._mirror_provider = None
+        self._mirror_queue: queue.Queue | None = None
+        self._mirror_stop: threading.Event | None = None
+        self._mirror_thread_id = 0
+        self._mirror_error = ""
         if sys.platform.startswith("win"):
             errors: list[str] = []
 
@@ -651,6 +756,24 @@ class Win32Backend:
             setup(u, "MapVirtualKeyW", [ctypes.c_uint32, ctypes.c_uint32], ctypes.c_uint32)
             setup(u, "SendInput",
                   [ctypes.c_uint32, ctypes.POINTER(_INPUT), ctypes.c_int], ctypes.c_uint32)
+            # Input mirroring ("link" windows): low-level hooks + posted input.
+            setup(u, "SetWindowsHookExW",
+                  [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32],
+                  ctypes.c_void_p)
+            setup(u, "UnhookWindowsHookEx", [ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "CallNextHookEx",
+                  [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_size_t],
+                  ctypes.c_ssize_t)
+            setup(u, "GetMessageW",
+                  [ctypes.POINTER(_MSG), ctypes.c_void_p, ctypes.c_uint32,
+                   ctypes.c_uint32], ctypes.c_int)
+            setup(u, "PostThreadMessageW",
+                  [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                   ctypes.c_void_p], ctypes.c_bool)
+            setup(u, "ScreenToClient",
+                  [ctypes.c_void_p, ctypes.POINTER(_POINT)], ctypes.c_bool)
+            setup(u, "GetClientRect",
+                  [ctypes.c_void_p, ctypes.POINTER(_RECT)], ctypes.c_bool)
         if self._dwmapi is not None:
             setup(self._dwmapi, "DwmGetWindowAttribute",
                   [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32],
@@ -672,6 +795,7 @@ class Win32Backend:
             setup(k, "SetPriorityClass", [ctypes.c_void_p, ctypes.c_uint32], ctypes.c_bool)
             setup(k, "EmptyWorkingSet", [ctypes.c_void_p], ctypes.c_bool)
             setup(k, "GetCurrentThreadId", [], ctypes.c_uint32)
+            setup(k, "GetModuleHandleW", [ctypes.c_wchar_p], ctypes.c_void_p)
             mem_args = [ctypes.c_void_p, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS),
                         ctypes.c_uint32]
             get_mem = (_configure_function(k, "K32GetProcessMemoryInfo", mem_args,
@@ -1044,6 +1168,233 @@ class Win32Backend:
             return False
 
 
+    # -- input mirroring ("link" windows) -----------------------------------
+    # Low-level keyboard/mouse hooks observe real input; while a linked
+    # (tracked) Roblox window is in the foreground, a copy of each key press
+    # or click is posted to every other linked window at the same relative
+    # client position. The user's own input in the focused window is never
+    # modified (the hook only enqueues a copy and immediately calls the next
+    # hook), injected/synthetic events are ignored, and client messages let
+    # background windows receive input without stealing focus.
+
+    def set_input_mirror(self, enabled: bool, provider=None) -> bool:
+        """Bật/tắt nhân bản phím+chuột. provider() trả tuple HWND các cửa sổ
+        Roblox đã link (UI cấp). False nếu backend/hook không sẵn sàng."""
+        if enabled:
+            return self._start_input_mirror(provider)
+        self._stop_input_mirror()
+        return True
+
+    def input_mirror_active(self) -> bool:
+        thread = self._mirror_thread
+        return thread is not None and thread.is_alive()
+
+    def _start_input_mirror(self, provider) -> bool:
+        if not self.available or provider is None:
+            return False
+        required = ("SetWindowsHookExW", "UnhookWindowsHookEx", "CallNextHookEx",
+                    "GetMessageW", "PostThreadMessageW", "PostMessageW",
+                    "GetForegroundWindow", "ScreenToClient", "GetClientRect",
+                    "MapVirtualKeyW")
+        if any(getattr(self._user32, name, None) is None for name in required):
+            self._mirror_error = "input mirroring functions unavailable"
+            return False
+        if self.input_mirror_active():
+            self._mirror_provider = provider
+            return True
+        self._mirror_provider = provider
+        self._mirror_error = ""
+        self._mirror_queue = queue.Queue(maxsize=512)
+        self._mirror_stop = threading.Event()
+        ready = threading.Event()
+        worker = threading.Thread(target=self._mirror_worker_main,
+                                  name="ram-input-mirror-worker", daemon=True)
+        hook_thread = threading.Thread(target=self._mirror_hook_main,
+                                       args=(ready,),
+                                       name="ram-input-mirror-hook", daemon=True)
+        self._mirror_worker_thread = worker
+        self._mirror_thread = hook_thread
+        worker.start()
+        hook_thread.start()
+        if not ready.wait(timeout=3.0) or self._mirror_error:
+            self._stop_input_mirror()
+            return False
+        return True
+
+    def _stop_input_mirror(self) -> None:
+        if self._mirror_stop is not None:
+            self._mirror_stop.set()
+        thread_id = self._mirror_thread_id
+        post = getattr(self._user32, "PostThreadMessageW", None) \
+            if self._user32 is not None else None
+        if thread_id and post is not None:
+            try:
+                post(thread_id, WM_QUIT, None, None)
+            except Exception:  # noqa: S110 - best-effort thread wakeup
+                pass
+        for thread in (self._mirror_worker_thread, self._mirror_thread):
+            if thread is not None:
+                thread.join(timeout=2.0)
+        self._mirror_worker_thread = None
+        self._mirror_thread = None
+        self._mirror_hooks = {}
+        self._mirror_proc = None
+        self._mirror_thread_id = 0
+
+    def _mirror_hook_main(self, ready: threading.Event) -> None:
+        user32 = self._user32
+        kernel32 = self._kernel32
+        events = self._mirror_queue
+        hooks: dict[str, int] = {}
+
+        def _enqueue(item) -> None:
+            try:
+                events.put_nowait(item)
+            except Exception:  # noqa: S110 - queue full: drop copy, input unaffected
+                pass
+
+        def _proc(code, wparam, lparam):
+            try:
+                if code == HC_ACTION and events is not None:
+                    if wparam in (WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP):
+                        data = ctypes.cast(
+                            lparam, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
+                        if not (data.flags & LLKHF_INJECTED):
+                            _enqueue(("key", int(data.vkCode), int(data.scanCode),
+                                      int(data.flags),
+                                      wparam in (WM_KEYUP, WM_SYSKEYUP),
+                                      wparam in (WM_SYSKEYDOWN, WM_SYSKEYUP)))
+                    elif wparam in _MOUSE_MIRROR_STATES or wparam in (
+                            WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP,
+                            WM_MOUSEWHEEL):
+                        data = ctypes.cast(
+                            lparam, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
+                        if not (data.flags & LLMHF_INJECTED):
+                            _enqueue(("mouse", int(wparam), int(data.pt.x),
+                                      int(data.pt.y), int(data.mouseData)))
+            except Exception:  # noqa: S110 - hook must always call next
+                pass
+            handle = hooks.get("mouse" if wparam >= WM_MOUSEMOVE else "key")
+            return user32.CallNextHookEx(handle, code, wparam, lparam)
+
+        callback_type = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+        proc = callback_type(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t,
+                             ctypes.c_size_t)(_proc)
+        self._mirror_proc = proc
+        if kernel32 is not None and getattr(kernel32, "GetCurrentThreadId", None):
+            self._mirror_thread_id = int(kernel32.GetCurrentThreadId())
+        get_module = getattr(kernel32, "GetModuleHandleW", None) \
+            if kernel32 is not None else None
+        hmod = get_module(None) if get_module is not None else None
+        hooks["key"] = int(user32.SetWindowsHookExW(
+            WH_KEYBOARD_LL, proc, hmod, 0) or 0)
+        hooks["mouse"] = int(user32.SetWindowsHookExW(
+            WH_MOUSE_LL, proc, hmod, 0) or 0)
+        if not hooks["key"] or not hooks["mouse"]:
+            self._mirror_error = "SetWindowsHookExW failed"
+            for handle in hooks.values():
+                if handle:
+                    user32.UnhookWindowsHookEx(handle)
+            ready.set()
+            return
+        self._mirror_hooks = hooks
+        ready.set()
+        message = _MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            pass
+        for handle in hooks.values():
+            user32.UnhookWindowsHookEx(handle)
+
+    def _mirror_worker_main(self) -> None:
+        events = self._mirror_queue
+        stop = self._mirror_stop
+        while stop is None or not stop.is_set():
+            try:
+                event = events.get(timeout=0.25)
+            except Exception:  # noqa: S112 - queue timeout is the normal wakeup
+                continue
+            try:
+                self._dispatch_mirror_event(event)
+            except Exception:  # noqa: S110 - one bad event must not kill mirroring
+                pass
+
+    def _dispatch_mirror_event(self, event) -> None:
+        provider = self._mirror_provider
+        if provider is None:
+            return
+        try:
+            hwnds = [int(hwnd) for hwnd in provider() if hwnd]
+        except Exception:
+            return
+        if len(hwnds) < 2:
+            return
+        user32 = self._user32
+        foreground = int(user32.GetForegroundWindow() or 0)
+        if foreground not in hwnds:
+            return
+        targets = [hwnd for hwnd in hwnds if hwnd != foreground]
+        if event[0] == "key":
+            _kind, vk, scan_code, flags, key_up, system = event
+            if not scan_code:
+                scan_code = int(user32.MapVirtualKeyW(vk, 0))
+            lparam = mirror_key_lparam(
+                scan_code, bool(flags & LLKHF_EXTENDED), key_up)
+            if key_up and system:
+                message = WM_SYSKEYUP
+            elif key_up:
+                message = WM_KEYUP
+            elif system:
+                message = WM_SYSKEYDOWN
+            else:
+                message = WM_KEYDOWN
+            for target in targets:
+                user32.PostMessageW(target, message, vk, lparam)
+            if not key_up and not system:
+                char_code = mirror_char_for_vk(vk)
+                if char_code:
+                    for target in targets:
+                        user32.PostMessageW(target, WM_CHAR, char_code, lparam)
+            return
+        if event[0] != "mouse":
+            return
+        _kind, wparam, screen_x, screen_y, mouse_data = event
+        point = _POINT(screen_x, screen_y)
+        if not user32.ScreenToClient(foreground, ctypes.byref(point)):
+            return
+        src_rect = _RECT()
+        if not user32.GetClientRect(foreground, ctypes.byref(src_rect)):
+            return
+        src_w = int(src_rect.right - src_rect.left)
+        src_h = int(src_rect.bottom - src_rect.top)
+        src_x, src_y = int(point.x), int(point.y)
+        if not (0 <= src_x < src_w and 0 <= src_y < src_h):
+            return  # click outside the source client area: nothing to mirror
+        if wparam == WM_MOUSEWHEEL:
+            message = WM_MOUSEWHEEL
+            state = mouse_data & 0xFFFF0000
+            pre_move = False
+        elif wparam in _MOUSE_MIRROR_STATES:
+            message = wparam
+            state = _MOUSE_MIRROR_STATES[wparam]
+            pre_move = True
+        else:  # button releases
+            message = wparam
+            state = 0
+            pre_move = False
+        for target in targets:
+            dst_rect = _RECT()
+            if not user32.GetClientRect(target, ctypes.byref(dst_rect)):
+                continue
+            dst_x, dst_y = mirror_client_point(
+                src_x, src_y, src_w, src_h,
+                int(dst_rect.right - dst_rect.left),
+                int(dst_rect.bottom - dst_rect.top))
+            packed = ((dst_y & 0xFFFF) << 16) | (dst_x & 0xFFFF)
+            if pre_move:
+                user32.PostMessageW(target, WM_MOUSEMOVE, state, packed)
+            user32.PostMessageW(target, message, state, packed)
+
+
 # ---------------------------------------------------------------------------
 # Window manager (backend-driven)
 # ---------------------------------------------------------------------------
@@ -1264,6 +1615,26 @@ class RobloxWindowManager:
     def set_title(self, hwnd: int, title: str) -> bool:
         try:
             return bool(self.backend.set_window_text(hwnd, title))
+        except Exception:
+            return False
+
+    def set_input_mirror(self, enabled: bool, hwnds_provider=None) -> bool:
+        """Nhân bản phím/chuột từ cửa sổ Roblox đang focus sang các cửa sổ
+        còn lại (provider() trả tuple HWND các cửa sổ đã link)."""
+        setter = getattr(self.backend, "set_input_mirror", None)
+        if setter is None:
+            return False
+        try:
+            return bool(setter(enabled, hwnds_provider))
+        except Exception:
+            return False
+
+    def input_mirror_active(self) -> bool:
+        getter = getattr(self.backend, "input_mirror_active", None)
+        if getter is None:
+            return False
+        try:
+            return bool(getter())
         except Exception:
             return False
 
