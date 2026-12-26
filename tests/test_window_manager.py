@@ -70,6 +70,8 @@ from ram_app.window_manager import (
     clean_anti_afk_action,
     clean_anti_afk_interval_minutes,
     clean_macro_preset,
+    clear_legacy_exe_client_settings,
+    client_settings_path,
     compute_rects,
     find_basic_settings_file,
     grid_size,
@@ -1079,6 +1081,35 @@ class BreakerTests(unittest.TestCase):
 
 
 class ClientSettingsTests(unittest.TestCase):
+    def test_client_settings_path_stays_out_of_exe_install_dir(self):
+        with tempfile.TemporaryDirectory() as temp:
+            local = Path(temp)
+            path = client_settings_path(
+                "/games/Roblox/Versions/version-fake/RobloxPlayerBeta.exe",
+                local_appdata=local)
+            self.assertEqual(
+                path,
+                local / "Roblox" / "ClientSettings" / "ClientAppSettings.json")
+            self.assertNotIn("Versions", path.parts)
+
+    def test_clear_legacy_exe_client_settings_removes_only_managed_keys(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exe_dir = Path(temp) / "Versions" / "version-fake"
+            settings_dir = exe_dir / "ClientSettings"
+            settings_dir.mkdir(parents=True)
+            target = settings_dir / "ClientAppSettings.json"
+            target.write_text(json.dumps({
+                "DFFlagTextureQualityOverrideEnabled": "True",
+                "UserOwnFlag": "keep",
+            }), encoding="utf-8")
+            exe = str(exe_dir / "RobloxPlayerBeta.exe")
+            managed = ["DFFlagTextureQualityOverrideEnabled"]
+            self.assertTrue(clear_legacy_exe_client_settings(exe, managed))
+            remaining = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(remaining, {"UserOwnFlag": "keep"})
+            self.assertFalse(clear_legacy_exe_client_settings(exe, managed))
+            self.assertFalse(clear_legacy_exe_client_settings("", managed))
+
     def test_preset_flags_are_allowlisted(self):
         for preset in ("light", "lowcpu", "lowest"):
             self.assertTrue(build_gfx_flags(preset))

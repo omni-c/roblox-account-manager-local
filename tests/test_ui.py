@@ -169,6 +169,12 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertEqual(opened, [True, True])
         self.assertFalse(dialog._browser_started_without_proxy)
 
+    def test_launch_never_writes_roblox_settings_files(self):
+        # Regression (v1.3.2): launching must never apply performance file
+        # settings — preset/FPS/volume writes happen only from the explicit
+        # Apply buttons, never as a side effect of starting a client.
+        self.assertFalse(hasattr(self.app, "_apply_performance_files"))
+
     def test_sg_tick_backs_off_after_failed_discovery(self):
         self.app.settings["sg_route_enabled"] = True
         self.app.settings["sg_route_mode"] = "auto"

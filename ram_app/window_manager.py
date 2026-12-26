@@ -2787,11 +2787,43 @@ class ClientSettingsWriteResult:
     error: str = ""
 
 
-def client_settings_path(exe_path: str) -> Path:
-    if exe_path:
-        return Path(exe_path).resolve().parent / "ClientSettings" / "ClientAppSettings.json"
-    local = Path.home() / "AppData" / "Local"
-    return local / "Roblox" / "ClientSettings" / "ClientAppSettings.json"
+def client_settings_path(exe_path: str, local_appdata: Path | None = None) -> Path:
+    """User-writable ClientAppSettings.json location.
+
+    Older RAM wrote inside the client install folder beside
+    RobloxPlayerBeta.exe (the Versions directory). That tree belongs to the
+    client itself — writing there is exactly what tamper detection looks
+    for — so RAM now only ever uses the documented per-user location
+    ``%LOCALAPPDATA%\\Roblox\\ClientSettings``. ``exe_path`` is accepted
+    for API compatibility and deliberately ignored for the returned path.
+    """
+    base = (Path(local_appdata) if local_appdata is not None
+            else Path.home() / "AppData" / "Local")
+    return base / "Roblox" / "ClientSettings" / "ClientAppSettings.json"
+
+
+def legacy_exe_client_settings_path(exe_path: str) -> Path:
+    """Pre-1.3.2 beside-exe location; used only to clean up flags written by
+    older RAM versions when the user explicitly restores settings files."""
+    return Path(exe_path).resolve().parent / "ClientSettings" / "ClientAppSettings.json"
+
+
+def clear_legacy_exe_client_settings(exe_path: str,
+                                     previously_managed: list[str]) -> bool:
+    """Remove RAM-managed flags from the legacy beside-exe settings file.
+
+    Returns True only when the file actually changed. Unknown user keys are
+    preserved (same merge rules as normal writes); a missing file or no
+    managed keys is a no-op.
+    """
+    if not exe_path or not previously_managed:
+        return False
+    path = legacy_exe_client_settings_path(exe_path)
+    if not path.is_file():
+        return False
+    result = write_client_settings(
+        path, "default", [str(k) for k in previously_managed])
+    return bool(result.ok and result.changed)
 
 
 def write_client_settings(path: Path, preset: str,
@@ -2966,7 +2998,7 @@ def apply_performance_file_settings(settings: dict, exe_path: str = "",
     caller can persist it.
     """
     messages: list[str] = []
-    path = client_settings_path(exe_path)
+    path = client_settings_path(exe_path, local_appdata)
     previously = settings.get("gfx_managed_keys") or []
     if not isinstance(previously, list):
         previously = []

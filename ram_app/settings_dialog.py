@@ -230,13 +230,13 @@ class SettingsDialog(Dialog):
             form, text="Enable multi-instance (hold ROBLOX_singletonMutex while app is open)",
             variable=self.multi_var,
         ).pack(anchor="w")
-        self.fix773_var = tk.BooleanVar(value=bool(settings.get("apply_773_fix", True)))
+        self.fix773_var = tk.BooleanVar(value=bool(settings.get("apply_773_fix", False)))
         ttk.Checkbutton(
             form, text="Apply RAM 773 fix (exclusive lock on RobloxCookies.dat)",
             variable=self.fix773_var,
         ).pack(anchor="w")
         self.label(
-            "773 fix does not modify file contents. Disable it or create no773fix.txt if Roblox reports a lock error.",
+            "773 fix holds an exclusive lock on RobloxCookies.dat without changing its contents. Off by default; enable only if multi-launch fails with error 773.",
             True,
         ).pack(fill="x", pady=(2, 6))
         self.startup_var = tk.BooleanVar(value=bool(settings.get("check_on_startup", False)))

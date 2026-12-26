@@ -375,6 +375,16 @@ class StorageTests(unittest.TestCase):
         with self.assertRaises(StorageError):
             store.save_accounts([])
 
+    def test_773_fix_defaults_off(self):
+        # v1.3.2: the exclusive RobloxCookies.dat lock is opt-in — new and
+        # migrated-default installs must not hold it unless the user enables
+        # the setting explicitly.
+        from ram_app.core import DEFAULT_SETTINGS
+
+        self.assertFalse(DEFAULT_SETTINGS["apply_773_fix"])
+        settings = self.store.load_settings()
+        self.assertFalse(settings["apply_773_fix"])
+
     def test_settings_are_validated_and_bool_refresh_migrates_to_ask(self):
         self.store.settings_path.write_text(json.dumps({"launch_delay": -4, "auto_refresh": True}))
         settings = self.store.load_settings()

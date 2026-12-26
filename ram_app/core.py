@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -78,7 +78,7 @@ DEFAULT_SETTINGS = {
     "launch_delay": 2.0,
     "auto_refresh": "ask",  # ask | always | never
     "multi_instance": True,
-    "apply_773_fix": True,
+    "apply_773_fix": False,
     "launch_mode": "auto",  # auto | protocol | direct
     "check_on_startup": False,
     # Public builds are opt-in: /v1 refresh can replace a browser session.
@@ -548,7 +548,7 @@ class AccountStore:
         except (TypeError, ValueError):
             settings["launch_delay"] = 2.0
         settings["multi_instance"] = _as_bool(settings.get("multi_instance", True), True)
-        settings["apply_773_fix"] = _as_bool(settings.get("apply_773_fix", True), True)
+        settings["apply_773_fix"] = _as_bool(settings.get("apply_773_fix", False), False)
         settings["check_on_startup"] = _as_bool(settings.get("check_on_startup", False), False)
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
         settings["sg_route_enabled"] = _as_bool(settings.get("sg_route_enabled", False), False)

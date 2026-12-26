@@ -2,8 +2,15 @@
 
 ## Publication boundary
 
-- **v1.3.1 is the current version.** v1.3.0 is the previous public release; v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.2 is the current version.** v1.3.1 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.2 — 2026-12-25
+
+### Fixed
+
+- **Launching a client no longer writes Roblox's own settings files — period.** Report: accounts banned with a "suspected client modification" flavor while using only RAM. Audit found the most tamper-looking footprint in the launch path: every launch re-applied the performance file settings, and the graphics preset was merged into `ClientAppSettings.json` **inside the client install folder beside RobloxPlayerBeta.exe** (the Versions tree). Any write inside the client's own installation directory is indistinguishable from client tampering to an integrity check, and repeated launch-time rewrites churn timestamps/content. Now: launches never touch Roblox settings files; preset/FPS-cap/volume apply only from the explicit Apply buttons on the Windows page; `ClientAppSettings.json` is only ever written to the documented per-user `%LOCALAPPDATA%\Roblox\ClientSettings` location (the beside-exe path helper is demoted to a cleanup-only legacy path); and the "Restore RAM-modified settings files" button additionally removes RAM-managed flags that older versions left beside the exe. GlobalBasicSettings backups continue to live in RAM's own folder, never beside Roblox's files.
+- **The 773 fix is off by default.** It held `RobloxCookies.dat` open with share-mode 0 (contents untouched, but an exclusive handle on a client file for the whole session). New installs and default migrations now leave the file completely alone; enable it in Settings only if multi-launch actually fails with error 773 (or create `no773fix.txt` as before). Existing explicit choices in saved settings are respected — check Settings → the 773 checkbox after upgrading.
 
 ## v1.3.1 — 2026-12-25
 

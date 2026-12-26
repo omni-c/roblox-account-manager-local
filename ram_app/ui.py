@@ -106,7 +106,6 @@ from .window_manager import (
     RobloxWindowManager,
     WindowInfo,
     apply_fps_cap,
-    apply_performance_file_settings,
     apply_volume,
     clean_anti_afk_action,
     clean_anti_afk_interval_minutes,
@@ -116,6 +115,7 @@ from .window_manager import (
     clean_int,
     clean_macro_preset,
     clean_volume_percent,
+    clear_legacy_exe_client_settings,
     client_settings_path,
     macro_steps,
     restore_ram_setting_backups,
@@ -171,7 +171,7 @@ class App(tk.Tk):
         if self.settings.get("multi_instance", True):
             self.multi.enable()
         self.cookie_lock = RobloxCookieLock()
-        if self.settings.get("apply_773_fix", True):
+        if self.settings.get("apply_773_fix", False):
             self.cookie_lock.enable()
         self.browser = BrowserLoginManager(self.config_dir, self.crypto)
         # Bridge pool của UI process ngay từ khởi động: helper WebView2 dùng
@@ -282,7 +282,7 @@ class App(tk.Tk):
             self.log("Multi-instance mutex acquired: ROBLOX_singletonMutex")
         elif self.settings.get("multi_instance", True):
             self.log(self.multi.last_error or "Multi-instance is not active", "warning")
-        if self.settings.get("apply_773_fix", True):
+        if self.settings.get("apply_773_fix", False):
             if self.cookie_lock.active:
                 self.log("773 fix active: RobloxCookies.dat is held with share-mode 0")
             else:
@@ -891,9 +891,9 @@ class App(tk.Tk):
         restore_row.pack(fill="x", pady=(4, 0))
         ModernButton(restore_row, "Restore RAM-modified settings files", self._restore_ram_files_now,
                      c, "panel", True).pack(side="left")
-        hint("Graphics presets merge into ClientAppSettings.json beside RobloxPlayerBeta.exe; your other "
-             "keys stay untouched. FPS cap and volume edit Roblox's GlobalBasicSettings file (a "
-             ".ram-backup copy is kept). RAM re-applies preset, cap and volume before each launch.")
+        hint("Graphics preset, FPS cap and volume apply only when you click Apply. "
+             "Launching never modifies Roblox's files; backups of original "
+             "settings are kept in RAM's own folder.")
 
         section("Auto-relaunch")
         check("Automatically relaunch crashed clients", self.relaunch_enabled_var)
@@ -1285,6 +1285,9 @@ class App(tk.Tk):
             [str(k) for k in previously] if isinstance(previously, list) else [])
         if result.ok:
             self.settings["gfx_managed_keys"] = list(result.managed_flags)
+        legacy_cleaned = clear_legacy_exe_client_settings(
+            str(self.settings.get("roblox_exe") or ""),
+            [str(k) for k in previously] if isinstance(previously, list) else [])
         self.gfx_preset_var.set("default")
         self.fps_cap_var.set("0")
         self.volume_var.set("-1")
@@ -1296,6 +1299,8 @@ class App(tk.Tk):
             parts.append(f"{restored_count} file(s) restored from RAM setting backups ({', '.join(restored_names)})")
         if result.ok and result.changed:
             parts.append("RAM graphics flags removed from ClientAppSettings.json")
+        if legacy_cleaned:
+            parts.append("RAM graphics flags removed from the legacy beside-exe ClientAppSettings.json")
         if parts:
             message = "Settings files restored: " + "; ".join(parts) + "."
         else:
@@ -1355,20 +1360,6 @@ class App(tk.Tk):
         if message:
             self.log(message, "warning" if "not found" in message or "could not" in message else "info")
         self.save_settings(self.settings)
-
-    def _apply_performance_files(self) -> None:
-        try:
-            messages = apply_performance_file_settings(
-                self.settings, str(self.settings.get("roblox_exe") or ""),
-                skip_basic_settings=bool(self.instance_registry.tracked_pids()))
-        except Exception as exc:
-            self.log(f"Performance settings: {safe_exception(exc)}", "warning")
-            return
-        for message in messages:
-            level = "warning" if ("could not" in message or "not found" in message) else "info"
-            self.log(message, level)
-        if messages:
-            self.save_settings(self.settings)
 
     def _apply_priority_now(self) -> None:
         if not self._require_window_backend():
@@ -2036,12 +2027,12 @@ class App(tk.Tk):
             self.multi.enable()
         else:
             self.multi.disable()
-        if self.settings.get("apply_773_fix", True):
+        if self.settings.get("apply_773_fix", False):
             self.cookie_lock.enable()
         else:
             self.cookie_lock.disable()
         self.update_multi_status()
-        if self.settings.get("apply_773_fix", True) and not self.cookie_lock.active:
+        if self.settings.get("apply_773_fix", False) and not self.cookie_lock.active:
             self.log(self.cookie_lock.last_error or "773 fix is not active", "warning")
         if not self.settings.get("session_maintenance", False):
             self.maintenance_cancel.set()
@@ -3402,8 +3393,9 @@ class App(tk.Tk):
             self._last_launch_targets[account_id] = target
             self.instance_registry.add_pending(
                 account_id, target.browser_tracker_id, time.monotonic(), pids_before)
-        if queued:
-            self._apply_performance_files()
+        # Launching never writes Roblox's own settings files. Graphics
+        # preset / FPS cap / volume apply only from the explicit Apply
+        # buttons on the Windows page (see _apply_gfx_now/_apply_fps_now).
         if not queued:
             self.update_account_rows()
             return
