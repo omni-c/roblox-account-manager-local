@@ -195,6 +195,13 @@ class SettingsDialog(Dialog):
             "or your ISP blocks roblox.com. Do not use it to change your "
             "account country/region or bypass age verification.",
         ).pack(fill="x", pady=(0, 6))
+        self.label(
+            "Vietnam tip: with this route ON, leave your system VPN OFF and log in through RAM "
+            "('Roblox Web login') instead of Chrome. Toggling a system VPN between login and checks "
+            "changes your exit IP — that flip-flop is what causes most false \"Session Expired\" errors. "
+            "One stable network context per cookie is the fix.",
+            True,
+        ).pack(fill="x", pady=(0, 6))
         self.sg_route_var = tk.BooleanVar(value=bool(settings.get("sg_route_enabled", False)))
         ttk.Checkbutton(
             form,

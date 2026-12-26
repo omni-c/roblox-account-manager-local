@@ -306,6 +306,27 @@ def expiry_probe_state(crypto, account: dict, cookie: str) -> tuple[int, datetim
     return int(strikes), _parse_time(metadata.get("expiry_first_seen"))
 
 
+def validated_network_state(crypto, account: dict, cookie: str,
+                            current_context: str | None = None) -> tuple[str, str]:
+    """Compare this cookie's last validated network with the current one.
+
+    Returns ``("match" | "different" | "unknown", net_probe_at_iso)``. The
+    VPN-toggle scenario (validated on VPN exit A, checked from home/VPN-off
+    exit B) reports "different": a rejection from here is inconclusive by
+    design, never expiry evidence — the details panel shows this so users
+    stop relogging into the flip-flop that kills sessions server-side.
+    """
+    if crypto is None:
+        return "unknown", ""
+    metadata = read_cookie_metadata(crypto, account, cookie)
+    valid_ctx = str(metadata.get("net_ctx") or "")
+    probe_at = str(metadata.get("net_probe_at") or "")
+    ctx = current_context if current_context is not None else network_context()
+    if not valid_ctx or not ctx:
+        return "unknown", probe_at
+    return ("match" if ctx == valid_ctx else "different"), probe_at
+
+
 def expiry_recheck_due(crypto, account: dict, cookie: str,
                        now: datetime | None = None) -> bool:
     """Whether a suspect account is due for its independent confirmation probe.

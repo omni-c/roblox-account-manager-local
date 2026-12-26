@@ -99,6 +99,8 @@ EN = {
     'Vault backup exported ({count} accounts)': 'Vault backup exported ({count} accounts)',
     'Imported {added} account(s) from vault backup': 'Imported {added} account(s) from vault backup',
     'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': 'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.',
+    'Session validated on this network': 'Session validated on this network',
+    'last validated {value}': 'last validated {value}',
 
 }
 
@@ -266,6 +268,10 @@ VI = {
     'Discord webhook URL': 'URL webhook Discord',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": 'Tuỳ chọn, tắt mặc định. URL chỉ nằm trong cài đặt của app trên máy này; chỉ tiêu đề sự kiện và tên tài khoản được gửi — không bao giờ gửi cookie.',
     'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': 'Lưu ý rủi ro: anti-AFK, macro và nhân bản input gửi input giả lập vào cửa sổ Roblox. Roblox và một số game coi botting/tự động hoá trên tài khoản là vi phạm, tài khoản có thể bị ban vì việc này. Cả ba đều TẮT trừ khi bạn tự bật — hãy chơi tay với tài khoản bạn quan tâm.',
+    'Vietnam tip: with this route ON, leave your system VPN OFF and log in through RAM (\'Roblox Web login\') instead of Chrome. Toggling a system VPN between login and checks changes your exit IP — that flip-flop is what causes most false "Session Expired" errors. One stable network context per cookie is the fix.': 'Mẹo cho Việt Nam: bật route này thì TẮT VPN hệ thống và đăng nhập qua RAM (\'Roblox Web login\') thay vì Chrome. Bật/tắt VPN hệ thống giữa lúc đăng nhập và kiểm tra sẽ đổi IP thoát — chính sự qua lại đó gây ra hầu hết lỗi "Session Expired" giả. Mỗi cookie hãy giữ một ngữ cảnh mạng ổn định duy nhất.',
+    'Session validated on this network': 'Phiên đã được xác thực trên mạng này',
+    'last validated {value}': 'xác thực lần cuối {value}',
+    'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'Phiên xác thực lần cuối trên một mạng khác (VPN/IP đã đổi). Bị từ chối từ mạng này là chưa kết luận, không phải bằng chứng hết hạn — hãy quay lại đúng mạng đã xác thực (cùng exit VPN, hoặc cùng SG route) và kiểm tra lại thay vì đăng nhập lại.',
 
 }
 
@@ -360,6 +366,10 @@ JA = {
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '任意・デフォルトOFF。URLはこのPCの暗号化設定内のみ。送信されるのはイベント名とアカウント名のみで、Cookieは決して送信されません。',
     'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '注意: アンチAFK、マクロ、入力ミラーリングはRobloxウィンドウに合成入力を送ります。Robloxや一部のゲームはアカウントでの自動化を違反とみなし、BANの対象になることがあります。いずれも明示的に有効化しない限りOFFです。大切なアカウントでは手動プレイをおすすめします。',
+    'Vietnam tip: with this route ON, leave your system VPN OFF and log in through RAM (\'Roblox Web login\') instead of Chrome. Toggling a system VPN between login and checks changes your exit IP — that flip-flop is what causes most false "Session Expired" errors. One stable network context per cookie is the fix.': "ベトナム向けヒント: このルートをONにしたまま、システムVPNはOFFにして、ChromeではなくRAM（'Roblox Web login'）からログインしてください。ログインとチェックの間でシステムVPNを切り替えると送信元IPが変わり、ほとんどの誤った「Session Expired」の原因になります。Cookieごとに安定したネットワークコンテキストを1つに保つのが解決策です。",
+    'Session validated on this network': 'このネットワークで検証済みのセッション',
+    'last validated {value}': '最終検証 {value}',
+    'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'セッションは別のネットワークで検証されました（VPN/IPが変更）。ここからの拒否は未確定であり、期限切れの証拠ではありません。再ログインせず、検証済みのネットワーク（同じVPN出口、または同じSGルート）に戻って再確認してください。',
 
 }
 
@@ -447,6 +457,10 @@ KO = {
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '선택 사항이며 기본값은 꺼짐입니다. URL은 이 PC의 암호화 설정에만 보관되며, 이벤트 제목과 계정 이름만 전송되고 쿠키는 절대 전송되지 않습니다.',
     'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '주의: 자동대기 방지, 매크로, 입력 미러링은 Roblox 창에 합성 입력을 보냅니다. Roblox와 일부 게임은 계정에서의 자동화를 위반으로 간주하며 계정이 밴될 수 있습니다. 세 기능 모두 켜지 않는 한 꺼져 있습니다. 소중한 계정은 직접 조작하세요.',
+    'Vietnam tip: with this route ON, leave your system VPN OFF and log in through RAM (\'Roblox Web login\') instead of Chrome. Toggling a system VPN between login and checks changes your exit IP — that flip-flop is what causes most false "Session Expired" errors. One stable network context per cookie is the fix.': '베트남 팁: 이 라우트를 켠 상태에서는 시스템 VPN을 끄고 Chrome 대신 RAM(\'Roblox Web login\')으로 로그인하세요. 로그인과 검사 사이에 시스템 VPN을 토글하면 출구 IP가 바뀌어 대부분의 잘못된 "Session Expired" 오류가 발생합니다. 쿠키당 하나의 안정적인 네트워크 컨텍스트를 유지하는 것이 해결책입니다.',
+    'Session validated on this network': '이 네트워크에서 검증된 세션',
+    'last validated {value}': '마지막 검증 {value}',
+    'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '세션이 다른 네트워크에서 마지막으로 검증되었습니다(VPN/IP 변경). 여기서 거부되는 것은 확정적이지 않으며 만료 증거가 아닙니다. 재로그인하지 말고 검증된 네트워크(같은 VPN 출구 또는 같은 SG 라우트)로 돌아가 다시 확인하세요.',
 
 }
 
@@ -529,6 +543,10 @@ ZH = {
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '可选且默认关闭。URL 仅保存在本机应用的加密设置中；只发送事件标题和账号名，绝不发送 Cookie。',
     'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '注意：防挂机、宏和输入镜像会向 Roblox 窗口发送合成输入。Roblox 和某些游戏将账号自动化视为违规，可能导致封号。这三项功能默认关闭，除非您主动启用——珍贵的账号请手动游玩。',
+    'Vietnam tip: with this route ON, leave your system VPN OFF and log in through RAM (\'Roblox Web login\') instead of Chrome. Toggling a system VPN between login and checks changes your exit IP — that flip-flop is what causes most false "Session Expired" errors. One stable network context per cookie is the fix.': '越南提示：开启此路由后，请关闭系统 VPN，并通过 RAM（\'Roblox Web login\'）登录，而不是 Chrome。在登录和检查之间切换系统 VPN 会改变出口 IP——这种来回切换是大多数误报 "Session Expired" 的原因。每个 Cookie 保持一个稳定的网络上下文才是解决办法。',
+    'Session validated on this network': '此网络上已验证的会话',
+    'last validated {value}': '上次验证 {value}',
+    'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '会话上次在其他网络上验证（VPN/IP 已变更）。此处的拒绝尚无定论，并非过期证据——请返回已验证的网络（同一 VPN 出口或同一 SG 路由）重新检查，不要重新登录。',
 
 }
 

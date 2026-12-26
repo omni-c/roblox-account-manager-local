@@ -114,7 +114,7 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 
 ## Verification boundary
 
-Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.4 working-source acceptance suite contains **357 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, mirror held-state retry/flush fallbacks, MAIN-account bulk-select protection/exclusivity, unused-age calculation, opt-in Discord webhook gating (disabled/non-Discord URLs stay silent), and DPAPI vault backup round-trip/merge duplicate rules. Exact duration and log paths are recorded externally.
+Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.5 working-source acceptance suite contains **358 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, mirror held-state retry/flush fallbacks, MAIN-account bulk-select protection/exclusivity, unused-age calculation, opt-in Discord webhook gating (disabled/non-Discord URLs stay silent), and DPAPI vault backup round-trip/merge duplicate rules. Exact duration and log paths are recorded externally.
 
 They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for working-source checks and boundaries; hash-specific clean-replay/artifact evidence is separate.
 
@@ -185,3 +185,48 @@ Not adopted: Evanovar's admin Handle64 mode (closes Roblox's singleton handles
 writes (RAM keeps its stricter never-at-launch rule). Several high-ranking
 "YouTube RAM download" videos instead push random browser-extension sites
 (rbxtool/multirbx-style) — not GitHub projects; treat those links as untrusted.
+
+## Vietnam access, VPN toggling and "Session Expired" (2026-12-26 research)
+
+Community reports (Roblox DevForum thread on the Vietnam block, Vietnamese tech
+press, YouTube) agree on the shape of the problem since mid-2026:
+
+- roblox.com web traffic from Vietnamese IPs is blocked/redirected (Cloudflare
+  geo-filtering plus the Roblox↔VNG regional arrangement); VN-location accounts
+  get region-linked to the VNG version. Community consensus workaround for the
+  global site is a VPN exit outside VN (ProtonVPN Singapore exits are the most
+  commonly reported working ones). DNS tricks are unreliable against an
+  IP/geo-level block.
+- Toggling the VPN between login and later checks is reported to cause exactly
+  the user's symptom: random web logouts and near-guaranteed app logout.
+  Root cause: the session is validated from one exit context; presenting the
+  same cookie from a different exit (VPN off/on, different server) makes
+  Roblox reject/invalidate it. RAM's network-context gate (v1.3.0) already
+  refuses to call that "expired", and v1.3.5 surfaces it in the details panel
+  ("different network" amber line) so users go back to the validated network
+  instead of relogging into the flip-flop.
+
+How the other managers handle login reachability (checked 2026-12-26):
+
+- **RoALT**: sign-in via its own WebView on the *system* network — no built-in
+  proxy. It inherits whatever VPN state the machine has.
+- **Evanovar RAM**: sign-in via real Chrome/Chromium/Edge — also system network,
+  no built-in proxy.
+- **RAM (this app)**: the SG route already tunnels WebView2 login *and* every
+  API check/launch ticket through one chosen exit while the system VPN stays
+  off and the game client connects directly. For VN users that is the stable
+  setup the others cannot offer: system VPN OFF → Settings SG route ON (own
+  proxy/VPS preferred; Auto public pool works but exits are shared) → always
+  log in with RAM Web login → never toggle anything mid-session. Setup B
+  (keep one system VPN exit always on for Chrome + RAM, never toggle) also
+  works; finding wanted ads on a VN IP mid-session is what breaks the context.
+
+On "avoid 99% of bans": no such guarantee exists from any tool — Roblox decides,
+and causation for any specific ban is rarely provable. What actually lowers risk,
+roughly in order: don't run multi-instance/automation (anti-AFK, macros, input
+mirroring, executors) on accounts you care about; keep one stable, reputable
+exit IP per account (your own VPS > reputable VPN > shared public proxies/free
+VPN exits); never share cookies or account files; enable 2-step verification;
+don't buy/rent aged accounts; download account managers only from official
+GitHub releases (fake "RAM download" sites/extensions are a leading cookie-theft
+vector); and keep other cheating tools away from the same accounts/machine.

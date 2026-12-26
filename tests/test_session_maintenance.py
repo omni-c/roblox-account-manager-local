@@ -518,6 +518,33 @@ class RotationMaintenanceTests(unittest.TestCase):
         self.assertEqual(metadata.get("net_ctx"), ctx)
         self.assertEqual(metadata.get("maintained_at"), NOW.isoformat())
 
+    def test_validated_network_state_match_difference_unknown(self):
+        # v1.3.5: the details panel must distinguish "validated here" from
+        # "validated on another network (VPN toggled)" — the latter is
+        # inconclusive country, never expiry evidence.
+        maintenance = self.require_maintenance()
+        crypto = FakeCrypto()
+        account = {"cookie_meta_enc": ""}
+        vpn_ctx, home_ctx = "vpnctx0000000000000001", "homectx000000000000002"
+        self.assertEqual(
+            maintenance.validated_network_state(
+                crypto, account, COOKIE_OLD, current_context=vpn_ctx),
+            ("unknown", ""))
+        maintenance.record_expiry_probe(
+            crypto, account, COOKIE_OLD, False, now=NOW, context=vpn_ctx)
+        state, _probe = maintenance.validated_network_state(
+            crypto, account, COOKIE_OLD, current_context=vpn_ctx)
+        self.assertEqual(state, "match")
+        state, _probe = maintenance.validated_network_state(
+            crypto, account, COOKIE_OLD, current_context=home_ctx)
+        self.assertEqual(state, "different")
+        state, _probe = maintenance.validated_network_state(
+            crypto, account, COOKIE_OLD, current_context="")
+        self.assertEqual(state, "unknown")
+        state, _probe = maintenance.validated_network_state(
+            None, account, COOKIE_OLD, current_context=vpn_ctx)
+        self.assertEqual(state, "unknown")
+
     def test_network_context_extra_changes_fingerprint(self):
         # Proxy gánh traffic Roblox: đổi winner = đổi mạng dù interface nhà
         # không đổi. Extra nằm trong RAM, reset về "" là ngữ cảnh trực tiếp.

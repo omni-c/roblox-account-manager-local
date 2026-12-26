@@ -97,6 +97,7 @@ from .session_maintenance import (
     maintenance_due,
     network_context,
     record_expiry_probe,
+    validated_network_state,
     set_network_context_extra,
     write_maintenance_result_metadata,
 )
@@ -2234,7 +2235,7 @@ class App(tk.Tk):
         account_signature = None if not account else (
             tuple(account.get(key) for key in (
                 "alias", "label", "display_name", "username", "user_id", "description",
-                "status", "last_error", "last_check", "last_launch", "is_main",
+                "status", "last_error", "last_check", "last_launch", "is_main", "cookie_meta_enc",
             ))
             + (account["id"] in self.expiry_suspects,)
         )
@@ -2316,6 +2317,27 @@ class App(tk.Tk):
         if account.get("last_launch"):
             tk.Label(container, text=f"Last launch request: {format_timestamp(account['last_launch'])}",
                      bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8), wraplength=210).pack(anchor="w", pady=(3, 0))
+        net_state, net_probe_at = "unknown", ""
+        try:
+            net_state, net_probe_at = validated_network_state(
+                self.crypto, account,
+                normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", ""))))
+        except Exception:  # noqa: BLE001, S110 - label is advisory only
+            pass
+        if net_state == "match":
+            net_text = self.tr("Session validated on this network")
+            if net_probe_at:
+                net_text += " — " + self.tr("last validated {value}", value=format_timestamp(net_probe_at))
+            tk.Label(container, text=net_text, bg=c["panel"], fg=c["green"],
+                     font=("Segoe UI", 8), wraplength=210, justify="left").pack(anchor="w", pady=(3, 0))
+        elif net_state == "different":
+            tk.Label(
+                container,
+                text=self.tr("Session last validated on a different network (VPN/IP changed). "
+                             "A rejection from here is inconclusive, not proof of expiry — return to the "
+                             "validated network (same VPN exit, or the same SG route) and check again instead of relogging."),
+                bg=c["panel"], fg=c["amber"], font=("Segoe UI", 8), wraplength=210, justify="left",
+            ).pack(anchor="w", pady=(3, 0))
         if account.get("last_error"):
             error_label = tk.Label(
                 container, text=redact_text(account["last_error"], 240), bg=c["panel"],

@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.3.4 is the current version.** v1.3.3 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.5 is the current version.** v1.3.4 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.5 — 2026-12-26
+
+### Fixed / Added (Vietnam VPN-toggle research)
+
+- **The details panel now shows the cookie's validated-network state.** "Session validated on this network" (green, with last-validated time) or an amber warning when the session was last validated on a different network (VPN/IP changed): a rejection from here is inconclusive, not expiry — return to the validated network (same VPN exit or same SG route) and check again instead of relogging. Backed by the new `validated_network_state` helper in session_maintenance.
+- **Settings → Singapore route gains the Vietnam tip:** with the route ON, leave the system VPN off and log in through RAM's Web login instead of Chrome; toggling a system VPN between login and checks changes the exit IP and caused most false "Session Expired" errors. One stable network context per cookie is the fix.
+- Research cross-check (CORE_NOTES.md): roblox.com web is geo-blocked for VN IPs (community consensus: a stable non-VN exit such as ProtonVPN Singapore is the working route); DevForum users report the same toggle→logout symptom. RoALT (own WebView) and Evanovar (real Chrome) have no built-in proxy — both inherit the system VPN state; RAM's SG bridge is the differentiator. On bans: no tool can promise a percentage; CORE_NOTES lists the reducers that actually matter (no multi-instance/automation on valued accounts, one reputable stable exit per account, official GitHub downloads only).
 
 ## v1.3.4 — 2026-12-26
 
