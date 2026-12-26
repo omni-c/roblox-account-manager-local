@@ -1,13 +1,8 @@
-# RAM v1.3.6 — Singapore route opens early instead of spinning
+# RAM v1.3.7 — smoother Singapore route: pre-warmed tunnels + real-throughput ranking
 
-Report addressed: with the SG route on, the login dialog could sit on "Verifying the fastest Singapore exits…" for a full minute while no window ever opened.
+The SG route's ceiling is the public proxies, but two engineering costs on RAM's side are now gone:
 
-What changed:
+- **Pre-warmed bridge tunnels.** The local bridge keeps ready-made CONNECT tunnels to www.roblox.com (×4) and auth.roblox.com (×2). When the WebView2 login page fires its first parallel burst of connections, they reuse warm tunnels instead of paying a proxy handshake (often 0.5–3 s each on public proxies) per connection. The pool refills itself in the background, expires entries after 45 s, and warm-up failures never poison the bridge's failure streak.
+- **Ranking by real delivery.** Discovery's roblox.com probe now times the download of the first 16 KB of the page, not just response headers. Proxies that answer fast but then drip now rank below proxies that actually stream — the pool the bridge races is measurably better suited to loading the login page.
 
-- **First verified exit wins immediately.** Discovery now reports partial results: the moment the first Singapore proxy passes real roblox.com verification, RAM builds the bridge and opens the Web login window. Searching for backup proxies continues in the background; the pool refreshes in place. No more staring at a spinner for the whole 60-second round.
-- **Survives ip-api outages.** If the geolocation service is down or rate-limited (it silently returned nothing, discarding every round), discovery now measures live candidates directly — the verify stage still requires a real Singapore exit, so quality doesn't drop.
-- **A sixth public proxy list** joins the parallel download (TheSpeedX HTTP list).
-- **"Open without SG route" button** in the login dialog: if you don't want to wait for Auto discovery at all, one click opens the window directly. (If you have your own proxy/VPN exit, Custom mode or Method B from the v1.3.5 notes remain the fastest setup — no discovery round involved.)
-- **Discovery summary in the Activity log** (lists/alive/SG/verified counts per round) so any future stall is diagnosable from the exported log.
-
-Unchanged and still true: with the route ON, keep your system VPN off and always use RAM's Web login — one stable network context per cookie. No update can unban accounts or promise ban percentages; see CORE_NOTES.md for the honest risk reducers.
+Straight talk on expectations: no software update turns shared public proxies into a private line, so feel free to ignore any "100×/3× faster" promises from anyone. If you want a genuinely fast route, put your own Singapore proxy/VPS URL in Settings → SG route → Custom mode — discovery is skipped entirely and the bridge uses your exit directly. Auto mode remains the no-setup fallback, now with a better pool and a head start on every page load.

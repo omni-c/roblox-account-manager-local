@@ -867,6 +867,62 @@ class BrowserRouteEnvTests(unittest.TestCase):
             manager.cancel()
 
 
+class WarmTunnelTests(unittest.TestCase):
+    def test_warm_fill_pop_leftover_and_ttl(self):
+        # v1.3.7: tunnel pre-warm — fill phải tạo đủ số tunnel cho từng
+        # target, pop phải giữ nguyên leftover bytes, và tunnel quá hạn
+        # (45s) phải bị bỏ thay vì đưa cho client một đường chết.
+        import ram_app.network_route as nr
+
+        bridge = nr.LocalBridgeProxy("http://127.0.0.1:1")
+        partners = []
+        opened = []
+
+        def fake_open(host, port, record_failures=True):
+            left, right = socket.socketpair()
+            partners.append(right)
+            opened.append((host, port))
+            return left, b"left-" + host.encode()
+
+        bridge._open_with_failover = fake_open
+        bridge.WARM_TARGETS = (
+            ("www.roblox.com", 443, 2), ("auth.roblox.com", 443, 1))
+        try:
+            bridge._warm_fill()
+            self.assertEqual(len(opened), 3)
+            sock, leftover = bridge._pop_warm("www.roblox.com", 443)
+            self.assertEqual(leftover, b"left-www.roblox.com")
+            sock.close()
+            with bridge._warm_lock:
+                entries = bridge._warm[("www.roblox.com", 443)]
+                created, aged_sock, aged_leftover = entries[0]
+                entries[0] = (created - 1000.0, aged_sock, aged_leftover)
+            self.assertIsNone(bridge._pop_warm("www.roblox.com", 443))
+            self.assertIsNotNone(bridge._pop_warm("auth.roblox.com", 443)[0])
+        finally:
+            bridge._clear_warm()
+            for partner in partners:
+                partner.close()
+
+    def test_warm_open_failures_skip_failure_streak(self):
+        # Làm ấm hỏng (upstream chết lúc khởi động) không được tính vào
+        # bộ đếm hỏng liên tiếp khiến UI dò lại pool vô ích; đường client
+        # thật hỏng vẫn phải đếm.
+        import ram_app.network_route as nr
+
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        bridge = nr.LocalBridgeProxy(f"http://127.0.0.1:{dead_port}")
+        with self.assertRaises(nr._UpstreamError):
+            bridge._open_with_failover("www.roblox.com", 443, record_failures=False)
+        self.assertEqual(bridge.failure_streak, 0)
+        with self.assertRaises(nr._UpstreamError):
+            bridge._open_with_failover("www.roblox.com", 443)
+        self.assertEqual(bridge.failure_streak, 1)
+
+
 class AutoDiscoveryTests(unittest.TestCase):
     def _patch_discovery(self, fetch_texts, alive_all=True, countries=None,
                          measure=None, route_result=None):

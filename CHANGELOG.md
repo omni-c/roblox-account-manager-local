@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.3.6 is the current version.** v1.3.5 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.7 is the current version.** v1.3.6 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.7 — 2026-12-26
+
+### Improved (SG route smoothness/speed)
+
+- **Pre-warmed bridge tunnels.** The loopback bridge now keeps a small pool of already-established CONNECT tunnels to `www.roblox.com:443` (×4) and `auth.roblox.com:443` (×2). The login page's first parallel burst reuses them instantly instead of paying a proxy handshake (typically 0.5–3 s on public proxies) per connection; the pool refills in the background after each use and on upstream changes. Entries expire after 45 s (public proxies idle-kill tunnels), warm-up failures never count toward the bridge failure streak, and `stop()` closes everything.
+- **Discovery ranks by real delivery.** The roblox.com probe now measures time until 16 KB of body has actually been downloaded (or EOF), not just headers + first bytes — proxies with fast headers but a dripping body now rank below proxies that stream the page quickly, which is what login-page smoothness actually depends on.
+- Honest ceiling: the upstream public proxies themselves remain the bottleneck. For a genuinely fast, stable route, Custom mode with your own Singapore proxy/VPS skips discovery entirely (see the v1.3.5 Vietnam setup notes).
 
 ## v1.3.6 — 2026-12-26
 

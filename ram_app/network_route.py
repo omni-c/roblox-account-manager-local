@@ -51,6 +51,12 @@ _RACE_FANOUT = 4
 # nhanh để WebView2 hiện trang lỗi và watchdog tải lại, thay vì treo
 # trắng gần nửa phút cho từng CONNECT như trước.
 _FAILOVER_BUDGET_SECONDS = 15.0
+# Pre-warm: giữ sẵn vài tunnel CONNECT tới các host trang login hay dùng nhất
+# để burst kết nối đầu tiên của Chromium không phải chờ bắt tay CONNECT qua
+# proxy (thường tốn 0.5-3s mỗi tunnel trên proxy public). Tunnel ấm chỉ sống
+# ngắn (proxy public hay cắt idle) — quá hạn thì bỏ và đi đường đua thường.
+_WARM_TTL_SECONDS = 45.0
+_WARM_TARGETS = (("www.roblox.com", 443, 4), ("auth.roblox.com", 443, 2))
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
 _BRIDGE_IDLE_TIMEOUT = 180.0
@@ -370,6 +376,10 @@ class LocalBridgeProxy:
         self._last_failure_notify = 0.0
         self._failure_callback = None
         self._open_ema: dict[int, float] = {}
+        self._warm: dict[tuple[str, int], list[tuple[float, socket.socket, bytes]]] = {}
+        self._warm_lock = threading.Lock()
+        self._warm_refilling = False
+        self.WARM_TARGETS = _WARM_TARGETS
         self.set_upstreams([proxy_url, *fallback_urls])
 
     @property
@@ -451,8 +461,80 @@ class LocalBridgeProxy:
                  if proxy.url == previous), 0)
             self._fail_streak = 0
             self._open_ema = {}
+        if self._server is not None:
+            self._schedule_warm_refill()
 
-    def _open_with_failover(self, target_host: str, target_port: int):
+    # -- pre-warmed tunnels -------------------------------------------------
+    def _warm_fill(self) -> None:
+        """Đồng bộ: dựng đủ tunnel ấm cho từng target (gọi từ thread nền)."""
+        for host, port, count in self.WARM_TARGETS:
+            while not self._stopped.is_set():
+                with self._warm_lock:
+                    entries = [e for e in self._warm.get((host, port), [])
+                               if time.monotonic() - e[0] <= _WARM_TTL_SECONDS]
+                    self._warm[(host, port)] = entries
+                    deficit = count - len(entries)
+                if deficit <= 0:
+                    break
+                try:
+                    sock, leftover = self._open_with_failover(
+                        host, port, record_failures=False)
+                except Exception:  # noqa: BLE001 - ấm hỏng thì thôi, đường thường vẫn chạy
+                    break
+                with self._warm_lock:
+                    self._warm.setdefault((host, port), []).append(
+                        (time.monotonic(), sock, leftover))
+
+    def _schedule_warm_refill(self) -> None:
+        with self._warm_lock:
+            if self._warm_refilling or self._stopped.is_set():
+                return
+            self._warm_refilling = True
+        def _run() -> None:
+            try:
+                self._warm_fill()
+            finally:
+                with self._warm_lock:
+                    self._warm_refilling = False
+        threading.Thread(target=_run, name="ram-sg-bridge-warm", daemon=True).start()
+
+    def _pop_warm(self, target_host: str, target_port: int):
+        """Lấy một tunnel ấm còn hạn cho đúng đích, hoặc None."""
+        key = (target_host.lower(), target_port)
+        with self._warm_lock:
+            entries = self._warm.get(key, [])
+            now = time.monotonic()
+            while entries:
+                created, sock, leftover = entries.pop()
+                if now - created <= _WARM_TTL_SECONDS:
+                    return sock, leftover
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self._warm[key] = entries
+        return None
+
+    def _open_tunnel_for(self, target_host: str, target_port: int):
+        warm = self._pop_warm(target_host, target_port)
+        if warm is not None:
+            self._schedule_warm_refill()
+            return warm
+        return self._open_with_failover(target_host, target_port)
+
+    def _clear_warm(self) -> None:
+        with self._warm_lock:
+            pools = list(self._warm.values())
+            self._warm = {}
+        for entries in pools:
+            for _created, sock, _leftover in entries:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    def _open_with_failover(self, target_host: str, target_port: int,
+                            record_failures: bool = True):
         """Mở tunnel tới đích qua pool upstream.
 
         Pha A: thử nhanh upstream ưu tiên (upstream khỏe thì xong ngay,
@@ -509,7 +591,8 @@ class LocalBridgeProxy:
                     continue
                 _remember(preferred, time.monotonic() - opened_at)
                 return sock, leftover
-            self._record_tunnel_failure()
+            if record_failures:
+                self._record_tunnel_failure()
             raise _UpstreamError(
                 "All Singapore upstreams failed to open a tunnel.") from last_error
 
@@ -632,7 +715,8 @@ class LocalBridgeProxy:
         if winner is not None:
             _remember(winner[0], winner[3])
             return winner[1], winner[2]
-        self._record_tunnel_failure()
+        if record_failures:
+            self._record_tunnel_failure()
         raise _UpstreamError(
             "All Singapore upstreams failed to open a tunnel.") from last_error
     def start(self) -> LocalBridgeProxy:
@@ -648,10 +732,12 @@ class LocalBridgeProxy:
         self._thread = threading.Thread(
             target=self._accept_loop, name="ram-sg-bridge", daemon=True)
         self._thread.start()
+        self._schedule_warm_refill()
         return self
 
     def stop(self) -> None:
         self._stopped.set()
+        self._clear_warm()
         if self._server is not None:
             try:
                 self._server.close()
@@ -716,7 +802,7 @@ class LocalBridgeProxy:
                         b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
                     return
                 target_host, target_port = authority
-                upstream, upstream_leftover = self._open_with_failover(
+                upstream, upstream_leftover = self._open_tunnel_for(
                     target_host, target_port)
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 self._relay(client, upstream, leftover, upstream_leftover)
@@ -734,7 +820,7 @@ class LocalBridgeProxy:
             target_host = parsed_target.hostname
             target_port = parsed_target.port or (
                 443 if parsed_target.scheme == "https" else 80)
-            upstream, upstream_leftover = self._open_with_failover(
+            upstream, upstream_leftover = self._open_tunnel_for(
                 target_host, target_port)
             path = parsed_target.path or "/"
             if parsed_target.query:
@@ -1184,16 +1270,22 @@ def _measure_roblox_get(parsed: ParsedProxy, timeout: float = 8.0,
         status, _headers = _read_http_head(rfile)
         if not status:
             return None
-        # Chứng minh dữ liệu chảy thật sau headers bằng một lần đọc đầu
-        # (read1 chờ tối đa một recv của socket). Body về ngay lập tức như
-        # Content-Length: 0 vẫn tính là tới được vì headers đã về đầy đủ.
-        try:
-            if hasattr(rfile, "read1"):
-                rfile.read1(8192)
-            else:
-                rfile.read(8192)
-        except Exception:  # noqa: BLE001 - rớt ngay sau headers = proxy nửa vời
-            return None
+        # Đo tới khi tải thật được một đoạn body đủ lớn (16KB) hoặc hết
+        # response: proxy "sống nửa vời" (headers nhanh nhưng body ì/rớt)
+        # bị xếp dưới proxy tải trang thật nhanh — yếu tố quyết định độ
+        # mượt của trang login hơn latency bắt tay thuần tuý (v1.3.7).
+        received = 0
+        deadline = started + timeout
+        while received < 16384:
+            if time.monotonic() > deadline:
+                return (time.monotonic() - started) if received else None
+            try:
+                chunk = rfile.read1(8192) if hasattr(rfile, "read1") else rfile.read(8192)
+            except Exception:  # noqa: BLE001 - rớt giữa body = proxy nửa vời
+                return (time.monotonic() - started) if received else None
+            if not chunk:
+                break  # EOF: response hoàn tất dù nhỏ hơn 16KB
+            received += len(chunk)
         return time.monotonic() - started
     except Exception:  # noqa: BLE001 - ứng viên không đạt thì loại ở vòng đo này
         return None
