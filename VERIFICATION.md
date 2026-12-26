@@ -1,14 +1,14 @@
-# Verification — v1.3.7 current source candidate (2026-12-26)
+# Verification — v1.3.8 current source candidate (2026-12-26)
 
 ## Status and publication boundary
 
-This document describes the **current `1.3.7` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
+This document describes the **current `1.3.8` source candidate**. Earlier local working labels and internal 3.x artifacts are not public releases. No public release, publication, Windows certification, or Roblox certification is asserted by this document.
 
 The source package contains exactly **53 reviewed files** and no EXE. Any separately supplied executable is an unsigned candidate tied only to its own exact SHA-256 and delivery guide.
 
 ## Current working-source evidence
 
-The v1.3.7 working source passed compilation, Ruff, **364 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.3.7` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
+The v1.3.8 working source passed compilation, Ruff, **366 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.3.8` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
 
 Exact duration and log paths are retained in external delivery evidence. Hash-specific clean-ZIP replay, static-packaging replay, recursive EXE inspection, and delivered-copy checks are **not asserted inside this source file**: editing this document changes the ZIP bytes, so those results belong in a separate guide tied to the final SHA-256 values.
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import json
 import queue
+import select
 import socket
 import ssl
 import threading
@@ -55,7 +56,7 @@ _FAILOVER_BUDGET_SECONDS = 15.0
 # để burst kết nối đầu tiên của Chromium không phải chờ bắt tay CONNECT qua
 # proxy (thường tốn 0.5-3s mỗi tunnel trên proxy public). Tunnel ấm chỉ sống
 # ngắn (proxy public hay cắt idle) — quá hạn thì bỏ và đi đường đua thường.
-_WARM_TTL_SECONDS = 45.0
+_WARM_TTL_SECONDS = 30.0
 _WARM_TARGETS = (("www.roblox.com", 443, 4), ("auth.roblox.com", 443, 2))
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
@@ -508,15 +509,34 @@ class LocalBridgeProxy:
                     self._warm_refilling = False
         threading.Thread(target=_run, name="ram-sg-bridge-warm", daemon=True).start()
 
+    @staticmethod
+    def _warm_socket_alive(sock: socket.socket) -> bool:
+        """Tunnel idle khoẻ là im lặng tuyệt đối (origin TLS không gửi gì
+        trước ClientHello): socket readable ngay = EOF/chết hoặc rác lệch
+        giao thức — cả hai đều phải bỏ. Không readable = còn sống."""
+        try:
+            readable, _, _ = select.select([sock], [], [], 0)
+        except (OSError, ValueError):
+            return False
+        return not readable
+
     def _pop_warm(self, target_host: str, target_port: int):
-        """Lấy một tunnel ấm còn hạn cho đúng đích, hoặc None."""
+        """Lấy một tunnel ấm còn hạn và còn sống cho đúng đích, hoặc None.
+
+        Validate sống/chết trước khi đưa cho client là bắt buộc: proxy
+        public cắt idle rất nhanh, tunnel chết bị đưa vào relay khiến
+        Chromium nhận ERR_CONNECTION_CLOSED ngay giây đầu (v1.3.7 bug
+        người dùng gặp: trang báo lỗi ở 0.2s rồi mới hồi bằng đường
+        thường). Tunnel chết/không còn hạn bị đóng và bỏ qua.
+        """
         key = (target_host.lower(), target_port)
         with self._warm_lock:
             entries = self._warm.get(key, [])
             now = time.monotonic()
             while entries:
                 created, sock, leftover = entries.pop()
-                if now - created <= _WARM_TTL_SECONDS:
+                if now - created <= _WARM_TTL_SECONDS \
+                        and self._warm_socket_alive(sock):
                     return sock, leftover
                 try:
                     sock.close()
@@ -1540,9 +1560,18 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
                 "No Singapore exit was confirmed among reachable proxies. "
                 "Try again later or use your own Singapore proxy.")
             continue
+        # SG theo geo khan hiếm (thường chỉ vài con trong đợt, như ảnh người
+        # dùng gặp): lấp đầy mẫu đo bằng ứng viên sống khác. Geo đối chiếu
+        # IP proxy chứ không phải exit thật nên có thể sót SG; vòng verify
+        # vẫn ép exit-info phải là SG nên không lọt đường sai quốc gia.
+        measure_pool = list(singapore[:_SG_MEASURE_MAX])
+        if len(measure_pool) < _SG_MEASURE_MAX:
+            extras = [c for c in alive
+                      if countries.get(c.host) != "SG"][:_SG_MEASURE_MAX - len(measure_pool)]
+            measure_pool.extend(extras)
         if progress is not None:
-            progress("measuring", len(singapore))
-        measured = _measure_sg_candidates(singapore[:_SG_MEASURE_MAX], deadline)
+            progress("measuring", len(measure_pool))
+        measured = _measure_sg_candidates(measure_pool, deadline)
         if not measured:
             continue
         finalists = measured[:_SG_VERIFY_MAX]

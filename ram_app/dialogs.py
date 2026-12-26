@@ -364,6 +364,12 @@ class WebLoginDialog(Dialog):
                         ensure()
                     except Exception:  # noqa: S110 - làm mới nền là best-effort
                         pass
+        elif page_state == "loading" and self.owns_browser and status.get("enabled"):
+            # Trang đang tải thật qua route: đừng hiện "đang đo tốc độ" của
+            # discovery nền nữa — người dùng tưởng web chưa chạy.
+            text = self._with_route_spinner(
+                self.tr("Roblox is loading through the Singapore route..."))
+            color = "amber"
         elif not status.get("enabled"):
             text = self.tr(
                 "Singapore route is OFF. Only turn it on if you are in "

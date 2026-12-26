@@ -904,6 +904,31 @@ class WarmTunnelTests(unittest.TestCase):
             for partner in partners:
                 partner.close()
 
+    def test_pop_warm_discards_dead_and_desync_sockets(self):
+        # v1.3.8 (ảnh người dùng: ERR_CONNECTION_CLOSED ở 0.2s): tunnel ấm bị
+        # proxy public cắt idle (EOF) hoặc lệch giao thức (dữ liệu lạ trước
+        # ClientHello) phải bị bỏ, tunnel im lặng khoẻ mới được dùng.
+        import ram_app.network_route as nr
+
+        bridge = nr.LocalBridgeProxy("http://127.0.0.1:1")
+        now = time.monotonic()
+        dead_left, dead_right = socket.socketpair()
+        dead_right.close()
+        junk_left, junk_right = socket.socketpair()
+        junk_right.sendall(b"garbage")
+        ok_left, ok_right = socket.socketpair()
+        bridge._warm[("www.roblox.com", 443)] = [
+            (now, ok_left, b""), (now, junk_left, b""), (now, dead_left, b"")]
+        try:
+            sock, _leftover = bridge._pop_warm("www.roblox.com", 443)
+            self.assertIs(sock, ok_left)
+        finally:
+            for closable in (ok_left, junk_left, dead_left, ok_right, junk_right):
+                try:
+                    closable.close()
+                except OSError:
+                    pass
+
     def test_warm_open_failures_skip_failure_streak(self):
         # Làm ấm hỏng (upstream chết lúc khởi động) không được tính vào
         # bộ đếm hỏng liên tiếp khiến UI dò lại pool vô ích; đường client
@@ -1062,6 +1087,34 @@ class AutoDiscoveryTests(unittest.TestCase):
         with patches[0], patches[1], patches[2], patches[3], patches[4]:
             discovered = nr.discover_singapore_proxy()
         self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+
+    def test_discovery_measures_extras_when_sg_scarce(self):
+        # v1.3.8: geo chỉ gắn SG cho 1 con trong đợt (ảnh người dùng: 2-3 SG
+        # candidates) -> mẫu đo được lấp đầy bằng ứng viên sống còn lại thay
+        # vì chỉ đo đúng số ít đó; vòng verify vẫn ép exit phải là SG.
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=8.0, path="/"):
+            return 0.05 if parsed.port == 18082 else 0.30
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="Singapore route OK")
+        patches = self._patch_discovery(
+            [("socks5.txt",
+              "203.0.113.1:18080\n203.0.113.2:18081\n203.0.113.3:18082\n")],
+            countries={"203.0.113.1": "SG", "203.0.113.2": "US",
+                       "203.0.113.3": "US"},
+            measure=measure, route_result=route_result)
+        progress = []
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            discovered = nr.discover_singapore_proxy(
+                progress=lambda stage, count: progress.append((stage, count)))
+        self.assertTrue(any(stage == "measuring" and count == 3
+                            for stage, count in progress))
+        self.assertEqual(discovered.url, "socks5://203.0.113.3:18082")
 
     def test_discovery_ranks_by_real_get_and_keeps_pool(self):
         import contextlib

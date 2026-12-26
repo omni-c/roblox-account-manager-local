@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.3.7 is the current version.** v1.3.6 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.8 is the current version.** v1.3.7 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.8 — 2026-12-26
+
+### Fixed (instant ERR_CONNECTION_CLOSED on login page first paint)
+
+- **Pre-warmed tunnels are liveness-validated before use.** Public proxies idle-kill CONNECT tunnels aggressively; v1.3.7 handed out warm tunnels by age alone (≤45 s), so a dead tunnel reached Chromium and surfaced as `ERR_CONNECTION_CLOSED` at ~0.2 s, with recovery only via slow retry. `_pop_warm` now checks each candidate with a zero-timeout `select`: a healthy idle tunnel is perfectly silent (the TLS origin sends nothing before ClientHello), so any readability means EOF/death or protocol desync — the socket is closed, discarded, and the next candidate or the normal failover race takes over. TTL tightened 45 s → 30 s.
+- **Discovery fills its measurement sample when SG exits are scarce.** When geolocation labels only 2–3 candidates as SG in a round, the measured set is now topped up with other live candidates (geolocation matches the proxy *host* IP, which often differs from the real exit). The verify stage still enforces a genuine Singapore exit via exit-info, so no wrong-country proxy can enter the pool.
+- **Login dialog status line:** while the page itself is loading through the route, the line now says so instead of showing the background discovery stage ("Measuring roblox.com speed..."), which read as "the web isn't working".
 
 ## v1.3.7 — 2026-12-26
 
