@@ -1856,7 +1856,10 @@ class App(tk.Tk):
                     )
                     self.post_event(self._finish_sg_route, outcome)
                     return
-            discovered = discover_singapore_proxy(progress=self._sg_progress_cb)
+            discovered = discover_singapore_proxy(
+                progress=self._sg_progress_cb,
+                on_partial=lambda pool: self.post_event(
+                    self._sg_partial_ready, [entry.url for entry in pool]))
             outcome.update(
                 ok=True, url=discovered.url, latency_ms=discovered.latency_ms,
                 exit_ip=discovered.exit_ip, country_code=discovered.country_code,
@@ -1875,10 +1878,37 @@ class App(tk.Tk):
         """Worker thread: chuyển tiến trình dò về Tk thread qua hàng đợi."""
         self.post_event(self._sg_progress, stage, count)
 
+    def _sg_partial_ready(self, urls: list) -> None:
+        """Tk thread: winner đầu tiên đã verify xong giữa chừng — dựng bridge
+        ngay để dialog mở cửa sổ login thay vì chờ discovery trọn vòng."""
+        if self._closing or not urls:
+            return
+        if not (self.settings.get("sg_route_enabled")
+                and self.settings.get("sg_route_mode") == "auto"):
+            return
+        key = tuple(urls)
+        if key == getattr(self, "_sg_partial_urls", ()):
+            return
+        self._sg_partial_urls = key
+        try:
+            bridge = ensure_bridge_pool(list(urls))
+            bridge.set_failure_callback(self._signal_bridge_failure)
+            self.browser.set_proxy_url(bridge.local_url)
+            self.api.set_proxy_url(urls[0])
+            set_network_context_extra(urls[0])
+            self.log("Singapore route: first verified exit ready — "
+                     "the login window can open now while more backups are searched.")
+        except Exception as exc:
+            self.log(f"Singapore route early bridge: {safe_exception(exc)}", "warning")
+
     def _sg_progress(self, stage: str, count: int) -> None:
         """Tk thread: cập nhật trạng thái searching chi tiết cho hộp login."""
         if self._closing:
             return
+        counts = getattr(self, "_sg_stage_counts", None)
+        if counts is None:
+            counts = self._sg_stage_counts = {}
+        counts[str(stage or "")] = int(count or 0)
         self._sg_status = {
             "state": "searching",
             "detail_stage": str(stage or ""),
@@ -1989,6 +2019,13 @@ class App(tk.Tk):
             }
             if message:
                 self.log(f"Singapore route: {message}", "warning")
+        _counts = getattr(self, "_sg_stage_counts", {}) or {}
+        if _counts:
+            summary = ", ".join(
+                f"{stage}={_counts[stage]}" for stage in sorted(_counts))
+            self.log(f"Singapore discovery summary: {summary}", "success" if ok else "warning")
+            self._sg_stage_counts = {}
+        self._sg_partial_urls = ()
         effective_ok = bool(ok and still_auto)
         for callback in pending:
             try:

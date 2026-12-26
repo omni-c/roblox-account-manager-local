@@ -1,10 +1,13 @@
-# RAM v1.3.5 — stop toggling VPN: one stable network per cookie
+# RAM v1.3.6 — Singapore route opens early instead of spinning
 
-**The Vietnam problem, solved the stable way.** roblox.com's web side is geo-blocked for Vietnamese IPs, so you need a non-VN exit to log in — but toggling a system VPN on/off between login and checking changes your exit IP every time, and presenting the same cookie from a different exit is exactly what produces "Session Expired" (Roblox DevForum users report the same toggle→logout behaviour; it's the network flip-flop, not necessarily a dead session).
+Report addressed: with the SG route on, the login dialog could sit on "Verifying the fastest Singapore exits…" for a full minute while no window ever opened.
 
-What v1.3.5 adds:
+What changed:
 
-- **The details panel now tells you where the session was last validated.** Green: "Session validated on this network" (+when). Amber: "Session last validated on a different network (VPN/IP changed)" — a rejection from here is inconclusive, not proof of expiry. Go back to the validated network — same VPN exit, or the same SG route — and check again instead of relogging. Relogging into the flip-flop is what kills sessions server-side.
-- **Settings → Singapore route now has the Vietnam tip built in:** route ON, system VPN **off**, log in through RAM's Roblox Web login instead of Chrome. Your login, API checks and launch tickets then always come from the same SG exit, and you never touch a system VPN at all. (Neither RoALT nor Evanovar RAM has a built-in proxy — both ride the system VPN state; this bridge is RAM's differentiator.) If you prefer a system VPN, keep ONE exit (e.g. the same ProtonVPN Singapore server) always on for both Chrome and RAM, and never toggle mid-session.
+- **First verified exit wins immediately.** Discovery now reports partial results: the moment the first Singapore proxy passes real roblox.com verification, RAM builds the bridge and opens the Web login window. Searching for backup proxies continues in the background; the pool refreshes in place. No more staring at a spinner for the whole 60-second round.
+- **Survives ip-api outages.** If the geolocation service is down or rate-limited (it silently returned nothing, discarding every round), discovery now measures live candidates directly — the verify stage still requires a real Singapore exit, so quality doesn't drop.
+- **A sixth public proxy list** joins the parallel download (TheSpeedX HTTP list).
+- **"Open without SG route" button** in the login dialog: if you don't want to wait for Auto discovery at all, one click opens the window directly. (If you have your own proxy/VPN exit, Custom mode or Method B from the v1.3.5 notes remain the fastest setup — no discovery round involved.)
+- **Discovery summary in the Activity log** (lists/alive/SG/verified counts per round) so any future stall is diagnosable from the exported log.
 
-**On "avoid 99% of bans" — straight answer:** no honest tool can promise that, and anyone who does is selling something. Bans are Roblox's call and causation per case is rarely provable. What genuinely lowers risk: no multi-instance and no automation (anti-AFK/macro/input-mirroring/executors) on accounts you care about; one stable, reputable exit IP per account (your own SG VPS beats the public pool and free-VPN exits, which are shared with strangers); never share cookies/account files; turn on 2-step verification; don't buy or rent aged accounts; and download account managers **only** from official GitHub releases — fake "RAM download" sites and browser extensions (several top YouTube hits link to those) are a leading way cookies get stolen. Details and sources are in CORE_NOTES.md.
+Unchanged and still true: with the route ON, keep your system VPN off and always use RAM's Web login — one stable network context per cookie. No update can unban accounts or promise ban percentages; see CORE_NOTES.md for the honest risk reducers.

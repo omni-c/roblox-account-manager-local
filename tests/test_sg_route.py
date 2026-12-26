@@ -961,6 +961,52 @@ class AutoDiscoveryTests(unittest.TestCase):
             nr.discover_singapore_proxy()
         self.assertIn("proxy list", str(caught.exception))
 
+    def test_discovery_reports_partial_winner_early(self):
+        # v1.3.6: ngay khi đợt đầu có proxy đã verify, on_partial phải được
+        # gọi (để UI mở bridge/cửa sổ sớm) thay vì chờ pool đủ 5 hay hết hạn.
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=8.0, path="/"):
+            return 0.05 if parsed.port == 18080 else 0.30
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="Singapore route OK")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
+            measure=measure, route_result=route_result)
+        partials = []
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            discovered = nr.discover_singapore_proxy(
+                on_partial=lambda pool: partials.append(
+                    tuple(entry.url for entry in pool)))
+        self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+        self.assertTrue(partials, "on_partial never fired")
+        self.assertEqual(partials[-1][0], discovered.url)
+        self.assertGreaterEqual(len(partials[-1]), 1)
+
+    def test_discovery_survives_geolocation_outage(self):
+        # ip-api sập/rate-limit (countries rỗng) không được bỏ cả đợt:
+        # đo trực tiếp mẫu ứng viên; vòng verify vẫn ép exit phải là SG.
+        import ram_app.network_route as nr
+        from ram_app.network_route import RouteTestResult
+
+        def measure(parsed, timeout=8.0, path="/"):
+            return 0.05 if parsed.port == 18080 else 0.30
+
+        route_result = RouteTestResult(
+            ok=True, exit_ip="203.0.113.1", country_code="SG",
+            country="Singapore", roblox_status=200, latency_ms=51,
+            message="Singapore route OK")
+        patches = self._patch_discovery(
+            [("socks5.txt", "203.0.113.1:18080\n203.0.113.2:18081\n")],
+            countries={}, measure=measure, route_result=route_result)
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            discovered = nr.discover_singapore_proxy()
+        self.assertEqual(discovered.url, "socks5://203.0.113.1:18080")
+
     def test_discovery_ranks_by_real_get_and_keeps_pool(self):
         import contextlib
 

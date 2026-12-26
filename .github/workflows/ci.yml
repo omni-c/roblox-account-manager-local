@@ -41,8 +41,8 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.3.5') {
-            Write-Error "Expected 1.3.5, got: $version"
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.3.6') {
+            Write-Error "Expected 1.3.6, got: $version"
             exit 1
           }
       - name: Secret-pattern sanity check
@@ -137,7 +137,7 @@ jobs:
           - arch: x64
             runner: windows-latest
             group: g6
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled tests.test_ui.UiIntegrationTests.test_main_protection_unused_age_and_webhook_gating"
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled tests.test_ui.UiIntegrationTests.test_main_protection_unused_age_and_webhook_gating tests.test_ui.UiIntegrationTests.test_web_login_direct_override_opens_without_route tests.test_ui.UiIntegrationTests.test_sg_partial_ready_builds_bridge_early"
           - arch: arm64
             runner: windows-11-arm
             group: g1
@@ -161,7 +161,7 @@ jobs:
           - arch: arm64
             runner: windows-11-arm
             group: g6
-            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled tests.test_ui.UiIntegrationTests.test_main_protection_unused_age_and_webhook_gating"
+            ui-tests: "tests.test_ui.UiIntegrationTests.test_queued_launch_honors_maintenance_opt_out tests.test_ui.UiIntegrationTests.test_background_maintenance_selects_only_due_accounts tests.test_ui.UiIntegrationTests.test_expired_row_offers_relogin_and_labels_last_check tests.test_ui.UiIntegrationTests.test_web_login_auto_open_requires_explicit_relogin_action tests.test_ui.UiIntegrationTests.test_refresh_consent_defaults_to_no tests.test_ui.UiIntegrationTests.test_manual_refresh_consent_also_defaults_to_no tests.test_ui.UiIntegrationTests.test_toast_is_single_and_animation_can_be_disabled tests.test_ui.UiIntegrationTests.test_main_protection_unused_age_and_webhook_gating tests.test_ui.UiIntegrationTests.test_web_login_direct_override_opens_without_route tests.test_ui.UiIntegrationTests.test_sg_partial_ready_builds_bridge_early"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:

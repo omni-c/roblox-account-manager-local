@@ -280,6 +280,10 @@ class WebLoginDialog(Dialog):
         footer = self.footer
         self.manual_btn = self.button(footer, "Use cookie manually", self._manual, "ghost", True)
         self.manual_btn.pack(side="left")
+        self.direct_btn = self.button(
+            footer, "Open without SG route", self._open_without_route, "ghost", True)
+        self.direct_btn.pack(side="left", padx=(6, 0))
+        self.direct_btn.configure(state="disabled")
         self.cancel_btn = self.button(footer, "Cancel", self.close, "secondary", True)
         self.cancel_btn.pack(side="right", padx=(6, 0))
         self.open_btn = self.button(footer, "Open secure Roblox login", self._open, "primary", True)
@@ -410,6 +414,13 @@ class WebLoginDialog(Dialog):
                 self.route_label.configure(fg=self.colors.get(color, self.colors["muted"]))
             except tk.TclError:
                 pass
+        direct_btn = getattr(self, "direct_btn", None)
+        if direct_btn is not None:
+            try:
+                direct_btn.configure(
+                    state="normal" if (self.busy and not self.owns_browser) else "disabled")
+            except tk.TclError:
+                pass
     def _schedule_route_refresh(self) -> None:
         """Lặp refresh dòng route trong lúc chờ dò/validate proxy."""
         if getattr(self, "_discovery_poll_job", None) is not None:
@@ -465,6 +476,17 @@ class WebLoginDialog(Dialog):
                 self.app.after_cancel(job)
             except tk.TclError:
                 pass
+
+    def _open_without_route(self) -> None:
+        """Người dùng chủ động chọn mở thẳng khi SG route dò quá lâu: cửa sổ
+        đi đường trực tiếp (helper nhận proxy muộn sẽ khởi động lại một lần
+        khi route sẵn sàng — logic cũ trong _open_after_route)."""
+        if self.closed or not self.exists() or self.owns_browser:
+            return
+        self._cancel_route_open_fallback()
+        self._cancel_route_refresh()
+        self.busy = False
+        self._open_browser()
 
     def _open_browser_after_wait(self) -> None:
         """Hết 5 giây chờ validate mà discovery chưa xong: mở WebView2 ngay

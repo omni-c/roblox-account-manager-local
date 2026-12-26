@@ -272,6 +272,7 @@ VI = {
     'Session validated on this network': 'Phiên đã được xác thực trên mạng này',
     'last validated {value}': 'xác thực lần cuối {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'Phiên xác thực lần cuối trên một mạng khác (VPN/IP đã đổi). Bị từ chối từ mạng này là chưa kết luận, không phải bằng chứng hết hạn — hãy quay lại đúng mạng đã xác thực (cùng exit VPN, hoặc cùng SG route) và kiểm tra lại thay vì đăng nhập lại.',
+    'Open without SG route': 'Mở không qua SG route',
 
 }
 
@@ -370,6 +371,7 @@ JA = {
     'Session validated on this network': 'このネットワークで検証済みのセッション',
     'last validated {value}': '最終検証 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'セッションは別のネットワークで検証されました（VPN/IPが変更）。ここからの拒否は未確定であり、期限切れの証拠ではありません。再ログインせず、検証済みのネットワーク（同じVPN出口、または同じSGルート）に戻って再確認してください。',
+    'Open without SG route': 'SGルートなしで開く',
 
 }
 
@@ -461,6 +463,7 @@ KO = {
     'Session validated on this network': '이 네트워크에서 검증된 세션',
     'last validated {value}': '마지막 검증 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '세션이 다른 네트워크에서 마지막으로 검증되었습니다(VPN/IP 변경). 여기서 거부되는 것은 확정적이지 않으며 만료 증거가 아닙니다. 재로그인하지 말고 검증된 네트워크(같은 VPN 출구 또는 같은 SG 라우트)로 돌아가 다시 확인하세요.',
+    'Open without SG route': 'SG 라우트 없이 열기',
 
 }
 
@@ -547,6 +550,7 @@ ZH = {
     'Session validated on this network': '此网络上已验证的会话',
     'last validated {value}': '上次验证 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '会话上次在其他网络上验证（VPN/IP 已变更）。此处的拒绝尚无定论，并非过期证据——请返回已验证的网络（同一 VPN 出口或同一 SG 路由）重新检查，不要重新登录。',
+    'Open without SG route': '不经 SG 路由打开',
 
 }
 

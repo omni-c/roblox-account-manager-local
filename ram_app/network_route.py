@@ -985,6 +985,7 @@ PROXY_LIST_URLS = (
     "https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks5.txt",
     "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/socks5/data.txt",
     "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
+    "https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt",
 )
 _SG_CACHE_MAX_AGE_SECONDS = 30 * 60
 _SG_REFRESH_AGE_SECONDS = 45 * 60
@@ -1005,6 +1006,9 @@ _SG_CACHE_BACKUPS = 9
 # Tên public cho UI dùng (đồng bộ ngưỡng pool với discovery).
 SG_POOL_TARGET = _SG_POOL_TARGET
 SG_CACHE_BACKUPS = _SG_CACHE_BACKUPS
+# Khi ip-api chết/rate-limit (countries rỗng), đo trực tiếp một mẫu ứng viên
+# sống thay vì bỏ cả đợt: vòng verify đã ép exit phải là SG bằng exit-info thật.
+_SG_GEO_FALLBACK_SAMPLE = 48
 _SG_FETCH_TIMEOUT = 8.0
 _SG_MEASURE_TIMEOUT = 8.0
 _SG_VERIFY_TIMEOUT = 10.0
@@ -1389,7 +1393,7 @@ def _verify_sg_finalists(finalists: list[tuple[float, int, ParsedProxy]],
     ranked.sort(key=lambda item: item[:5])
     return [entry for *_rank, entry in ranked]
 def discover_singapore_proxy(deadline_seconds: float = 60.0,
-                             progress=None) -> DiscoveredProxy:
+                             progress=None, on_partial=None) -> DiscoveredProxy:
     """Tìm proxy Singapore public còn sống và nhanh nhất tới roblox.com.
 
     Pipeline theo đợt (mỗi đợt _SG_DISCOVERY_CHUNK ứng viên, dừng ngay ở đợt
@@ -1425,6 +1429,11 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
         countries = _geolocate_country_codes(
             [c.host for c in alive], timeout=min(12.0, max(3.0, remaining)))
         singapore = [c for c in alive if countries.get(c.host) == "SG"]
+        if not singapore and not countries:
+            # ip-api không trả lời được gì (sập/rate-limit): đừng bỏ đợt.
+            # Đo trực tiếp mẫu ứng viên sống; _verify_sg_finalist vẫn ép
+            # exit thật phải ở SG nên không lọt đường sai quốc gia.
+            singapore = alive[:_SG_GEO_FALLBACK_SAMPLE]
         if not singapore:
             failure = (
                 "No Singapore exit was confirmed among reachable proxies. "
@@ -1443,6 +1452,14 @@ def discover_singapore_proxy(deadline_seconds: float = 60.0,
             if entry.url not in collected_urls:
                 collected_urls.add(entry.url)
                 collected.append(entry)
+        if on_partial is not None and collected:
+            # Có winner đầu tiên verify xong: báo sớm để UI mở bridge +
+            # cửa sổ login ngay, thay vì bắt người dùng chờ cả vòng dò
+            # (đúng hiện tượng "quay mãi không lên web").
+            try:
+                on_partial(tuple(collected))
+            except Exception:  # noqa: BLE001, S110 - callback UI là best-effort
+                pass
         if len(collected) >= _SG_POOL_TARGET:
             break
         if collected and deadline - time.monotonic() < 15.0:

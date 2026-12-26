@@ -23,7 +23,7 @@ use crate::store::Store;
 use crate::time::now_iso;
 use crate::redact;
 
-pub const APP_VERSION: &str = "1.3.5";
+pub const APP_VERSION: &str = "1.3.6";
 const LOG_LIMIT: usize = 200;
 
 #[derive(Debug, Clone)]

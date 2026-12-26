@@ -221,6 +221,45 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertIsNone(self.app._notify_webhook("expired: someone"))
         self.app.settings["webhook_enabled"] = False
 
+    def test_web_login_direct_override_opens_without_route(self):
+        # v1.3.6: khi SG route dò quá lâu, người dùng chủ động bấm
+        # "Open without SG route" -> hủy fallback/poll, mở thẳng một lần.
+        from ram_app.dialogs import WebLoginDialog
+
+        dialog = object.__new__(WebLoginDialog)
+        dialog.closed = False
+        dialog.busy = True
+        dialog.owns_browser = False
+        dialog._route_open_fallback_job = "job-1"
+        dialog._discovery_poll_job = "job-2"
+        app = mock.Mock()
+        dialog.app = app
+        dialog.exists = lambda: True
+        opened: list[bool] = []
+        dialog._open_browser = lambda: opened.append(True)
+        dialog._open_without_route()
+        self.assertEqual(opened, [True])
+        self.assertIsNone(dialog._route_open_fallback_job)
+        self.assertIsNone(dialog._discovery_poll_job)
+        self.assertFalse(dialog.busy)
+
+    def test_sg_partial_ready_builds_bridge_early(self):
+        # v1.3.6: winner đầu tiên verify xong giữa chừng -> bridge dựng ngay
+        # để cửa sổ login mở sớm, không chờ trọn vòng discovery.
+        from ram_app.network_route import stop_route_bridge
+
+        self.app.settings["sg_route_enabled"] = True
+        self.app.settings["sg_route_mode"] = "auto"
+        try:
+            self.app._sg_partial_ready(["http://127.0.0.1:9"])
+            self.assertTrue(
+                (self.app.browser.proxy_url or "").startswith("http://127.0.0.1:"))
+            first_url = self.app.browser.proxy_url
+            self.app._sg_partial_ready(["http://127.0.0.1:9"])  # same pool: no-op
+            self.assertEqual(self.app.browser.proxy_url, first_url)
+        finally:
+            stop_route_bridge()
+
     def test_sg_tick_backs_off_after_failed_discovery(self):
         self.app.settings["sg_route_enabled"] = True
         self.app.settings["sg_route_mode"] = "auto"

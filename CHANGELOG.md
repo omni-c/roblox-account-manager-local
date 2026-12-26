@@ -2,8 +2,18 @@
 
 ## Publication boundary
 
-- **v1.3.5 is the current version.** v1.3.4 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.6 is the current version.** v1.3.5 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.6 — 2026-12-26
+
+### Fixed / Improved (Singapore route would spin without opening the page)
+
+- **The login window opens as soon as the first verified exit exists.** Discovery reports partial results (`on_partial`) the moment a chunk yields verified proxies; the UI builds the pool bridge immediately and the Web-login fallback opens the WebView, while backup search continues in the background and the final callback only refreshes the pool in place. Previously a cold cache meant staring at the spinner for the whole discovery round (up to the 60 s deadline) with no window at all.
+- **Discovery survives geolocation outages.** If ip-api returns nothing at all (down/rate-limited), the round no longer discards every alive candidate: it measures a sample of live candidates directly. The per-finalist verification still enforces a real Singapore exit (exit-info country + roblox.com burst), so no wrong-country proxy can slip through.
+- **Sixth public list source** (TheSpeedX HTTP list, verified live) joins the parallel fetch.
+- **Explicit override:** the Web-login dialog gains an "Open without SG route" button, enabled while a route search is pending — one click opens the window directly instead of waiting (and if the route later becomes ready, the existing restart-helper-once logic applies the proxy properly).
+- **Diagnostics:** each discovery round logs a one-line summary (per-stage counts) to the Activity log, so a future "route spins forever" report comes with evidence instead of guesswork.
 
 ## v1.3.5 — 2026-12-26
 
