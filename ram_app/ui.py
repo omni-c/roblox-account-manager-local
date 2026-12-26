@@ -97,8 +97,8 @@ from .session_maintenance import (
     maintenance_due,
     network_context,
     record_expiry_probe,
-    validated_network_state,
     set_network_context_extra,
+    validated_network_state,
     write_maintenance_result_metadata,
 )
 from .theme import THEMES, ThemeManager
@@ -2322,7 +2322,7 @@ class App(tk.Tk):
             net_state, net_probe_at = validated_network_state(
                 self.crypto, account,
                 normalize_cookie(self.crypto.decrypt(account.get("cookie_enc", ""))))
-        except Exception:  # noqa: BLE001, S110 - label is advisory only
+        except Exception:  # noqa: S110 - label is advisory only
             pass
         if net_state == "match":
             net_text = self.tr("Session validated on this network")
