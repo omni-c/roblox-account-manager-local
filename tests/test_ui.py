@@ -175,28 +175,32 @@ class UiIntegrationTests(unittest.TestCase):
         # Apply buttons, never as a side effect of starting a client.
         self.assertFalse(hasattr(self.app, "_apply_performance_files"))
 
-    def test_select_visible_skips_main_and_main_is_exclusive(self):
-        # v1.3.3 (RoALT idea): Select visible must never sweep the MAIN
-        # account into a bulk batch; marking a new main clears the old one.
-        main = self.add_account("MainAcc")
-        alt = self.add_account("AltAcc")
-        self.app.set_main_account(main, True)
-        self.assertTrue(self.app._find_account(main["id"])["is_main"])
-        self.app.select_visible()
-        self.assertNotIn(main["id"], self.app.selected_ids)
-        self.assertIn(alt["id"], self.app.selected_ids)
-        # Manual toggle still works for the main account.
-        self.app.toggle_select(main["id"], True)
-        self.assertIn(main["id"], self.app.selected_ids)
-        # Moving the main flag is exclusive.
-        self.app.set_main_account(alt, True)
-        self.assertFalse(self.app._find_account(main["id"])["is_main"])
-        self.assertTrue(self.app._find_account(alt["id"])["is_main"])
-
-    def test_unused_days_and_webhook_opt_in(self):
+    def test_main_protection_unused_age_and_webhook_gating(self):
+        # v1.3.3 (RoALT/ic3 ideas), kept in ONE Tk app session: Select visible
+        # must never sweep the MAIN account into a bulk batch, marking a new
+        # main is exclusive, unused-age math matches the yellow/red dots, and
+        # the Discord webhook stays silent unless explicitly enabled with a
+        # real discord.com URL. messagebox is patched so a failed save can
+        # never modal-block the suite (same pattern as other save-path tests).
         from datetime import UTC, datetime
 
         from ram_app.account_row import unused_days
+
+        with mock.patch("ram_app.ui.messagebox.showerror"):
+            main = self.add_account("MainAcc")
+            alt = self.add_account("AltAcc")
+            self.app.set_main_account(main, True)
+            self.assertTrue(self.app._find_account(main["id"])["is_main"])
+            self.app.select_visible()
+            self.assertNotIn(main["id"], self.app.selected_ids)
+            self.assertIn(alt["id"], self.app.selected_ids)
+            # Manual toggle still works for the main account.
+            self.app.toggle_select(main["id"], True)
+            self.assertIn(main["id"], self.app.selected_ids)
+            # Moving the main flag is exclusive.
+            self.app.set_main_account(alt, True)
+            self.assertFalse(self.app._find_account(main["id"])["is_main"])
+            self.assertTrue(self.app._find_account(alt["id"])["is_main"])
 
         now = datetime(2026, 12, 24, tzinfo=UTC)
         old = {"last_launch": "2026-11-20T00:00:00+00:00", "last_check": "", "added_at": ""}
@@ -212,6 +216,7 @@ class UiIntegrationTests(unittest.TestCase):
         self.app.settings["webhook_enabled"] = True
         self.app.settings["webhook"] = "https://example.com/hook"
         self.assertIsNone(self.app._notify_webhook("expired: someone"))
+        self.app.settings["webhook_enabled"] = False
 
     def test_sg_tick_backs_off_after_failed_discovery(self):
         self.app.settings["sg_route_enabled"] = True

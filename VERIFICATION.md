@@ -8,7 +8,7 @@ The source package contains exactly **53 reviewed files** and no EXE. Any separa
 
 ## Current working-source evidence
 
-The v1.3.3 working source passed compilation, Ruff, **357 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.3.3` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
+The v1.3.3 working source passed compilation, Ruff, **356 synthetic fake-HTTP/storage/helper/Tk/loopback-socket tests**, the `1.3.3` version check, positional-constructor compatibility checks, and the private-data/AST security scan on Linux/Xvfb. The acceptance log and warning scan contain no `Exception ignored`, Tk variable-teardown warning, `RuntimeError: main thread is not in main loop`, traceback, or unexpected failure.
 
 Exact duration and log paths are retained in external delivery evidence. Hash-specific clean-ZIP replay, static-packaging replay, recursive EXE inspection, and delivered-copy checks are **not asserted inside this source file**: editing this document changes the ZIP bytes, so those results belong in a separate guide tied to the final SHA-256 values.
 
