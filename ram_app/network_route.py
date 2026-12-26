@@ -379,6 +379,7 @@ class LocalBridgeProxy:
         self._warm: dict[tuple[str, int], list[tuple[float, socket.socket, bytes]]] = {}
         self._warm_lock = threading.Lock()
         self._warm_refilling = False
+        self._warm_enabled = False
         self.WARM_TARGETS = _WARM_TARGETS
         self.set_upstreams([proxy_url, *fallback_urls])
 
@@ -485,7 +486,16 @@ class LocalBridgeProxy:
                     self._warm.setdefault((host, port), []).append(
                         (time.monotonic(), sock, leftover))
 
+    def warm_async(self) -> None:
+        """Bật pre-warm và hẹn nạp tunnel ấm ở nền. Chỉ UI gọi khi bridge
+        thật được đưa cho WebView/API — bridge dựng trong test loopback
+        không bao giờ tự bắn kết nối ấm tới roblox.com thật."""
+        self._warm_enabled = True
+        self._schedule_warm_refill()
+
     def _schedule_warm_refill(self) -> None:
+        if not self._warm_enabled:
+            return
         with self._warm_lock:
             if self._warm_refilling or self._stopped.is_set():
                 return
@@ -732,7 +742,6 @@ class LocalBridgeProxy:
         self._thread = threading.Thread(
             target=self._accept_loop, name="ram-sg-bridge", daemon=True)
         self._thread.start()
-        self._schedule_warm_refill()
         return self
 
     def stop(self) -> None:

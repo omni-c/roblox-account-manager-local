@@ -196,6 +196,7 @@ class App(tk.Tk):
                                    else ensure_bridge(_startup_proxy))
                 _startup_bridge.set_failure_callback(
                     self._signal_bridge_failure)
+                _startup_bridge.warm_async()
                 self.browser.set_proxy_url(_startup_bridge.local_url)
             except Exception:  # startup fallback: giữ URL upstream
                 self.browser.set_proxy_url(_startup_proxy)
@@ -1761,6 +1762,7 @@ class App(tk.Tk):
                 else:
                     bridge = ensure_bridge(proxy_url)
                 bridge.set_failure_callback(self._signal_bridge_failure)
+                bridge.warm_async()
                 # Helper (tiến trình riêng) phải dùng cổng bridge pool của
                 # UI process qua local_url — đưa thẳng URL upstream thắng
                 # là tự tạo bridge một-proxy trong helper, mất failover.
@@ -1893,6 +1895,7 @@ class App(tk.Tk):
         try:
             bridge = ensure_bridge_pool(list(urls))
             bridge.set_failure_callback(self._signal_bridge_failure)
+            bridge.warm_async()
             self.browser.set_proxy_url(bridge.local_url)
             self.api.set_proxy_url(urls[0])
             set_network_context_extra(urls[0])
@@ -1995,6 +1998,7 @@ class App(tk.Tk):
                 bridge = (ensure_bridge_pool(pool_urls) if pool_urls
                           else ensure_bridge(proxy_url))
                 bridge.set_failure_callback(self._signal_bridge_failure)
+                bridge.warm_async()
             except Exception:  # noqa: S110 - first request surfaces it cleanly
                 pass
             # WebView2 nằm ở helper tiến trình riêng: cho nó dùng cổng bridge
