@@ -191,6 +191,9 @@ class UiIntegrationTests(unittest.TestCase):
             alt = self.add_account("AltAcc", COOKIE_NEW)  # distinct cookie: no duplicate prompt
             self.app.set_main_account(main, True)
             self.assertTrue(self.app._find_account(main["id"])["is_main"])
+            self.assertNotIn(main["id"], self.app.selected_ids)
+            self.app.toggle_select(alt["id"], False)  # added accounts start selected
+            self.assertNotIn(alt["id"], self.app.selected_ids)
             self.app.select_visible()
             self.assertNotIn(main["id"], self.app.selected_ids)
             self.assertIn(alt["id"], self.app.selected_ids)
