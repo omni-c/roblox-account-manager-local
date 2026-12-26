@@ -1,11 +1,12 @@
-# RAM v1.3.3 — learned from other Roblox account managers
+# RAM v1.3.4 — footprint reduction, continued
 
-RAM was compared against the other public Roblox account managers — the original **ic3w0lf22 RAM**, **RoALT**, and **Evanovar RAM** — and the most sensible ideas were adopted:
+What v1.3.4 changes on RAM's side:
 
-- **Multi-instance is now OFF by default** on new installs. The original RAM also made this choice after a Byfron anti-cheat developer warned that multiple clients can be treated as malicious behaviour. If you had already turned it on, your saved choice is untouched — check Settings → Advanced.
-- **MAIN account protection:** mark your main account in its details panel ("Mark as main account") and the bulk **Select visible** button will skip it, so a batch launch/check can never grab it by accident. You can still click it manually. (RoALT's safeguard.)
-- **Age dots:** accounts not launched or checked for 20+ days show a yellow dot, 40+ days red — a nudge to re-check long-idle sessions before trusting them. (From the original RAM.)
-- **Discord alerts (optional, off by default):** get a ping in your own Discord channel when a session is confirmed expired or a launch fails. Settings → Discord alerts. Only the event text and account name are sent — never cookies, and the webhook URL never leaves your PC's settings file.
-- **Encrypted vault backup:** Export/Import vault backup buttons write/read a DPAPI-encrypted backup of your accounts (usable only on the same PC and Windows user). Import merges and skips duplicates — it never overwrites an existing cookie silently. If DPAPI is unavailable, export is refused rather than writing readable data.
+- **Crash-leftover login profiles are swept at startup.** Closing the WebView2 login normally already discards its profile; if RAM or the helper was killed/crashed, the leftover profile (with sign-in state) now gets deleted automatically the next time RAM starts, and the log tells you how many were removed.
+- **Dead code removed:** an unused helper that spawned `tasklist.exe` is gone. RAM still never injects anything into Roblox — process handles are used for queries/priority only.
+- **Clearer risk warning** on the Windows page: anti-AFK, macros and input mirroring send synthetic input, which Roblox and some games treat as botting. All three stay off unless you turn them on; think twice before using them on accounts you care about.
+- A full **footprint inventory** now lives in CORE_NOTES.md: at launch RAM writes no Roblox files and holds no locks; settings files are touched only when you click Apply; everything invasive is opt-in and off by default.
 
-Honest limits, unchanged: this release cannot unban any account, and no account manager can promise ban immunity — multi-instance use, automation features, shared public proxy exits, and many-accounts-one-machine patterns carry their own risk with Roblox regardless of tool. What v1.3.3 does is narrow RAM's own footprint further (launches write no Roblox files since v1.3.2, multi-instance now opt-in) and add the guardrails the community's tools converged on. For accounts you care about, prefer your own private VPN/proxy over the public Singapore auto pool.
+Community note from this round of research: the original ic3w0lf22 RAM has been archived since October 2024 and gets no security fixes anymore. The maintained neighbours are RoALT and Evanovar RAM. Beware "RAM download" videos that push random browser-extension sites instead of GitHub releases — several top YouTube results for "Roblox Account Manager tutorial" link to third-party extension download pages (rbxtool/multirbx-style), which are not the GitHub projects and are exactly how cookies get stolen. Only download RAM-family apps from their official GitHub releases pages (for this app: github.com/omni-c/roblox-account-manager-local/releases).
+
+Same honest limits as always: no update can unban an already-banned account, and no tool can promise ban immunity — multi-instance use, automation, shared public proxy exits, and many-accounts-one-machine patterns carry their own risk. v1.3.4 just keeps narrowing what RAM itself does.

@@ -98,6 +98,7 @@ EN = {
     "Singapore route error. Open Settings, then Test route.": "Singapore route error. Open Settings, then Test route.",    'unused {days}d': 'unused {days}d',
     'Vault backup exported ({count} accounts)': 'Vault backup exported ({count} accounts)',
     'Imported {added} account(s) from vault backup': 'Imported {added} account(s) from vault backup',
+    'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': 'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.',
 
 }
 
@@ -264,6 +265,7 @@ VI = {
     'Send session-expired and launch-failure alerts to my Discord webhook': 'Gửi cảnh báo hết phiên / lỗi khởi chạy tới webhook Discord của tôi',
     'Discord webhook URL': 'URL webhook Discord',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": 'Tuỳ chọn, tắt mặc định. URL chỉ nằm trong cài đặt của app trên máy này; chỉ tiêu đề sự kiện và tên tài khoản được gửi — không bao giờ gửi cookie.',
+    'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': 'Lưu ý rủi ro: anti-AFK, macro và nhân bản input gửi input giả lập vào cửa sổ Roblox. Roblox và một số game coi botting/tự động hoá trên tài khoản là vi phạm, tài khoản có thể bị ban vì việc này. Cả ba đều TẮT trừ khi bạn tự bật — hãy chơi tay với tài khoản bạn quan tâm.',
 
 }
 
@@ -357,6 +359,7 @@ JA = {
     'Send session-expired and launch-failure alerts to my Discord webhook': 'セッション期限切れと起動失敗の警告をDiscord webhookに送信',
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '任意・デフォルトOFF。URLはこのPCの暗号化設定内のみ。送信されるのはイベント名とアカウント名のみで、Cookieは決して送信されません。',
+    'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '注意: アンチAFK、マクロ、入力ミラーリングはRobloxウィンドウに合成入力を送ります。Robloxや一部のゲームはアカウントでの自動化を違反とみなし、BANの対象になることがあります。いずれも明示的に有効化しない限りOFFです。大切なアカウントでは手動プレイをおすすめします。',
 
 }
 
@@ -443,6 +446,7 @@ KO = {
     'Send session-expired and launch-failure alerts to my Discord webhook': '세션 만료 및 실행 실패 경고를 내 Discord webhook으로 전송',
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '선택 사항이며 기본값은 꺼짐입니다. URL은 이 PC의 암호화 설정에만 보관되며, 이벤트 제목과 계정 이름만 전송되고 쿠키는 절대 전송되지 않습니다.',
+    'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '주의: 자동대기 방지, 매크로, 입력 미러링은 Roblox 창에 합성 입력을 보냅니다. Roblox와 일부 게임은 계정에서의 자동화를 위반으로 간주하며 계정이 밴될 수 있습니다. 세 기능 모두 켜지 않는 한 꺼져 있습니다. 소중한 계정은 직접 조작하세요.',
 
 }
 
@@ -524,6 +528,7 @@ ZH = {
     'Send session-expired and launch-failure alerts to my Discord webhook': '将会话过期和启动失败提醒发送到我的 Discord webhook',
     'Discord webhook URL': 'Discord webhook URL',
     "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '可选且默认关闭。URL 仅保存在本机应用的加密设置中；只发送事件标题和账号名，绝不发送 Cookie。',
+    'Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.': '注意：防挂机、宏和输入镜像会向 Roblox 窗口发送合成输入。Roblox 和某些游戏将账号自动化视为违规，可能导致封号。这三项功能默认关闭，除非您主动启用——珍贵的账号请手动游玩。',
 
 }
 

@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -2160,19 +2160,6 @@ def find_roblox_exe(custom_path: str = "") -> str:
             pass
     candidates.extend(path for _, path in sorted(found, reverse=True))
     return next((path for path in candidates if Path(path).is_file()), "")
-
-
-def roblox_is_running() -> bool:
-    if not sys.platform.startswith("win"):
-        return False
-    try:
-        result = subprocess.run(
-            ["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq RobloxPlayerBeta.exe"],
-            capture_output=True, text=True, timeout=5, check=False,
-        )
-        return "robloxplayerbeta.exe" in (result.stdout or "").lower()
-    except Exception:
-        return False
 
 
 def parse_place_input(value: str) -> int | None:

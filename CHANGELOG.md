@@ -2,8 +2,17 @@
 
 ## Publication boundary
 
-- **v1.3.3 is the current version.** v1.3.2 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.4 is the current version.** v1.3.3 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.4 — 2026-12-26
+
+### Changed / Fixed (footprint reduction, continued)
+
+- **Leftover WebView2 login profiles are swept at startup.** Normal close already discards the per-login profile, but a crash or hard kill could leave `webview-*` storage (including sign-in state) in RAM's own folder. RAM now deletes those leftovers on startup, before any login can run, and logs how many were removed. (Same discard-the-profile practice as RoALT, extended to crash leftovers.)
+- **Dead code removed:** the unused `roblox_is_running()` helper (which spawned `tasklist.exe`) had no callers left and is gone; process inspection elsewhere stays handle-based (query/priority only — RAM has never injected code into Roblox).
+- **Explicit automation risk note (Windows page):** anti-AFK, macros and input mirroring now carry a clear warning that they send synthetic input which Roblox/games can treat as botting. They remain off unless enabled.
+- Community cross-check recorded in CORE_NOTES.md: the original ic3w0lf22 RAM is archived (2024-10-01, no fixes); RoALT and Evanovar RAM are the maintained neighbours. Evanovar's admin Handle64 handle-closing mode and RoALT's temporary FFlag writes were deliberately not adopted (more invasive than RAM's approach).
 
 ## v1.3.3 — 2026-12-26
 

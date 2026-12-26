@@ -114,7 +114,7 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 
 ## Verification boundary
 
-Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.3 working-source acceptance suite contains **356 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, mirror held-state retry/flush fallbacks, MAIN-account bulk-select protection/exclusivity, unused-age calculation, opt-in Discord webhook gating (disabled/non-Discord URLs stay silent), and DPAPI vault backup round-trip/merge duplicate rules. Exact duration and log paths are recorded externally.
+Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.4 working-source acceptance suite contains **357 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, mirror held-state retry/flush fallbacks, MAIN-account bulk-select protection/exclusivity, unused-age calculation, opt-in Discord webhook gating (disabled/non-Discord URLs stay silent), and DPAPI vault backup round-trip/merge duplicate rules. Exact duration and log paths are recorded externally.
 
 They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for working-source checks and boundaries; hash-specific clean-replay/artifact evidence is separate.
 
@@ -147,3 +147,41 @@ Adopted for v1.3.3: multi-instance default off; main-account protection from bul
 unused-age dot; opt-in Discord webhook alerts; DPAPI-encrypted vault backup export/import.
 All other managers likewise never write decrypted data outside their own folder and keep
 cookies encrypted at rest — RAM's DPAPI store already matches that bar.
+
+## Footprint inventory (v1.3.4)
+
+Everything RAM touches outside its own folder (`%LOCALAPPDATA%\RobloxAccountManager`):
+
+- **At launch: nothing.** No Roblox file is written, no lock held, no input sent.
+  The only Roblox-side effects of a launch are Roblox's own (ticket redemption +
+  the client starting normally).
+- **Only on explicit Apply (Windows page):** graphics preset (FFlags merged into
+  `%LOCALAPPDATA%\Roblox\ClientSettings\ClientAppSettings.json` — the documented
+  per-user location, never the Versions install tree) and FPS cap / volume
+  (`GlobalBasicSettings_13.xml`, backed up first into RAM's folder; the restore
+  button also cleans legacy beside-exe flags from pre-v1.3.2).
+- **Only when explicitly enabled (all OFF by default):** multi-instance mutex
+  hold; 773 `RobloxCookies.dat` share-mode-0 lock (contents never written);
+  anti-AFK / macro / input-mirror synthetic input; session maintenance
+  (`/v1/session/refresh`); SG proxy route (RAM's own traffic only — WebView2
+  login + API calls, never the game client).
+- **Never:** DLL/process injection (no `VirtualAllocEx`/`WriteProcessMemory`/
+  `CreateRemoteThread` anywhere — process handles are query/priority only);
+  registry writes (reads only, to locate the client); writing inside the Roblox
+  install tree; sending cookies anywhere except Roblox itself (webhook alerts
+  carry event text only); keeping WebView2 login profiles (discarded on close,
+  and any `webview-*` leftovers from a crash are swept at startup, v1.3.4).
+- **External-process spawns:** only the PyInstaller-bundled WebView2 helper.
+  (A dead `tasklist.exe` helper was removed in v1.3.4.)
+- **Network:** roblox.com APIs, avatar thumbnails, ip-api lookups (SG auto
+  route only), public proxy-list downloads (SG auto only), and the user's own
+  Discord webhook (opt-in only). No telemetry, no RAM accounts, no servers.
+
+Community cross-check (2026-12-26): the original ic3w0lf22 RAM was archived
+2024-10-01 and receives no fixes; currently maintained neighbours are RoALT
+(official YouTube: @RoALTDev, links to roalt.dev + GitHub) and Evanovar RAM.
+Not adopted: Evanovar's admin Handle64 mode (closes Roblox's singleton handles
+— more invasive than RAM's pre-created mutex) and RoALT's temporary FFlag
+writes (RAM keeps its stricter never-at-launch rule). Several high-ranking
+"YouTube RAM download" videos instead push random browser-extension sites
+(rbxtool/multirbx-style) — not GitHub projects; treat those links as untrusted.

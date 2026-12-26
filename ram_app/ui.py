@@ -227,6 +227,9 @@ class App(tk.Tk):
         self.expiry_suspects: set[str] = set()
         self.expiry_thread = None
         self.logs: list[tuple[str, str, str]] = []
+        _swept_profiles = self.browser.sweep_stale_profiles()
+        if _swept_profiles:
+            self.log(f"Removed {_swept_profiles} leftover WebView2 login profile(s) from a previous session.")
         self.current_page = "accounts"
         self.toast_win = None
         self._dialogs: dict[str, tk.Toplevel] = {}
@@ -845,6 +848,7 @@ class App(tk.Tk):
         hint("Focus-switch delivery briefly switches to each linked window to send real keystrokes and clicks (some games ignore posted messages, so the screen flickers while mirroring). PostMessage delivery does not switch windows.")
         hint("Keys and buttons are mirrored as held state: holding W keeps W pressed in every linked window until you release it, without repeated window switching. Clicks are sent as one move+press at the same relative position and your cursor returns to where it was. If a linked window only taps a held key instead of keeping it held, set Hold refresh to 150 ms (focus mode).")
 
+        hint("Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.")
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
         field("Columns (0 = auto)", self.layout_cols_var, 0, 16, width=8)

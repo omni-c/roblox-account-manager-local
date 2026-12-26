@@ -303,5 +303,28 @@ class BrowserManagerTests(unittest.TestCase):
         self.assertIsNone(self.manager.process)
 
 
+
+class StaleProfileSweepTests(unittest.TestCase):
+    def test_sweep_removes_only_webview_profile_dirs(self):
+        # v1.3.4: a crashed/killed login can leave its WebView2 profile (with
+        # sign-in state) in RAM's folder. Startup sweep must remove exactly
+        # those dirs and nothing else.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manager = BrowserLoginManager(root, SimpleCrypto(allow_insecure_dev=True))
+            stale = root / "webview-deadbeef"
+            (stale / "EBWebView").mkdir(parents=True)
+            (stale / "EBWebView" / "state").write_text("x", encoding="utf-8")
+            (root / "webview-empty").mkdir()
+            keep_file = root / "webview-notes.txt"
+            keep_file.write_text("keep", encoding="utf-8")
+            (root / "avatars").mkdir()
+            self.assertEqual(manager.sweep_stale_profiles(), 2)
+            self.assertFalse(stale.exists())
+            self.assertFalse((root / "webview-empty").exists())
+            self.assertTrue(keep_file.exists())
+            self.assertTrue((root / "avatars").is_dir())
+            self.assertEqual(manager.sweep_stale_profiles(), 0)
+
 if __name__ == "__main__":
     unittest.main()

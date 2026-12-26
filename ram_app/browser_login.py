@@ -41,6 +41,30 @@ class BrowserLoginManager:
     def set_proxy_url(self, proxy_url: str) -> None:
         self.proxy_url = clean_proxy_url(proxy_url)
 
+    def sweep_stale_profiles(self) -> int:
+        """Delete leftover ``webview-*`` login profiles from crashed sessions.
+
+        Normal close already removes the profile, but a hard kill/crash can
+        leave the WebView2 storage (including sign-in state) on disk in RAM's
+        own folder. Called once at app startup, before any login can run.
+        Returns how many profile directories were removed.
+        """
+        swept = 0
+        try:
+            candidates = list(self.config_dir.glob("webview-*"))
+        except OSError:
+            return 0
+        for path in candidates:
+            try:
+                if not path.is_dir():
+                    continue
+                shutil.rmtree(path, ignore_errors=True)
+                if not path.exists():
+                    swept += 1
+            except OSError:
+                continue
+        return swept
+
     @property
     def active(self) -> bool:
         return self.process is not None and self.process.poll() is None
