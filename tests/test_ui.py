@@ -188,7 +188,7 @@ class UiIntegrationTests(unittest.TestCase):
 
         with mock.patch("ram_app.ui.messagebox.showerror"):
             main = self.add_account("MainAcc")
-            alt = self.add_account("AltAcc")
+            alt = self.add_account("AltAcc", COOKIE_NEW)  # distinct cookie: no duplicate prompt
             self.app.set_main_account(main, True)
             self.assertTrue(self.app._find_account(main["id"])["is_main"])
             self.app.select_visible()
