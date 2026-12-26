@@ -385,6 +385,57 @@ class StorageTests(unittest.TestCase):
         settings = self.store.load_settings()
         self.assertFalse(settings["apply_773_fix"])
 
+    def test_multi_instance_and_webhook_default_off_but_explicit_choice_kept(self):
+        # v1.3.3 (learned from ic3w0lf22 RAM + RoALT): multi-instance and
+        # Discord alerts are opt-in on new installs, but an explicit saved
+        # choice is always respected.
+        from ram_app.core import DEFAULT_SETTINGS
+
+        self.assertFalse(DEFAULT_SETTINGS["multi_instance"])
+        self.assertFalse(DEFAULT_SETTINGS["webhook_enabled"])
+        self.assertEqual(DEFAULT_SETTINGS["webhook"], "")
+        self.store.settings_path.write_text(json.dumps({"multi_instance": True, "webhook_enabled": True, "webhook": "https://discord.com/api/webhooks/1/x"}))
+        settings = self.store.load_settings()
+        self.assertTrue(settings["multi_instance"])
+        self.assertTrue(settings["webhook_enabled"])
+        self.assertIn("discord.com", settings["webhook"])
+
+    def test_vault_backup_roundtrip_merge_and_dpapi_gate(self):
+        from ram_app.core import (
+            VaultBackupError,
+            build_vault_backup,
+            merge_backup_accounts,
+            read_vault_backup,
+        )
+
+        crypto = FakeCrypto()
+        accounts = [
+            {"id": "a1", "username": "Builderman", "user_id": 123, "cookie_enc": "dpapi:fake-eA==", "is_main": True},
+            {"id": "a2", "username": "AltOne", "user_id": 456, "cookie_enc": "dpapi:fake-eQ=="},
+        ]
+        payload = build_vault_backup(crypto, accounts)
+        self.assertEqual(payload["format"], "ram-vault-backup")
+        self.assertNotIn("Builderman", payload["data"])  # encrypted at rest
+        restored = read_vault_backup(crypto, payload)
+        self.assertEqual([a["username"] for a in restored], ["Builderman", "AltOne"])
+        self.assertTrue(restored[0]["is_main"])
+
+        store = [dict(a) for a in accounts]
+        imported = [
+            {"id": "other", "username": "builderman", "user_id": 999},  # dup username (case-insensitive)
+            {"id": "a2", "username": "Renamed", "user_id": 456},          # dup user id
+            {"id": "a3", "username": "NewAlt", "user_id": 789},           # genuinely new
+        ]
+        self.assertEqual(merge_backup_accounts(store, imported), 1)
+        self.assertEqual(len(store), 3)
+
+        class NoDpapi:
+            use_dpapi = False
+        with self.assertRaises(VaultBackupError):
+            build_vault_backup(NoDpapi(), accounts)  # type: ignore[arg-type]
+        with self.assertRaises(VaultBackupError):
+            read_vault_backup(crypto, {"format": "nope", "data": "x"})
+
     def test_settings_are_validated_and_bool_refresh_migrates_to_ask(self):
         self.store.settings_path.write_text(json.dumps({"launch_delay": -4, "auto_refresh": True}))
         settings = self.store.load_settings()

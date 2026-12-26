@@ -41,8 +41,8 @@ jobs:
         shell: pwsh
         run: |
           $version = python main.py --version
-          if ($LASTEXITCODE -ne 0 -or $version -ne '1.3.2') {
-            Write-Error "Expected 1.3.2, got: $version"
+          if ($LASTEXITCODE -ne 0 -or $version -ne '1.3.3') {
+            Write-Error "Expected 1.3.3, got: $version"
             exit 1
           }
       - name: Secret-pattern sanity check

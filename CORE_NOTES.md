@@ -114,7 +114,7 @@ When due maintenance is enabled, its validated cookie is saved on the Tk main th
 
 ## Verification boundary
 
-Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.2 working-source acceptance suite contains **353 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, and mirror held-state retry/flush fallbacks. Exact duration and log paths are recorded externally.
+Unit tests use fake HTTP responses, fake launchers and Tk under Xvfb. The current v1.3.3 working-source acceptance suite contains **357 tests** (including loopback SOCKS5/HTTP-CONNECT bridge tests for the Singapore route). Coverage includes `/v1` empty POST and `/v1` versus `/v2` semantics, stable rotation bounds, exact validated/rejected cookie provenance, expiry/metadata binding, both-order duplicate/scope/attribute ambiguity, combined-cookie rejection, ambiguity stop guards across validation/launch/maintenance/manual renewal, inconclusive network states, contextual redaction, explicit backup snapshot/skip and legacy migration, valid-main migration failure, unknown-field round-trip, helper plaintext rejection, WebView capture logic, stale worker callbacks, scheduler due/retry/opt-out behavior, the two-strike expiry gate with automatic rechecks, the network-context expiry verdict (rejections from a network the cookie never validated on are inconclusive, never strikes) and maintenance deferral on foreign networks, deadline-bounded Singapore discovery/verification and a global bridge failover budget so a dead proxy pool fails fast instead of spinning the login window forever, launch paths that never write Roblox's own settings files (preset/FPS/volume only via explicit Apply, ClientAppSettings only in the per-user LocalAppData location, legacy beside-exe cleanup on restore, 773 cookie-file lock off by default), ticket retry while identity stays valid, launch-before/after-maintenance ordering, mirror held-state retry/flush fallbacks, MAIN-account bulk-select protection/exclusivity, unused-age calculation, opt-in Discord webhook gating (disabled/non-Discord URLs stay silent), and DPAPI vault backup round-trip/merge duplicate rules. Exact duration and log paths are recorded externally.
 
 They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mutex behavior, cookie-share-mode locking, Roblox protocol/direct join behavior, live rate limits, or the root cause of the reported accounts. Those require sanitized real Windows/Roblox testing. See `VERIFICATION.md` for working-source checks and boundaries; hash-specific clean-replay/artifact evidence is separate.
 
@@ -128,3 +128,22 @@ They do **not** prove real WebView2 login, .NET loading, Windows DPAPI, named-mu
 - `Pozit1vchic/Hive-Account-Instance` at `77966c957aa02e62785c0b43d9cc01eeba25e333`.
 
 These are interoperability references, not live proof for the reported accounts. License/provenance details are in `THIRD_PARTY_NOTICES.txt`.
+
+## Research notes (RAM v1.3.3)
+
+Compared with other public Roblox account managers (studied 2026-12 via GitHub):
+
+- **ic3w0lf22/Roblox-Account-Manager** (the original RAM, 891 stars): multi-instance is
+  **off by default** because a Byfron (anti-cheat) developer said multiple clients may be
+  considered malicious behaviour; accounts unused for 20+ days show a yellow/red "age" dot.
+- **inspectsoftware/RoALT** (Rust, 78 stars): the MAIN account is excluded from select-all so a
+  batch never takes it by accident; Discord webhook alerts (opt-in, encrypted) for crashes,
+  disconnects and sign-in problems; performance settings apply only on explicit Apply;
+  warns its own rules: bots/automation accounts can be banned.
+- **evanovar/RobloxAccountManager** (Python, 112 stars): password-encrypted account backup
+  export/import; also holds `ROBLOX_singletonMutex` for multi-instance (same approach as RAM).
+
+Adopted for v1.3.3: multi-instance default off; main-account protection from bulk actions;
+unused-age dot; opt-in Discord webhook alerts; DPAPI-encrypted vault backup export/import.
+All other managers likewise never write decrypted data outside their own folder and keep
+cookies encrypted at rest — RAM's DPAPI store already matches that bar.

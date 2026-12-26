@@ -95,7 +95,10 @@ EN = {
     "Roblox is loading through the Singapore route...": "Roblox is loading through the Singapore route...",
     "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.",
     "The page seems stuck and is reloading automatically...": "The page seems stuck and is reloading automatically...",
-    "Singapore route error. Open Settings, then Test route.": "Singapore route error. Open Settings, then Test route.",
+    "Singapore route error. Open Settings, then Test route.": "Singapore route error. Open Settings, then Test route.",    'unused {days}d': 'unused {days}d',
+    'Vault backup exported ({count} accounts)': 'Vault backup exported ({count} accounts)',
+    'Imported {added} account(s) from vault backup': 'Imported {added} account(s) from vault backup',
+
 }
 
 VI = {
@@ -248,7 +251,20 @@ VI = {
     "Roblox is loading through the Singapore route...": "Roblox đang tải qua đường Singapore...",
     "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Trang Roblox đã tải xong. Hãy đăng nhập và hoàn tất 2FA trong cửa sổ WebView2.",
     "The page seems stuck and is reloading automatically...": "Trang có vẻ bị kẹt và đang tự tải lại...",
-    "Singapore route error. Open Settings, then Test route.": "Lỗi đường Singapore. Hãy mở Settings rồi bấm Kiểm tra đường mạng.",
+    "Singapore route error. Open Settings, then Test route.": "Lỗi đường Singapore. Hãy mở Settings rồi bấm Kiểm tra đường mạng.",    'Export vault backup': 'Xuất backup vault mã hoá',
+    'Import vault backup': 'Nhập backup vault',
+    'Mark as main account': 'Đặt làm tài khoản chính (MAIN)',
+    'Main account (protected from bulk select)': 'Tài khoản chính (bảo vệ khỏi chọn hàng loạt)',
+    'The main account is skipped by Select visible, so a batch launch/check never takes it by accident. Only one main at a time.': 'Tài khoản chính bị bỏ qua khi Chọn các mục hiển thị, để thao tác hàng loạt không vô tình đụng đến nó. Chỉ có một tài khoản chính tại một thời điểm.',
+    'unused {days}d': 'không dùng {days} ngày',
+    'Vault backup exported ({count} accounts)': 'Đã xuất backup vault ({count} tài khoản)',
+    'Imported {added} account(s) from vault backup': 'Đã nhập {added} tài khoản từ backup vault',
+    'No new accounts in backup (duplicates skipped)': 'Không có tài khoản mới trong backup (đã bỏ qua trùng lặp)',
+    'Discord alerts (optional)': 'Cảnh báo Discord (tuỳ chọn)',
+    'Send session-expired and launch-failure alerts to my Discord webhook': 'Gửi cảnh báo hết phiên / lỗi khởi chạy tới webhook Discord của tôi',
+    'Discord webhook URL': 'URL webhook Discord',
+    "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": 'Tuỳ chọn, tắt mặc định. URL chỉ nằm trong cài đặt của app trên máy này; chỉ tiêu đề sự kiện và tên tài khoản được gửi — không bao giờ gửi cookie.',
+
 }
 
 JA = {
@@ -328,7 +344,20 @@ JA = {
     "Roblox is loading through the Singapore route...": "シンガポール経由で Roblox を読み込んでいます...",
     "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox ページが読み込まれました。WebView2 ウィンドウでサインインし、2FA を完了してください。",
     "The page seems stuck and is reloading automatically...": "ページが停止しているようで、自動的に再読み込みしています...",
-    "Singapore route error. Open Settings, then Test route.": "シンガポール経路エラー。設定を開いて「経路をテスト」を実行してください。",
+    "Singapore route error. Open Settings, then Test route.": "シンガポール経路エラー。設定を開いて「経路をテスト」を実行してください。",    'Export vault backup': '暗号化バックアップをエクスポート',
+    'Import vault backup': 'バックアップをインポート',
+    'Mark as main account': 'メインアカウントに設定',
+    'Main account (protected from bulk select)': 'メインアカウント（一括選択から保護）',
+    'The main account is skipped by Select visible, so a batch launch/check never takes it by accident. Only one main at a time.': 'メインアカウントは一括選択から除外され、誤ってバッチに含まれません。メインは同時に1つだけです。',
+    'unused {days}d': '未使用 {days}日',
+    'Vault backup exported ({count} accounts)': 'バックアップをエクスポートしました（{count}アカウント）',
+    'Imported {added} account(s) from vault backup': 'バックアップから{added}アカウントをインポートしました',
+    'No new accounts in backup (duplicates skipped)': '新しいアカウントはありません（重複はスキップ）',
+    'Discord alerts (optional)': 'Discordアラート（任意）',
+    'Send session-expired and launch-failure alerts to my Discord webhook': 'セッション期限切れと起動失敗の警告をDiscord webhookに送信',
+    'Discord webhook URL': 'Discord webhook URL',
+    "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '任意・デフォルトOFF。URLはこのPCの暗号化設定内のみ。送信されるのはイベント名とアカウント名のみで、Cookieは決して送信されません。',
+
 }
 
 KO = {
@@ -401,7 +430,20 @@ KO = {
     "Roblox is loading through the Singapore route...": "싱가포르 경로로 Roblox를 불러오는 중...",
     "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox 페이지를 불러왔습니다. WebView2 창에서 로그인하고 2FA를 완료하세요.",
     "The page seems stuck and is reloading automatically...": "페이지가 멈춘 것 같아 자동으로 다시 불러오는 중...",
-    "Singapore route error. Open Settings, then Test route.": "싱가포르 경로 오류. 설정을 열고 경로 테스트를 실행하세요.",
+    "Singapore route error. Open Settings, then Test route.": "싱가포르 경로 오류. 설정을 열고 경로 테스트를 실행하세요.",    'Export vault backup': '암호화 백업 내보내기',
+    'Import vault backup': '백업 가져오기',
+    'Mark as main account': '메인 계정으로 설정',
+    'Main account (protected from bulk select)': '메인 계정 (대량 선택에서 보호됨)',
+    'The main account is skipped by Select visible, so a batch launch/check never takes it by accident. Only one main at a time.': '메인 계정은 대량 선택에서 제외되어 실수로 배치에 포함되지 않습니다. 메인은 하나만 가능합니다.',
+    'unused {days}d': '{days}일 미사용',
+    'Vault backup exported ({count} accounts)': '백업을 내보냈습니다 ({count}개 계정)',
+    'Imported {added} account(s) from vault backup': '백업에서 {added}개 계정을 가져왔습니다',
+    'No new accounts in backup (duplicates skipped)': '새 계정이 없습니다 (중복 건너뜀)',
+    'Discord alerts (optional)': 'Discord 알림 (선택)',
+    'Send session-expired and launch-failure alerts to my Discord webhook': '세션 만료 및 실행 실패 경고를 내 Discord webhook으로 전송',
+    'Discord webhook URL': 'Discord webhook URL',
+    "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '선택 사항이며 기본값은 꺼짐입니다. URL은 이 PC의 암호화 설정에만 보관되며, 이벤트 제목과 계정 이름만 전송되고 쿠키는 절대 전송되지 않습니다.',
+
 }
 
 ZH = {
@@ -469,7 +511,20 @@ ZH = {
     "Roblox is loading through the Singapore route...": "正在通过新加坡线路加载 Roblox...",
     "Roblox page loaded. Sign in and finish 2FA in the WebView2 window.": "Roblox 页面已加载。请在 WebView2 窗口中登录并完成双重验证。",
     "The page seems stuck and is reloading automatically...": "页面似乎卡住，正在自动重新加载...",
-    "Singapore route error. Open Settings, then Test route.": "新加坂路由错误。请打开设置，然后测试路由。",
+    "Singapore route error. Open Settings, then Test route.": "新加坂路由错误。请打开设置，然后测试路由。",    'Export vault backup': '导出加密备份',
+    'Import vault backup': '导入备份',
+    'Mark as main account': '设为主账号',
+    'Main account (protected from bulk select)': '主账号（不受批量选择影响）',
+    'The main account is skipped by Select visible, so a batch launch/check never takes it by accident. Only one main at a time.': '主账号会被批量选择跳过，避免批量启动/检查时误触。同一时间只能有一个主账号。',
+    'unused {days}d': '未使用 {days} 天',
+    'Vault backup exported ({count} accounts)': '已导出备份（{count} 个账号）',
+    'Imported {added} account(s) from vault backup': '已从备份导入 {added} 个账号',
+    'No new accounts in backup (duplicates skipped)': '备份中没有新账号（已跳过重复）',
+    'Discord alerts (optional)': 'Discord 提醒（可选）',
+    'Send session-expired and launch-failure alerts to my Discord webhook': '将会话过期和启动失败提醒发送到我的 Discord webhook',
+    'Discord webhook URL': 'Discord webhook URL',
+    "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; only the event title and account name are sent — never cookies.": '可选且默认关闭。URL 仅保存在本机应用的加密设置中；只发送事件标题和账号名，绝不发送 Cookie。',
+
 }
 
 # Additional labels introduced by the public customization/settings dialog.

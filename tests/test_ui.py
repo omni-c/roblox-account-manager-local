@@ -175,6 +175,44 @@ class UiIntegrationTests(unittest.TestCase):
         # Apply buttons, never as a side effect of starting a client.
         self.assertFalse(hasattr(self.app, "_apply_performance_files"))
 
+    def test_select_visible_skips_main_and_main_is_exclusive(self):
+        # v1.3.3 (RoALT idea): Select visible must never sweep the MAIN
+        # account into a bulk batch; marking a new main clears the old one.
+        main = self.add_account("MainAcc")
+        alt = self.add_account("AltAcc")
+        self.app.set_main_account(main, True)
+        self.assertTrue(self.app._find_account(main["id"])["is_main"])
+        self.app.select_visible()
+        self.assertNotIn(main["id"], self.app.selected_ids)
+        self.assertIn(alt["id"], self.app.selected_ids)
+        # Manual toggle still works for the main account.
+        self.app.toggle_select(main["id"], True)
+        self.assertIn(main["id"], self.app.selected_ids)
+        # Moving the main flag is exclusive.
+        self.app.set_main_account(alt, True)
+        self.assertFalse(self.app._find_account(main["id"])["is_main"])
+        self.assertTrue(self.app._find_account(alt["id"])["is_main"])
+
+    def test_unused_days_and_webhook_opt_in(self):
+        from datetime import UTC, datetime
+
+        from ram_app.account_row import unused_days
+
+        now = datetime(2026, 12, 24, tzinfo=UTC)
+        old = {"last_launch": "2026-11-20T00:00:00+00:00", "last_check": "", "added_at": ""}
+        self.assertEqual(unused_days(old, now), 34)
+        fresh = {"last_launch": "", "last_check": "2026-12-24T00:00:00+00:00", "added_at": ""}
+        self.assertEqual(unused_days(fresh, now), 0)
+        self.assertIsNone(unused_days({}, now))
+
+        # Webhook: silent while disabled, and never sends to non-Discord URLs.
+        self.app.settings["webhook_enabled"] = False
+        self.app.settings["webhook"] = "https://discord.com/api/webhooks/1/x"
+        self.assertIsNone(self.app._notify_webhook("expired: someone"))
+        self.app.settings["webhook_enabled"] = True
+        self.app.settings["webhook"] = "https://example.com/hook"
+        self.assertIsNone(self.app._notify_webhook("expired: someone"))
+
     def test_sg_tick_backs_off_after_failed_discovery(self):
         self.app.settings["sg_route_enabled"] = True
         self.app.settings["sg_route_mode"] = "auto"

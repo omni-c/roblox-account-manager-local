@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tkinter as tk
-from datetime import datetime
+from datetime import UTC, datetime
 
 from .core import account_display_name
 from .widgets import Card, ModernButton, StatusPill
@@ -17,6 +17,31 @@ def format_timestamp(value: str) -> str:
         return parsed.astimezone().strftime("%d/%m/%y %H:%M")
     except Exception:
         return value[:16]
+
+
+def _parse_ts(value: object) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))  # noqa: FURB162
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def unused_days(account: dict, now: datetime | None = None) -> int | None:
+    """Whole days since the account last launched/checked/was added (ic3 RAM age dot)."""
+    latest = None
+    for key in ("last_launch", "last_check", "added_at"):
+        parsed = _parse_ts(account.get(key))
+        if parsed and (latest is None or parsed > latest):
+            latest = parsed
+    if latest is None:
+        return None
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max(0, (moment - latest).days)
 
 
 class AccountRow(Card):
@@ -120,10 +145,22 @@ class AccountRow(Card):
         account_id = account["id"]
         self.check_var.set(account_id in self.app.selected_ids)
         name = account_display_name(account)
+        if account.get("is_main"):
+            name = f"{name} ★ MAIN"
         self.name_label.configure(text=name)
         username = account.get("username") or self.app.tr("No username")
         uid = account.get("user_id") or "?"
-        self.sub_label.configure(text=f"@{username}   •   ID {uid}")
+        sub_text = f"@{username}   •   ID {uid}"
+        age_days = unused_days(account)
+        if age_days is not None and age_days >= 20:
+            sub_text += "   •   ● " + self.app.tr("unused {days}d", days=age_days)
+        self.sub_label.configure(text=sub_text)
+        if age_days is not None and age_days >= 40:
+            self.stripe.configure(bg=self.colors.get("red", self.colors["panel"]))
+        elif age_days is not None and age_days >= 20:
+            self.stripe.configure(bg=self.colors.get("amber", self.colors["panel"]))
+        else:
+            self.stripe.configure(bg=self.colors["panel"])
         stage = self.app.busy_stages.get(account_id)
         status = account.get("status", "unknown")
         error = account.get("last_error", "")

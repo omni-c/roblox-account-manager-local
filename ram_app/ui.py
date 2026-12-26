@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 import queue
 import random
@@ -11,6 +12,8 @@ import sys
 import threading
 import time
 import tkinter as tk
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -42,13 +45,17 @@ from .core import (
     SimpleCrypto,
     StorageError,
     ValidationResult,
+    VaultBackupError,
     account_display_name,
+    build_vault_backup,
     get_config_dir,
     launch_rejects_cookie,
+    merge_backup_accounts,
     new_account,
     normalize_cookie,
     parse_place_input,
     perform_launch,
+    read_vault_backup,
     redact_text,
     safe_exception,
     utc_now_iso,
@@ -168,7 +175,7 @@ class App(tk.Tk):
         self.launcher = RobloxLauncher()
         self.network_lock = threading.RLock()
         self.multi = MultiInstanceController()
-        if self.settings.get("multi_instance", True):
+        if self.settings.get("multi_instance", False):
             self.multi.enable()
         self.cookie_lock = RobloxCookieLock()
         if self.settings.get("apply_773_fix", False):
@@ -280,7 +287,7 @@ class App(tk.Tk):
             self.log(warning, "warning")
         if self.multi.active:
             self.log("Multi-instance mutex acquired: ROBLOX_singletonMutex")
-        elif self.settings.get("multi_instance", True):
+        elif self.settings.get("multi_instance", False):
             self.log(self.multi.last_error or "Multi-instance is not active", "warning")
         if self.settings.get("apply_773_fix", False):
             if self.cookie_lock.active:
@@ -656,6 +663,10 @@ class App(tk.Tk):
         self.check_all_btn = ModernButton(toolbar, "Check all", self.check_accounts,
                                           c, "panel", True)
         self.check_all_btn.pack(side="left", padx=4)
+        ModernButton(toolbar, "Export vault backup", self.export_backup_accounts,
+                     c, "ghost", True).pack(side="left", padx=4)
+        ModernButton(toolbar, "Import vault backup", self.import_backup_accounts,
+                     c, "ghost", True).pack(side="left", padx=4)
         self.visible_count_label = tk.Label(toolbar, text="", bg=c["bg"], fg=c["muted"],
                                             font=("Segoe UI", 8), anchor="e")
         self.visible_count_label.pack(side="right")
@@ -2023,7 +2034,7 @@ class App(tk.Tk):
         self._load_custom_images()
         self._rebuild_main_view()
         self.mode_var.set(self.settings.get("launch_mode", "auto"))
-        if self.settings.get("multi_instance", True):
+        if self.settings.get("multi_instance", False):
             self.multi.enable()
         else:
             self.multi.disable()
@@ -2137,8 +2148,11 @@ class App(tk.Tk):
 
     def select_visible(self) -> None:
         visible = self._visible_accounts()
-        should_select = any(a["id"] not in self.selected_ids for a in visible)
-        for account in visible:
+        # The MAIN account is never swept in by bulk select (still clickable
+        # manually). Clearing visible also leaves a manually picked main alone.
+        bulk = [a for a in visible if not a.get("is_main")]
+        should_select = any(a["id"] not in self.selected_ids for a in bulk)
+        for account in bulk:
             account["selected"] = should_select
             if should_select:
                 self.selected_ids.add(account["id"])
@@ -2216,7 +2230,7 @@ class App(tk.Tk):
         account_signature = None if not account else (
             tuple(account.get(key) for key in (
                 "alias", "label", "display_name", "username", "user_id", "description",
-                "status", "last_error", "last_check", "last_launch",
+                "status", "last_error", "last_check", "last_launch", "is_main",
             ))
             + (account["id"] in self.expiry_suspects,)
         )
@@ -2313,6 +2327,18 @@ class App(tk.Tk):
                 bg=c["panel"], fg=c["amber"], font=("Segoe UI", 8),
                 wraplength=210, justify="left",
             ).pack(anchor="w", pady=(3, 0))
+        main_btn = ModernButton(
+            container,
+            "Main account (protected from bulk select)" if account.get("is_main") else "Mark as main account",
+            lambda: self.set_main_account(account, not account.get("is_main")),
+            c, "primary" if account.get("is_main") else "panel", True,
+        )
+        main_btn.pack(fill="x", pady=(8, 2))
+        tk.Label(
+            container,
+            text="The main account is skipped by Select visible, so a batch launch/check never takes it by accident. Only one main at a time.",
+            bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8), wraplength=210, justify="left",
+        ).pack(anchor="w", pady=(0, 2))
         tk.Frame(container, bg=c["border"], height=1).pack(fill="x", pady=8)
         tk.Label(container, text="Alias", bg=c["panel"], fg=c["muted"], font=("Segoe UI", 8)).pack(anchor="w")
         alias_value, description_value = draft if draft is not None else (
@@ -3343,7 +3369,7 @@ class App(tk.Tk):
         except LaunchError as exc:
             messagebox.showerror("Invalid launch target", str(exc), parent=self)
             return
-        multi_required = bool(self.settings.get("multi_instance", True))
+        multi_required = bool(self.settings.get("multi_instance", False))
         if multi_required and not self.multi.active:
             self.retry_multi()
             if not self.multi.active:
@@ -3828,7 +3854,7 @@ class App(tk.Tk):
         return self._open_managed_dialog("settings", SettingsDialog)
 
     def retry_multi(self) -> None:
-        if self.settings.get("multi_instance", True):
+        if self.settings.get("multi_instance", False):
             self.multi.enable()
         self.update_multi_status()
         self.update_account_rows()
@@ -3837,7 +3863,7 @@ class App(tk.Tk):
         if not hasattr(self, "multi_pill"):
             return
         c = self.theme.colors
-        if not self.settings.get("multi_instance", True):
+        if not self.settings.get("multi_instance", False):
             self.multi_pill.set("Disabled by settings", c["muted"], c["sidebar"])
         elif self.multi.active:
             self.multi_pill.set("Mutex held — keep app open", c["green"], c["sidebar"])
@@ -3883,6 +3909,9 @@ class App(tk.Tk):
             self.log_text.see("end")
             self.log_text.configure(state="disabled")
         if level == "error":
+            lowered = clean.lower()
+            if "expired" in lowered or ("launch" in lowered and ("fail" in lowered or "error" in lowered)):
+                self._notify_webhook(clean)
             self.status_message.configure(text=clean)
 
     def refresh_log_text(self) -> None:
@@ -3899,6 +3928,82 @@ class App(tk.Tk):
         self.logs.clear()
         self.refresh_log_text()
         self.log("Activity cleared")
+
+    def set_main_account(self, account: dict, is_main: bool) -> None:
+        """Mark exactly one account as MAIN (bulk-select protected)."""
+        snapshot = copy.deepcopy(self.accounts)
+        for other in self.accounts:
+            other["is_main"] = bool(is_main and other["id"] == account["id"])
+            if other["id"] == account["id"] and is_main:
+                other["selected"] = False
+        if is_main:
+            self.selected_ids.discard(account["id"])
+        if not self._save_accounts():
+            self.accounts = snapshot
+            self.selected_ids = {a["id"] for a in snapshot if a.get("selected")}
+            self.rebuild_account_rows()
+            return
+        self.update_account_rows()
+        self.update_details()
+
+    def export_backup_accounts(self) -> None:
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Export encrypted vault backup", defaultextension=".ram-backup.json",
+            filetypes=(("RAM vault backup", "*.ram-backup.json"), ("JSON file", "*.json")),
+        )
+        if not path:
+            return
+        try:
+            payload = build_vault_backup(self.store.crypto, list(self.accounts))
+            Path(path).write_text(json.dumps(payload), encoding="utf-8")
+            self.toast(self.tr("Vault backup exported ({count} accounts)", count=len(self.accounts)), "success")
+        except (VaultBackupError, OSError, ValueError) as exc:
+            messagebox.showerror("Export failed", safe_exception(exc), parent=self)
+
+    def import_backup_accounts(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self, title="Import vault backup (same PC only)",
+            filetypes=(("RAM vault backup", "*.ram-backup.json"), ("JSON file", "*.json")),
+        )
+        if not path:
+            return
+        try:
+            obj = json.loads(Path(path).read_text(encoding="utf-8"))
+            imported = read_vault_backup(self.store.crypto, obj)
+        except (VaultBackupError, OSError, ValueError) as exc:
+            messagebox.showerror("Import failed", f"{safe_exception(exc)} Backups are DPAPI-encrypted for the PC/user that made them.", parent=self)
+            return
+        snapshot = copy.deepcopy(self.accounts)
+        added = merge_backup_accounts(self.accounts, imported)
+        if added and not self._save_accounts():
+            self.accounts = snapshot
+            self.rebuild_account_rows()
+            return
+        self.rebuild_account_rows()
+        if added:
+            self.toast(self.tr("Imported {added} account(s) from vault backup", added=added), "success")
+        else:
+            self.toast(self.tr("No new accounts in backup (duplicates skipped)"), "warning")
+
+    def _notify_webhook(self, message: str) -> None:
+        """Best-effort Discord alert (opt-in). Only the event text leaves the PC."""
+        settings = getattr(self, "settings", {}) or {}
+        if not settings.get("webhook_enabled", False):
+            return
+        url = str(settings.get("webhook", "")).strip()
+        if not url.startswith("https://discord.com/api/webhooks/"):
+            return
+        content = f"Roblox Account Manager: {message}"[:1900]
+        def worker() -> None:
+            try:
+                request = urllib.request.Request(
+                    url, data=json.dumps({"content": content}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"}, method="POST",
+                )
+                urllib.request.urlopen(request, timeout=5).close()
+            except Exception:  # noqa: S110 - alerts must never break the app
+                pass
+        threading.Thread(target=worker, daemon=True).start()
 
     def export_logs(self) -> None:
         path = filedialog.asksaveasfilename(

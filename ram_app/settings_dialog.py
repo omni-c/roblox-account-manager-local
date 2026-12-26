@@ -173,6 +173,22 @@ class SettingsDialog(Dialog):
             True,
         ).pack(fill="x", pady=(0, 10))
 
+        self._section("Discord alerts (optional)")
+        self.webhook_enabled_var = tk.BooleanVar(value=bool(settings.get("webhook_enabled", False)))
+        ttk.Checkbutton(
+            form,
+            text="Send session-expired and launch-failure alerts to my Discord webhook",
+            variable=self.webhook_enabled_var,
+        ).pack(anchor="w", pady=(2, 4))
+        self.label("Discord webhook URL").pack(fill="x")
+        self.webhook_var = tk.StringVar(value=str(settings.get("webhook", "")))
+        ttk.Entry(form, textvariable=self.webhook_var, width=64, show="*").pack(anchor="w", fill="x", pady=(3, 4))
+        self.label(
+            "Opt-in and OFF by default. The URL stays in this app's encrypted settings on this PC; "
+            "only the event title and account name are sent — never cookies.",
+            True,
+        ).pack(fill="x", pady=(0, 10))
+
         self._section("Network route — Singapore proxy")
         self.label(
             "Only use this if you are in Vietnam and Roblox blocks your IP, "
@@ -225,7 +241,7 @@ class SettingsDialog(Dialog):
         self._sync_sg_mode_controls()
 
         self._section("Advanced")
-        self.multi_var = tk.BooleanVar(value=bool(settings.get("multi_instance", True)))
+        self.multi_var = tk.BooleanVar(value=bool(settings.get("multi_instance", False)))
         ttk.Checkbutton(
             form, text="Enable multi-instance (hold ROBLOX_singletonMutex while app is open)",
             variable=self.multi_var,
@@ -440,7 +456,7 @@ class SettingsDialog(Dialog):
                     "Invalid PNG", "Import the PNG with Browse before saving; arbitrary paths are not allowed.", parent=self,
                 )
                 return
-        if self.app.launch_ids and self.app.settings.get("multi_instance", True) and not self.multi_var.get():
+        if self.app.launch_ids and self.app.settings.get("multi_instance", False) and not self.multi_var.get():
             messagebox.showerror(
                 "Launch is running",
                 "Cancel and wait for the launch queue to stop before disabling multi-instance.",
@@ -461,6 +477,8 @@ class SettingsDialog(Dialog):
                 self.sg_route_var.get() and (sg_mode == "auto" or sg_proxy_url)),
             "sg_proxy_url": sg_proxy_url,
             "sg_route_mode": sg_mode,
+            "webhook": self.webhook_var.get().strip()[:512],
+            "webhook_enabled": self.webhook_enabled_var.get(),
             "sidebar_visible": self.sidebar_var.get(),
             "animations": self.animations_var.get(),
             "theme": theme,

@@ -2,8 +2,18 @@
 
 ## Publication boundary
 
-- **v1.3.2 is the current version.** v1.3.1 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.3 is the current version.** v1.3.2 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.3 — 2026-12-26
+
+### Changed / Added (learned from other public Roblox account managers)
+
+- **Multi-instance is off by default on new installs.** The original ic3w0lf22 RAM disables it by default after a Byfron (anti-cheat) developer stated multiple clients may be considered malicious behaviour; RAM now follows the same conservative default. Saved explicit choices are respected — if you had it on, it stays on; check Settings → Advanced.
+- **MAIN account protection (RoALT).** Mark one account as MAIN from its details panel ("Mark as main account"). "Select visible" then skips it, so a batch check/launch never takes your main by accident; clicking it manually still works. Only one MAIN at a time; the row shows a ★ MAIN badge.
+- **Unused-account age dots (ic3 RAM).** A yellow stripe/dot appears after 20 days without launch/check and red after 40 days, with the day count shown on the row.
+- **Optional Discord webhook alerts (RoALT).** Settings → Discord alerts (off by default): session-expired and launch-failure errors are posted to your own webhook. The URL stays in the local settings; only the event text and account name are sent — never cookies. Non-Discord URLs are ignored.
+- **Encrypted vault backup export/import (Evanovar RAM / ic3 RAMDecrypt workflow).** "Export vault backup" writes a DPAPI-encrypted backup file (same PC/user only — it refuses to run without DPAPI instead of writing readable data); "Import vault backup" merges it in, skipping duplicates by username/user-id/id and never overwriting an existing cookie silently.
 
 ## v1.3.2 — 2026-12-25
 

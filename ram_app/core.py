@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -77,7 +77,7 @@ DEFAULT_SETTINGS = {
     "roblox_exe": "",
     "launch_delay": 2.0,
     "auto_refresh": "ask",  # ask | always | never
-    "multi_instance": True,
+    "multi_instance": False,
     "apply_773_fix": False,
     "launch_mode": "auto",  # auto | protocol | direct
     "check_on_startup": False,
@@ -91,6 +91,10 @@ DEFAULT_SETTINGS = {
     # custom: use sg_proxy_url. auto: built-in discovery of the fastest live
     # Singapore proxy from public lists, refreshed in the background.
     "sg_route_mode": "custom",
+    # Discord webhook alerts (opt-in; the URL stays inside the local vault,
+    # and only event titles + account names are ever sent).
+    "webhook": "",
+    "webhook_enabled": False,
     "theme": "midnight",
     "sidebar_visible": True,
     "animations": True,
@@ -262,6 +266,69 @@ def is_probably_cookie(raw: str) -> bool:
     except CookieError:
         return False
 
+class VaultBackupError(RuntimeError):
+    """DPAPI vault backup cannot be exported or imported safely."""
+
+
+def build_vault_backup(crypto: SimpleCrypto, accounts: list[dict]) -> dict:
+    """Encrypted backup payload (this-PC DPAPI) for export via the UI."""
+    if not getattr(crypto, "use_dpapi", False):
+        raise VaultBackupError("DPAPI is unavailable on this machine; backup refused.")
+    payload = {"format": "ram-vault-backup", "version": 1, "accounts": accounts}
+    # SimpleCrypto.encrypt works on str and already returns a "dpapi:..." blob.
+    blob = crypto.encrypt(json.dumps(payload, ensure_ascii=False))
+    return {"format": "ram-vault-backup", "version": 1, "data": blob}
+
+
+def read_vault_backup(crypto: SimpleCrypto, payload_obj: object) -> list[dict]:
+    """Decode a backup made by :func:`build_vault_backup` (same PC only)."""
+    if not isinstance(payload_obj, dict) or payload_obj.get("format") != "ram-vault-backup":
+        raise VaultBackupError("Not a RAM vault backup file.")
+    blob = payload_obj.get("data")
+    if not isinstance(blob, str) or not blob:
+        raise VaultBackupError("Backup data is missing.")
+    try:
+        payload = json.loads(crypto.decrypt(blob))
+    except Exception as exc:
+        raise VaultBackupError("Backup cannot be decrypted on this PC (DPAPI).") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("accounts"), list):
+        raise VaultBackupError("Backup content is malformed.")
+    return [a for a in payload["accounts"] if isinstance(a, dict)]
+
+
+def merge_backup_accounts(store: list[dict], imported: list[dict]) -> int:
+    """Merge imported accounts into the store list in place; returns added count.
+
+    Skips usernames already present (case-insensitive); never overwrites an
+    existing cookie silently.
+    """
+    def identities(acc: dict) -> set[str]:
+        keys = set()
+        name = (acc.get("username") or "").strip().lower()
+        if name:
+            keys.add(f"u:{name}")
+        uid = acc.get("user_id")
+        if uid not in (None, ""):
+            keys.add(f"uid:{uid}")
+        acc_id = str(acc.get("id") or "")
+        if acc_id:
+            keys.add(f"id:{acc_id}")
+        return keys
+
+    existing: set[str] = set()
+    for acc in store:
+        existing.update(identities(acc))
+    added = 0
+    for account in imported:
+        keys = identities(account)
+        if not keys or keys & existing:
+            continue
+        store.append(account)
+        existing.update(keys)
+        added += 1
+    return added
+
+
 
 def _as_bool(value: object, default: bool = False) -> bool:
     """JSON/user-editable settings must not turn the string 'false' into True."""
@@ -340,6 +407,11 @@ def normalize_account(raw: dict) -> dict:
         acc["browser_tracker_id"] = generate_tracker_id()
     acc["alias"] = str(acc.get("alias") or "")[:80]
     acc["description"] = str(acc.get("description") or "")[:500]
+    # Main-account protection (learned from RoALT): at most one main; bulk
+    # select-all must never sweep it in by accident.
+    acc["is_main"] = _as_bool(acc.get("is_main", False), False)
+    acc["added_at"] = str(acc.get("added_at") or "")[:40]
+    acc["last_launch"] = str(acc.get("last_launch") or "")[:40]
     return acc
 
 
@@ -355,6 +427,7 @@ def new_account(label: str, cookie_enc: str, user: dict | None = None) -> dict:
         "status": "valid" if user else "unknown",
         "last_check": utc_now_iso() if user else "",
         "selected": False,
+        "added_at": utc_now_iso(),
         "browser_tracker_id": generate_tracker_id(),
     })
 
@@ -547,12 +620,14 @@ class AccountStore:
             settings["launch_delay"] = min(60.0, max(0.0, float(settings.get("launch_delay", 2.0))))
         except (TypeError, ValueError):
             settings["launch_delay"] = 2.0
-        settings["multi_instance"] = _as_bool(settings.get("multi_instance", True), True)
+        settings["multi_instance"] = _as_bool(settings.get("multi_instance", False), False)
         settings["apply_773_fix"] = _as_bool(settings.get("apply_773_fix", False), False)
         settings["check_on_startup"] = _as_bool(settings.get("check_on_startup", False), False)
         settings["session_maintenance"] = _as_bool(settings.get("session_maintenance", False), False)
         settings["sg_route_enabled"] = _as_bool(settings.get("sg_route_enabled", False), False)
         settings["sg_proxy_url"] = clean_proxy_url(settings.get("sg_proxy_url", ""))
+        settings["webhook"] = str(settings.get("webhook", ""))[:512]
+        settings["webhook_enabled"] = _as_bool(settings.get("webhook_enabled"), False)
         if settings.get("sg_route_mode") not in {"custom", "auto"}:
             settings["sg_route_mode"] = "custom"
         if settings["sg_route_mode"] == "custom" and not settings["sg_proxy_url"]:
