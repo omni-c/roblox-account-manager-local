@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.3.8 is the current version.** v1.3.7 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.3.9 is the current version.** v1.3.8 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.3.9 — 2026-12-26
+
+### Added (risky-settings audit + safe configuration)
+
+- **Startup/save audit of dangerous options.** If a saved settings.json enables multi-instance, anti-AFK, input mirroring, the 773 fix, or a raised CPU priority, RAM now logs a plain-language risk warning at startup and on every settings save, instead of silently honoring a leftover tutorial configuration. All five are off/normal by default and remain so.
+- **Apply safe settings one-click fix** (Settings → Advanced and the Windows section): turns multi-instance, anti-AFK, input mirroring and the 773 fix OFF and resets CPU priority to normal, saves immediately, and re-applies. It refuses while a launch queue is running with multi-instance on, matching the existing guard.
+- **Shared-exit guidance:** the custom Singapore proxy panel now states explicitly that shared/datacenter exits can link every account using them, recommending a stable exit you control (own SG VPS or a reputable VPN SG server). The route itself is deliberately not auto-disabled: where roblox.com is IP-blocked (Vietnam) there is no bare-IP alternative.
 
 ## v1.3.8 — 2026-12-26
 

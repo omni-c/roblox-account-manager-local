@@ -1724,5 +1724,98 @@ class MutexTests(unittest.TestCase):
             self.assertEqual(kernel.calls, [])
 
 
+
+class RiskySettingsTests(unittest.TestCase):
+    """v1.3.9: defaults are safe; audit flags risky options; safe-apply keeps SG route."""
+
+    def setUp(self):
+        from ram_app.core import (
+            DEFAULT_SETTINGS,
+            apply_safe_settings,
+            risky_settings_findings,
+        )
+
+        self.defaults = DEFAULT_SETTINGS
+        self.apply_safe_settings = apply_safe_settings
+        self.risky_settings_findings = risky_settings_findings
+
+    def test_default_settings_have_no_risky_options_on(self):
+        self.assertEqual(self.risky_settings_findings(dict(self.defaults)), [])
+        self.assertFalse(self.defaults["multi_instance"])
+        self.assertFalse(self.defaults["anti_afk_enabled"])
+        self.assertFalse(self.defaults["apply_773_fix"])
+        self.assertEqual(self.defaults["cpu_priority"], "normal")
+
+    def test_findings_flag_each_risky_option(self):
+        cases = (
+            ({"multi_instance": True}, "multi_instance"),
+            ({"anti_afk_enabled": True}, "anti_afk_enabled"),
+            ({"input_mirror_enabled": True}, "input_mirror_enabled"),
+            ({"apply_773_fix": True}, "apply_773_fix"),
+            ({"cpu_priority": "above_normal"}, "cpu_priority_raised"),
+            ({"cpu_priority": "high"}, "cpu_priority_raised"),
+        )
+        for update, code in cases:
+            with self.subTest(code=code):
+                self.assertIn(code, self.risky_settings_findings(update))
+
+    def test_findings_ignore_safe_values(self):
+        safe = {
+            "multi_instance": False,
+            "anti_afk_enabled": False,
+            "input_mirror_enabled": False,
+            "apply_773_fix": False,
+            "cpu_priority": "below_normal",
+        }
+        self.assertEqual(self.risky_settings_findings(safe), [])
+        self.assertEqual(self.risky_settings_findings({}), [])
+        self.assertEqual(self.risky_settings_findings(None), [])
+
+    def test_sg_custom_proxy_finding_only_for_active_custom_route(self):
+        custom = {
+            "sg_route_enabled": True,
+            "sg_route_mode": "custom",
+            "sg_proxy_url": "socks5://203.0.113.9:1080",
+        }
+        self.assertIn("sg_custom_proxy", self.risky_settings_findings(custom))
+        auto = dict(custom, sg_route_mode="auto", sg_proxy_url="")
+        self.assertNotIn("sg_custom_proxy", self.risky_settings_findings(auto))
+        off = dict(custom, sg_route_enabled=False)
+        self.assertNotIn("sg_custom_proxy", self.risky_settings_findings(off))
+        no_url = dict(custom, sg_proxy_url="")
+        self.assertNotIn("sg_custom_proxy", self.risky_settings_findings(no_url))
+
+    def test_apply_safe_settings_turns_risky_off_and_keeps_sg_route(self):
+        risky = {
+            "multi_instance": True,
+            "anti_afk_enabled": True,
+            "input_mirror_enabled": True,
+            "apply_773_fix": True,
+            "cpu_priority": "high",
+            "sg_route_enabled": True,
+            "sg_route_mode": "custom",
+            "sg_proxy_url": "socks5://203.0.113.9:1080",
+            "theme": "light",
+        }
+        safe = self.apply_safe_settings(risky)
+        self.assertFalse(safe["multi_instance"])
+        self.assertFalse(safe["anti_afk_enabled"])
+        self.assertFalse(safe["input_mirror_enabled"])
+        self.assertFalse(safe["apply_773_fix"])
+        self.assertEqual(safe["cpu_priority"], "normal")
+        self.assertTrue(safe["sg_route_enabled"])
+        self.assertEqual(safe["sg_proxy_url"], "socks5://203.0.113.9:1080")
+        self.assertEqual(safe["theme"], "light")
+        self.assertEqual(
+            [c for c in self.risky_settings_findings(safe) if c != "sg_custom_proxy"],
+            [],
+        )
+
+    def test_apply_safe_settings_does_not_mutate_input(self):
+        risky = {"multi_instance": True, "cpu_priority": "above_normal"}
+        self.apply_safe_settings(risky)
+        self.assertTrue(risky["multi_instance"])
+        self.assertEqual(risky["cpu_priority"], "above_normal")
+
 if __name__ == "__main__":
     unittest.main()

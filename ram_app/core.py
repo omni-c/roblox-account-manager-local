@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.8"
+VERSION = "1.3.9"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -143,6 +143,57 @@ DEFAULT_SETTINGS = {
     "gfx_preset": "default",
     "gfx_managed_keys": [],
 }
+
+# --- Risky-settings audit (v1.3.9) -------------------------------------------
+# These options are all OFF/normal by default. If a saved settings.json turns
+# them ON (for example by following an old tutorial), startup and every
+# settings save log a plain-language risk warning, and "Apply safe settings"
+# turns them back off in one click. The Singapore route is deliberately NOT
+# touched: on blocked networks (Vietnam) there is no usable bare-IP path, so
+# the custom-proxy finding is informational guidance about shared exits.
+
+RISKY_FINDING_CODES = (
+    "multi_instance",
+    "anti_afk_enabled",
+    "input_mirror_enabled",
+    "apply_773_fix",
+    "cpu_priority_raised",
+    "sg_custom_proxy",
+)
+
+
+def risky_settings_findings(settings: dict | None) -> list[str]:
+    """Return risk codes for dangerous options currently enabled, in order."""
+    values = settings or {}
+    findings: list[str] = []
+    if values.get("multi_instance"):
+        findings.append("multi_instance")
+    if values.get("anti_afk_enabled"):
+        findings.append("anti_afk_enabled")
+    if values.get("input_mirror_enabled"):
+        findings.append("input_mirror_enabled")
+    if values.get("apply_773_fix"):
+        findings.append("apply_773_fix")
+    if str(values.get("cpu_priority") or "normal") in {"above_normal", "high"}:
+        findings.append("cpu_priority_raised")
+    if (
+        values.get("sg_route_enabled")
+        and str(values.get("sg_route_mode") or "custom") == "custom"
+        and str(values.get("sg_proxy_url") or "").strip()
+    ):
+        findings.append("sg_custom_proxy")
+    return findings
+
+
+def apply_safe_settings(settings: dict | None) -> dict:
+    """Return a copy with every risky option OFF/normal (SG route kept)."""
+    safe = dict(settings or {})
+    safe["multi_instance"] = False
+    safe["anti_afk_enabled"] = False
+    safe["input_mirror_enabled"] = False
+    safe["apply_773_fix"] = False
+    safe["cpu_priority"] = "normal"
+    return safe
 
 
 class CoreError(Exception):

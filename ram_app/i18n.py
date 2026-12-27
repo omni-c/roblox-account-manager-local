@@ -273,6 +273,11 @@ VI = {
     'last validated {value}': 'xác thực lần cuối {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'Phiên xác thực lần cuối trên một mạng khác (VPN/IP đã đổi). Bị từ chối từ mạng này là chưa kết luận, không phải bằng chứng hết hạn — hãy quay lại đúng mạng đã xác thực (cùng exit VPN, hoặc cùng SG route) và kiểm tra lại thay vì đăng nhập lại.',
     'Open without SG route': 'Mở không qua SG route',
+    "Apply safe settings": "Áp dụng cài đặt an toàn",
+    "Risk warning: Roblox may terminate any account launched while multi-instance is enabled. Leave OFF for accounts you care about.": "Cảnh báo rủi ro: Roblox có thể khóa mọi tài khoản mở khi multi-instance đang bật. Hãy để TẮT với tài khoản bạn trân trọng.",
+    "One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.": "Một cú nhấp để TẮT multi-instance, anti-AFK, input mirroring và bản sửa 773, đồng thời đặt độ ưu tiên CPU về normal. Tuyến Singapore giữ nguyên — Việt Nam vẫn cần exit ngoài VN ổn định.",
+    "Shared or datacenter proxy exits can link every account that uses them. Prefer a stable Singapore exit you control (your own VPS or a reputable VPN server) and never toggle it mid-session.": "Exit proxy dùng chung/datacenter có thể liên kết mọi tài khoản dùng chúng. Ưu tiên exit Singapore ổn định do bạn kiểm soát (VPS SG của riêng bạn hoặc VPN uy tín) và không bao giờ chuyển exit giữa phiên.",
+    "Leave at normal unless you have a specific reason: raising every client above normal is an unusual pattern and gains little on modern CPUs.": "Để ở normal trừ khi có lý do cụ thể: nâng độ ưu tiên cho mọi client là mẫu hành vi bất thường và chẳng được thêm bao nhiêu trên CPU hiện đại.",
 
 }
 
@@ -372,6 +377,11 @@ JA = {
     'last validated {value}': '最終検証 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': 'セッションは別のネットワークで検証されました（VPN/IPが変更）。ここからの拒否は未確定であり、期限切れの証拠ではありません。再ログインせず、検証済みのネットワーク（同じVPN出口、または同じSGルート）に戻って再確認してください。',
     'Open without SG route': 'SGルートなしで開く',
+    "Apply safe settings": "安全な設定を適用",
+    "Risk warning: Roblox may terminate any account launched while multi-instance is enabled. Leave OFF for accounts you care about.": "リスク警告: マルチインスタンスが有効な状態で起動したアカウントは、Roblox に終了される場合があります。大切なアカウントでは OFF のままにしてください。",
+    "One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.": "1 回のクリックでマルチインスタンス、自動 AFK 防止、入力ミラーリング、773 修正を OFF にし、CPU 優先度を normal に戻します。シンガポールルートは変更されません — ベトナムでは安定した非ベトナム出口が引き続き必要です。",
+    "Shared or datacenter proxy exits can link every account that uses them. Prefer a stable Singapore exit you control (your own VPS or a reputable VPN server) and never toggle it mid-session.": "共用またはデータセンターのプロキシ出口は、それを使うすべてのアカウントを結び付ける可能性があります。自身で管理する安定したシンガポール出口（自分の SG VPS または信頼できる VPN サーバー）を優先し、セッション途中で切り替えないでください。",
+    "Leave at normal unless you have a specific reason: raising every client above normal is an unusual pattern and gains little on modern CPUs.": "具体的な理由がない限り normal のままにしてください: すべてのクライアントの優先度を上げるのは不自然なパターンであり、現代の CPU ではほとんど効果がありません。",
 
 }
 
@@ -464,6 +474,11 @@ KO = {
     'last validated {value}': '마지막 검증 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '세션이 다른 네트워크에서 마지막으로 검증되었습니다(VPN/IP 변경). 여기서 거부되는 것은 확정적이지 않으며 만료 증거가 아닙니다. 재로그인하지 말고 검증된 네트워크(같은 VPN 출구 또는 같은 SG 라우트)로 돌아가 다시 확인하세요.',
     'Open without SG route': 'SG 라우트 없이 열기',
+    "Apply safe settings": "안전 설정 적용",
+    "Risk warning: Roblox may terminate any account launched while multi-instance is enabled. Leave OFF for accounts you care about.": "위험 경고: 멀티 인스턴스가 활성화된 상태에서 실행한 계정은 Roblox에서 종료될 수 있습니다. 소중한 계정에서는 OFF로 두세요.",
+    "One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.": "한 번의 클릭으로 멀티 인스턴스, 자동 AFK 방지, 입력 미러링, 773 수정을 OFF로 끄고 CPU 우선순위를 normal로 되돌립니다. 싱가포르 경로는 변경되지 않습니다 — 베트남에서는 안정적인 비베트남 출구가 여전히 필요합니다.",
+    "Shared or datacenter proxy exits can link every account that uses them. Prefer a stable Singapore exit you control (your own VPS or a reputable VPN server) and never toggle it mid-session.": "공유 또는 데이터센터 프록시 출구는 이를 사용하는 모든 계정을 연결할 수 있습니다. 직접 관리하는 안정적인 싱가포르 출구(본인의 SG VPS 또는 신뢰할 수 있는 VPN 서버)를 우선하고 세션 중간에 절대 전환하지 마세요.",
+    "Leave at normal unless you have a specific reason: raising every client above normal is an unusual pattern and gains little on modern CPUs.": "특별한 이유가 없는 한 normal로 두세요: 모든 클라이언트의 우선순위를 높이는 것은 비정상적인 패턴이며 최신 CPU에서는 얻는 것이 거의 없습니다.",
 
 }
 
@@ -551,6 +566,11 @@ ZH = {
     'last validated {value}': '上次验证 {value}',
     'Session last validated on a different network (VPN/IP changed). A rejection from here is inconclusive, not proof of expiry — return to the validated network (same VPN exit, or the same SG route) and check again instead of relogging.': '会话上次在其他网络上验证（VPN/IP 已变更）。此处的拒绝尚无定论，并非过期证据——请返回已验证的网络（同一 VPN 出口或同一 SG 路由）重新检查，不要重新登录。',
     'Open without SG route': '不经 SG 路由打开',
+    "Apply safe settings": "应用安全设置",
+    "Risk warning: Roblox may terminate any account launched while multi-instance is enabled. Leave OFF for accounts you care about.": "风险警告：启用多实例时启动的任何帐户都可能被 Roblox 终止。珍视的帐户请保持关闭。",
+    "One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.": "一键关闭多实例、自动防挂机、输入镜像和 773 修复，并将 CPU 优先级恢复为 normal。您的新加坡路由保持不变——越南仍需要稳定的非越南出口。",
+    "Shared or datacenter proxy exits can link every account that uses them. Prefer a stable Singapore exit you control (your own VPS or a reputable VPN server) and never toggle it mid-session.": "共享或数据中心代理出口可能会将使用它的所有帐户关联起来。请优先使用您自己控制的稳定新加坡出口（您自己的 SG VPS 或信誉良好的 VPN 服务器），且不要在会话中途切换出口。",
+    "Leave at normal unless you have a specific reason: raising every client above normal is an unusual pattern and gains little on modern CPUs.": "除非有特殊原因，请保持 normal：提高所有客户端的优先级是一种异常模式，在现代 CPU 上几乎没有收益。",
 
 }
 

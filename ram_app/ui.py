@@ -47,6 +47,7 @@ from .core import (
     ValidationResult,
     VaultBackupError,
     account_display_name,
+    apply_safe_settings,
     build_vault_backup,
     get_config_dir,
     launch_rejects_cookie,
@@ -57,6 +58,7 @@ from .core import (
     perform_launch,
     read_vault_backup,
     redact_text,
+    risky_settings_findings,
     safe_exception,
     utc_now_iso,
     validate_latest_cookie,
@@ -299,6 +301,7 @@ class App(tk.Tk):
                 self.log("773 fix active: RobloxCookies.dat is held with share-mode 0")
             else:
                 self.log(self.cookie_lock.last_error or "773 fix is not active", "warning")
+        self._warn_risky_settings()
         if self.settings.get("check_on_startup") and self.accounts:
             self.after(700, lambda: self.check_accounts(silent=True))
         self.after(15 * 60 * 1000, self._maintenance_timer)
@@ -851,6 +854,11 @@ class App(tk.Tk):
         hint("Keys and buttons are mirrored as held state: holding W keeps W pressed in every linked window until you release it, without repeated window switching. Clicks are sent as one move+press at the same relative position and your cursor returns to where it was. If a linked window only taps a held key instead of keeping it held, set Hold refresh to 150 ms (focus mode).")
 
         hint("Risk note: anti-AFK, macros and input mirroring send synthetic input into Roblox windows. Roblox and some games treat botting/automation on an account as a violation, and accounts can be banned for it. All three stay OFF unless you enable them — prefer playing manually on accounts you care about.")
+        safe_row = tk.Frame(form, bg=c["bg"])
+        safe_row.pack(fill="x", pady=(2, 6))
+        ModernButton(safe_row, "Apply safe settings", self.apply_safe_configuration,
+                     c, "success", True).pack(side="left")
+        hint("One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.")
         section("Window layout")
         field("Layout mode", self.layout_mode_var, values=("auto", "grid", "fixed"), width=14)
         field("Columns (0 = auto)", self.layout_cols_var, 0, 16, width=8)
@@ -884,6 +892,7 @@ class App(tk.Tk):
         section("Performance")
         field("Client CPU priority", self.priority_var,
               values=("normal", "below_normal", "above_normal", "high"), width=16)
+        hint("Leave at normal unless you have a specific reason: raising every client above normal is an unusual pattern and gains little on modern CPUs.")
         field("Graphics preset", self.gfx_preset_var,
               values=("default", "light", "lowcpu", "lowest"), width=14)
         gfx_row = tk.Frame(form, bg=c["bg"])
@@ -2068,6 +2077,72 @@ class App(tk.Tk):
             if not self._closing:
                 self.after(60000, self._sg_route_tick)
 
+    def _warn_risky_settings(self) -> None:
+        findings = risky_settings_findings(self.settings)
+        if not findings:
+            return
+        messages = {
+            "multi_instance": (
+                "warning",
+                "Risk warning: multi-instance is ON. Roblox may terminate accounts launched with multi-instance tools — leave it OFF for accounts you value.",
+            ),
+            "anti_afk_enabled": (
+                "warning",
+                "Risk warning: anti-AFK automation is ON (synthetic input on a timer). Roblox can detect automation and ban accounts for it.",
+            ),
+            "input_mirror_enabled": (
+                "warning",
+                "Risk warning: input mirroring is ON — synthetic keystrokes and clicks are sent into Roblox windows.",
+            ),
+            "apply_773_fix": (
+                "warning",
+                "Risk warning: the 773 fix is ON (exclusive lock on RobloxCookies.dat). Leave it OFF unless multi-launch fails with error 773.",
+            ),
+            "cpu_priority_raised": (
+                "warning",
+                "Risk warning: client CPU priority is raised above normal. Leave it at normal unless you have a specific reason.",
+            ),
+            "sg_custom_proxy": (
+                "info",
+                "Singapore route uses your custom proxy exit. Accounts sharing one exit IP can be linked — prefer a stable exit you control (your own SG VPS or a reputable VPN SG server) and never toggle it mid-session.",
+            ),
+        }
+        for code in findings:
+            level, message = messages[code]
+            self.log(message, level)
+        if any(code != "sg_custom_proxy" for code in findings):
+            self.log(
+                "Tip: 'Apply safe settings' (Settings → Advanced, or the Windows "
+                "section) turns the risky options OFF in one click. The Singapore "
+                "route is left unchanged.",
+            )
+
+    def apply_safe_configuration(self) -> bool:
+        """Turn every risky option OFF/normal in one click (SG route kept)."""
+        findings = [
+            code for code in risky_settings_findings(self.settings)
+            if code != "sg_custom_proxy"
+        ]
+        if not findings:
+            self.log("Safe settings already applied — no risky options are on.")
+            return False
+        if self.launch_ids and self.settings.get("multi_instance", False):
+            self.log(
+                "Cancel and wait for the launch queue to stop before disabling "
+                "multi-instance.",
+                "error",
+            )
+            return False
+        if not self.save_settings(apply_safe_settings(self.settings)):
+            self.log("Could not save the safe settings.", "error")
+            return False
+        self.apply_settings()
+        self.log(
+            "Safe settings applied: multi-instance, anti-AFK, input mirroring and "
+            "the 773 fix are OFF; CPU priority is normal. Singapore route unchanged.",
+        )
+        return True
+
     def apply_settings(self) -> None:
         self._apply_network_route()
         self.translator.set_language(self.settings.get("language", "en"))
@@ -2098,6 +2173,7 @@ class App(tk.Tk):
         for warning in self.theme_warnings + self.image_warnings:
             self.log(warning, "warning")
         self.log("Settings applied")
+        self._warn_risky_settings()
 
     # ------------------------------------------------------------------
     # Account list, selection, details và avatar

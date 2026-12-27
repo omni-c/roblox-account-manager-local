@@ -231,6 +231,10 @@ class SettingsDialog(Dialog):
             "share it, and only use a proxy you trust.",
             True,
         ).pack(fill="x", pady=(0, 4))
+        self.label(
+            "Shared or datacenter proxy exits can link every account that uses them. Prefer a stable Singapore exit you control (your own VPS or a reputable VPN server) and never toggle it mid-session.",
+            True,
+        ).pack(fill="x", pady=(0, 4))
         route_row = tk.Frame(form, bg=self.colors["bg"])
         route_row.pack(fill="x", pady=(0, 4))
         self.sg_test_btn = self.button(
@@ -253,6 +257,10 @@ class SettingsDialog(Dialog):
             form, text="Enable multi-instance (hold ROBLOX_singletonMutex while app is open)",
             variable=self.multi_var,
         ).pack(anchor="w")
+        self.label(
+            "Risk warning: Roblox may terminate any account launched while multi-instance is enabled. Leave OFF for accounts you care about.",
+            True,
+        ).pack(fill="x", pady=(0, 2))
         self.fix773_var = tk.BooleanVar(value=bool(settings.get("apply_773_fix", False)))
         ttk.Checkbutton(
             form, text="Apply RAM 773 fix (exclusive lock on RobloxCookies.dat)",
@@ -260,6 +268,11 @@ class SettingsDialog(Dialog):
         ).pack(anchor="w")
         self.label(
             "773 fix holds an exclusive lock on RobloxCookies.dat without changing its contents. Off by default; enable only if multi-launch fails with error 773.",
+            True,
+        ).pack(fill="x", pady=(2, 6))
+        self.button(form, "Apply safe settings", self._apply_safe_settings, "success", True).pack(anchor="w", pady=(0, 2))
+        self.label(
+            "One click turns OFF multi-instance, anti-AFK, input mirroring and the 773 fix, and resets CPU priority to normal. Your Singapore route is left unchanged — Vietnam still needs a stable non-Vietnam exit.",
             True,
         ).pack(fill="x", pady=(2, 6))
         self.startup_var = tk.BooleanVar(value=bool(settings.get("check_on_startup", False)))
@@ -387,6 +400,11 @@ class SettingsDialog(Dialog):
             self.app.log(message, "success")
         else:
             self.app.log(message, "warning")
+
+    def _apply_safe_settings(self) -> None:
+        if self.app.apply_safe_configuration():
+            self.multi_var.set(bool(self.app.settings.get("multi_instance", False)))
+            self.fix773_var.set(bool(self.app.settings.get("apply_773_fix", False)))
 
     def _save(self) -> None:
         try:

@@ -1100,6 +1100,47 @@ class UiIntegrationTests(unittest.TestCase):
                 self.assertFalse(saved["animations"])
                 dialog.destroy()
 
+
+    def test_risky_settings_warn_and_safe_configuration_applies(self):
+        from ram_app.dialogs import SettingsDialog
+
+        self.app.settings.update({
+            "multi_instance": True,
+            "anti_afk_enabled": True,
+            "input_mirror_enabled": True,
+            "apply_773_fix": True,
+            "cpu_priority": "above_normal",
+            "sg_route_enabled": True,
+            "sg_route_mode": "custom",
+            "sg_proxy_url": "socks5://203.0.113.9:1080",
+        })
+        self.app._warn_risky_settings()
+        logged = "\n".join(message for _stamp, _level, message in self.app.logs)
+        self.assertIn("multi-instance is ON", logged)
+        self.assertIn("anti-AFK automation is ON", logged)
+        self.assertIn("input mirroring is ON", logged)
+        self.assertIn("773 fix is ON", logged)
+        self.assertIn("CPU priority is raised", logged)
+        self.assertIn("custom proxy exit", logged)
+        self.assertIn("Apply safe settings", logged)
+
+        dialog = SettingsDialog(self.app)
+        self.assertTrue(dialog.multi_var.get())
+        self.assertTrue(dialog.fix773_var.get())
+        with mock.patch.object(self.app, "apply_settings"):
+            dialog._apply_safe_settings()
+        self.assertFalse(self.app.settings["multi_instance"])
+        self.assertFalse(self.app.settings["anti_afk_enabled"])
+        self.assertFalse(self.app.settings["input_mirror_enabled"])
+        self.assertFalse(self.app.settings["apply_773_fix"])
+        self.assertEqual(self.app.settings["cpu_priority"], "normal")
+        self.assertTrue(self.app.settings["sg_route_enabled"])
+        self.assertEqual(
+            self.app.settings["sg_proxy_url"], "socks5://203.0.113.9:1080")
+        self.assertFalse(dialog.multi_var.get())
+        self.assertFalse(dialog.fix773_var.get())
+        dialog.destroy()
+
     def test_settings_rejects_unknown_combobox_value(self):
         from ram_app.dialogs import SettingsDialog
 
