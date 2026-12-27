@@ -1154,7 +1154,7 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertIn("keeps dropping tunnels", logged)
         self.assertIn("203.0.113.9", logged)
         self.assertNotIn("s3cret", logged)
-        self.assertNotIn("alice:", logged)
+        self.assertIn("alice:***@", logged)
 
     def test_settings_rejects_unknown_combobox_value(self):
         from ram_app.dialogs import SettingsDialog
