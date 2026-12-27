@@ -435,7 +435,15 @@ class LocalBridgeProxy:
         with self._fail_lock:
             self._fail_streak += 1
             now = time.monotonic()
-            if (self._fail_streak >= _BRIDGE_FAILURE_TRIGGER
+            # Pool một upstream (custom chết hẳn): ngưỡng 2 để fallback kích
+            # hoạt trong vài chục giây thay vì chờ đủ 4 vòng hỏng toàn phần
+            # (mỗi vòng tốn vài giây — trang login đã chết hẳn trước đó).
+            # len() không lấy _upstreams_lock ở đây: đảo thứ tự khóa với
+            # _remember (đã giữ _upstreams_lock rồi vào _fail_lock) có thể
+            # deadlock; tham chiếu list được thay nguyên tử và đây chỉ là
+            # ngưỡng heuristic.
+            trigger = 2 if len(self._upstreams) == 1 else _BRIDGE_FAILURE_TRIGGER
+            if (self._fail_streak >= trigger
                     and now - self._last_failure_notify >= _BRIDGE_FAILURE_COOLDOWN_SECONDS):
                 self._fail_streak = 0
                 self._last_failure_notify = now
@@ -485,6 +493,12 @@ class LocalBridgeProxy:
     def _warm_fill(self) -> None:
         """Đồng bộ: dựng đủ tunnel ấm cho từng target (gọi từ thread nền)."""
         ok = True
+        # Pool một upstream (custom): hỏng nạp ấm cũng tính vào streak hỏng
+        # để upstream chết bị phát hiện ngay cả trước khi có client nào mở
+        # kết nối. Pool nhiều upstream giữ nguyên tắt-tính vì ấm churn
+        # không được phép gây bão dò lại pool.
+        with self._upstreams_lock:
+            record_failures = len(self._upstreams) <= 1
         for host, port, count in self.WARM_TARGETS:
             while not self._stopped.is_set():
                 with self._warm_lock:
@@ -496,7 +510,7 @@ class LocalBridgeProxy:
                     break
                 try:
                     sock, leftover = self._open_with_failover(
-                        host, port, record_failures=False)
+                        host, port, record_failures=record_failures)
                 except Exception:  # noqa: BLE001 - ấm hỏng thì thôi, đường thường vẫn chạy
                     # Nạp ấm thất bại: hoãn nhịp nạp lại 20s để không dội
                     # proxy đang nghẹt bằng các đợt mở tunnel ấm liên tục
@@ -656,7 +670,7 @@ class LocalBridgeProxy:
                 try:
                     sock, leftover = _open_tunnel(
                         upstreams[preferred], target_host, target_port,
-                        timeout=min(_FAILOVER_TIMEOUT, remaining))
+                        timeout=min(4.0, remaining))
                 except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
                     last_error = exc
                     continue

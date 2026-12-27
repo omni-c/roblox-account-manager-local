@@ -487,6 +487,39 @@ class BridgeTunnelTests(unittest.TestCase):
         bridge._schedule_warm_refill()
         self.assertFalse(bridge._warm_refilling)
 
+    def test_single_upstream_failure_callback_fires_at_streak_two(self):
+        # Pool một upstream (custom chết): 2 lần hỏng toàn phần là đủ bắn
+        # tín hiệu fallback — không chờ đủ 4 như pool nhiều upstream.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        bridge = self._bridge(f"socks5://127.0.0.1:{dead_port}")
+        notified = []
+        bridge.set_failure_callback(lambda: notified.append(1))
+        for _ in range(2):
+            sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=15)
+            try:
+                sock.sendall(b"CONNECT www.roblox.com:443 HTTP/1.1\r\n\r\n")
+                response = sock.recv(4096)
+                self.assertIn(b"502", response)
+            finally:
+                sock.close()
+        self.assertEqual(notified, [1])
+
+    def test_warm_fill_failure_counts_toward_single_upstream_streak(self):
+        # Nạp ấm hỏng trên pool một upstream phải bắn tín hiệu fallback:
+        # proxy custom chết được phát hiện ngay cả khi chưa có client nào.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        bridge = self._bridge(f"socks5://127.0.0.1:{dead_port}")
+        notified = []
+        bridge.set_failure_callback(lambda: notified.append(1))
+        self.assertFalse(bridge._warm_fill())
+        self.assertEqual(notified, [1])
+
     def test_dead_upstream_gives_502_not_a_hang(self):
         probe = socket.socket()
         probe.bind(("127.0.0.1", 0))

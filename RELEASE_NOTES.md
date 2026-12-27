@@ -1,11 +1,10 @@
-# RAM v1.4.1 — if your custom SG proxy is dead, RAM now routes around it automatically
+# RAM v1.4.2 — dead custom proxy detected and routed around within seconds
 
-Reported: three login attempts in a row, all ending at ERR_CONNECTION_CLOSED — the custom proxy in that report is currently killing nearly every tunnel, and custom mode had exactly one upstream to fail over to: itself.
+The v1.4.1 fallback worked, but too slowly for a completely dead custom proxy: it needed four consecutive all-upstream failures before even starting the pool search, while the login window was already showing ERR_TUNNEL_CONNECTION_FAILED.
 
-This release removes that dead end:
+- Failure signal for a single custom upstream now fires after 2 dead opens instead of 4.
+- Failed pre-warm fills also count toward that signal for one-upstream pools — a dead custom proxy is now detected at app start, before you open the login window.
+- Single-upstream connect attempts time out after 4 s instead of 8 s.
+- A stalled login page now starts the automatic fallback search immediately.
 
-- **Automatic fallback pool:** when your custom proxy repeatedly drops tunnels, RAM searches the automatic measured Singapore pool in the background and temporarily routes the session through it — same loopback port, so the open login window recovers on the watchdog's next reload instead of dying forever. Your saved proxy is not changed (it stays available in the pool, last in line), the login dialog tells you the fallback is active, and saving Settings returns to custom-only routing.
-- **Settle probe:** freshly opened tunnels are watched for 0.25 s; proxies that accept then close a moment later are retried transparently before your browser ever sees the failed tunnel.
-- **Gentler pre-warm:** a failed warm-up now backs off for 20 s instead of repeatedly hammering a struggling proxy.
-
-If your custom proxy is healthy again later, Settings → Save brings routing fully back to it. And if the automatic pool is what you end up on permanently, that is fine too — it is the same measured-exit machinery Auto mode uses.
+Net effect: proxy death → automatic pool covering in tens of seconds (often already done by the time you click Web login), instead of minutes of error pages.

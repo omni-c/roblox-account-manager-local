@@ -2,8 +2,17 @@
 
 ## Publication boundary
 
-- **v1.4.1 is the current version.** v1.4.0 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.2 is the current version.** v1.4.1 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.2 — 2026-12-27
+
+### Fixed (fallback triggered too late for a dead custom proxy)
+
+- **Single-upstream failure trigger 4 → 2.** The bridge failure callback that starts the automatic fallback (and the Auto pool rediscovery) needed four consecutive all-upstream failures; with a dead custom proxy each failure cycle takes seconds, so the login window sat at ERR_TUNNEL_CONNECTION_FAILED long before the fallback search even began. One-upstream bridges now signal after two.
+- **Warm-fill failures count for one-upstream pools.** Pre-warm failures were excluded from the failure streak (still true for multi-upstream pools, where warm churn must not trigger rediscovery storms). For a single custom upstream, warm fills are now the early-warning probe: a dead custom proxy is detected before the user even opens the login window.
+- **Faster single-upstream attempts.** Connect attempts against the only upstream time out after 4 s instead of 8 s, so failures are declared (and fallen back from) sooner.
+- **Stalled login page starts the fallback directly.** The dialog stuck-page recovery now also calls the custom-fallback starter (the auto-mode ensure call is a no-op in custom mode), instead of waiting for the bridge streak alone.
 
 ## v1.4.1 — 2026-12-27
 

@@ -364,6 +364,16 @@ class WebLoginDialog(Dialog):
                         ensure()
                     except Exception:  # noqa: S110 - làm mới nền là best-effort
                         pass
+                # Custom mode: ensure ở trên là no-op theo mode — trang kẹt
+                # nghĩa là proxy custom đang chết, khởi động tìm pool dự
+                # phòng tự động ngay thay vì chờ mỗi streak của bridge.
+                begin_fallback = getattr(
+                    self.app, "_begin_sg_custom_fallback", None)
+                if callable(begin_fallback):
+                    try:
+                        begin_fallback()
+                    except Exception:  # noqa: S110 - làm mới nền là best-effort
+                        pass
         elif status.get("fallback"):
             text = self._with_route_spinner(
                 self.tr(
