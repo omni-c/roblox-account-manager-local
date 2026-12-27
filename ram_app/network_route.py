@@ -56,11 +56,12 @@ _FAILOVER_BUDGET_SECONDS = 15.0
 # để burst kết nối đầu tiên của Chromium không phải chờ bắt tay CONNECT qua
 # proxy (thường tốn 0.5-3s mỗi tunnel trên proxy public). Tunnel ấm chỉ sống
 # ngắn (proxy public hay cắt idle) — quá hạn thì bỏ và đi đường đua thường.
-_WARM_TTL_SECONDS = 30.0
+_WARM_TTL_SECONDS = 15.0
 _WARM_TARGETS = (("www.roblox.com", 443, 4), ("auth.roblox.com", 443, 2))
 _BRIDGE_FAILURE_TRIGGER = 4
 _BRIDGE_FAILURE_COOLDOWN_SECONDS = 30.0
 _BRIDGE_IDLE_TIMEOUT = 180.0
+_RELAY_DRAIN_GRACE_SECONDS = 10.0
 _BRIDGE_MAX_CONNECTIONS = 192
 _BRIDGE_ALLOWED_METHODS = frozenset(
     {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
@@ -319,17 +320,23 @@ def _open_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
     return _open_http_tunnel(parsed, target_host, target_port, timeout=timeout)
 
 
-def _pump(source: socket.socket, destination: socket.socket, initial: bytes = b"") -> None:
+def _pump(source: socket.socket, destination: socket.socket, initial: bytes = b"") -> str:
+    """Forward one direction until EOF/error; half-close the destination.
+
+    Returns "eof" when the source closed cleanly (FIN) and "error" on any
+    transport failure, so _relay can tell a client that half-closed after
+    its request (response may still be draining back) from a dead socket.
+    """
     try:
         if initial:
             destination.sendall(initial)
         while True:
             data = source.recv(65536)
             if not data:
-                break
+                return "eof"
             destination.sendall(data)
     except (OSError, ssl.SSLError):
-        pass
+        return "error"
     finally:
         try:
             destination.shutdown(socket.SHUT_WR)
@@ -619,6 +626,17 @@ class LocalBridgeProxy:
                 except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
                     last_error = exc
                     continue
+                if not self._warm_socket_alive(sock):
+                    # Tunnel chết ngay khi mở (proxy accept rồi cắt ngay):
+                    # tính là một lần thất bại và thử lại lượt kế tiếp thay
+                    # vì đưa một đường chết vào relay cho client.
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                    last_error = _UpstreamError(
+                        "Upstream tunnel closed immediately after opening.")
+                    continue
                 _remember(preferred, time.monotonic() - opened_at)
                 return sock, leftover
             if record_failures:
@@ -648,6 +666,13 @@ class LocalBridgeProxy:
                     upstreams[preferred], target_host, target_port,
                     timeout=min(phase_a_timeout,
                                 max(0.5, budget_end - time.monotonic())))
+                if not self._warm_socket_alive(sock):
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+                    raise _UpstreamError(
+                        "Preferred upstream tunnel closed immediately after opening.")
                 _remember(preferred, time.monotonic() - opened_at)
                 return sock, leftover
             except Exception as exc:  # noqa: BLE001 - chuyển sang đua cả pool
@@ -673,6 +698,13 @@ class LocalBridgeProxy:
                     results.put((index, None, None, 0.0))
                     return
                 duration = time.monotonic() - opened_at
+                if not self._warm_socket_alive(wsock):
+                    try:
+                        wsock.close()
+                    except OSError:
+                        pass
+                    results.put((index, None, None, 0.0))
+                    return
                 if stop.is_set():
                     try:
                         wsock.close()
@@ -892,10 +924,16 @@ class LocalBridgeProxy:
         back = threading.Thread(target=_pump, args=(upstream, client, upstream_leftover),
                                 name="ram-sg-bridge-back", daemon=True)
         back.start()
-        _pump(client, upstream, client_leftover)
-        # Client đã đóng/hủy (Chromium hủy request rất thường xuyên khi tải
-        # trang): đóng upstream ngay để luồng chiều về thoát tức thì thay vì
-        # treo giữ socket + thread tới 30 giây mỗi lần.
+        status = _pump(client, upstream, client_leftover)
+        if status == "eof" and back.is_alive():
+            # Client half-close sạch (FIN) sau khi gửi xong request: response
+            # có thể vẫn đang chảy về. Cho luồng về rút cạn tối đa grace thay
+            # vì giết upstream ngay — giết ngay cắt cụt response khiến client
+            # thấy ERR_CONNECTION_CLOSED / UNEXPECTED_EOF. Client đã đóng hẳn
+            # thì luồng về tự chết ở lần sendall kế tiếp, grace hầu như không tốn.
+            back.join(timeout=_RELAY_DRAIN_GRACE_SECONDS)
+        # Client đóng/hủy hoặc chiều đi lỗi: đóng upstream để luồng chiều về
+        # thoát tức thì thay vì treo giữ socket + thread tới idle timeout.
         try:
             upstream.shutdown(socket.SHUT_RDWR)
         except OSError:

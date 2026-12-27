@@ -1141,6 +1141,21 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertFalse(dialog.fix773_var.get())
         dialog.destroy()
 
+
+    def test_custom_sg_failure_poll_warns_about_proxy_without_credentials(self):
+        self.app.settings.update({
+            "sg_route_enabled": True,
+            "sg_route_mode": "custom",
+            "sg_proxy_url": "socks5://alice:s3cret@203.0.113.9:1080",
+        })
+        self.app._signal_bridge_failure()
+        self.app._poll_bridge_failure()
+        logged = "\n".join(message for _stamp, _level, message in self.app.logs)
+        self.assertIn("keeps dropping tunnels", logged)
+        self.assertIn("203.0.113.9", logged)
+        self.assertNotIn("s3cret", logged)
+        self.assertNotIn("alice:", logged)
+
     def test_settings_rejects_unknown_combobox_value(self):
         from ram_app.dialogs import SettingsDialog
 

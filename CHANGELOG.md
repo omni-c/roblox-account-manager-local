@@ -2,8 +2,19 @@
 
 ## Publication boundary
 
-- **v1.3.9 is the current version.** v1.3.8 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.0 is the current version.** v1.3.9 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.0 — 2026-12-27
+
+### Improved (Singapore route resilience)
+
+- **Bridge relay no longer truncates half-closed responses.** When a client half-closes (FIN) after sending its request, the bridge used to kill the upstream socket immediately, cutting the response still in flight (ERR_CONNECTION_CLOSED in WebView2 / UNEXPECTED_EOF in API calls). The relay now gives the upstream-to-client direction a 10 s drain window on clean EOF; transport errors still tear down instantly.
+- **Dead-on-arrival tunnels are detected and retried.** A tunnel that opens then immediately EOFs (a common public-proxy behavior) is now probed at open time in all paths (single custom upstream, preferred try, and the parallel race) and treated as a failed attempt instead of being handed to the relay.
+- **Pre-warm TTL tightened 30 s to 15 s**, closer to real public-proxy idle-kill windows; liveness validation at pop is unchanged.
+- **Ticket mint retries pure network failures.** A dropped SG tunnel mid ticket-POST (status 0, UNEXPECTED_EOF) now re-mints twice with 2 s / 5 s spacing — no identity probe, no session refresh — because an unused ticket simply expires. Auth rejections keep the existing confirmation flow.
+- **Custom-proxy failure visibility:** when a custom (single) proxy keeps dropping tunnels, the Activity log now says so explicitly (host only, never credentials) instead of staying silent; Auto mode keeps its automatic pool rediscovery.
+- **Login watchdog backoff:** error-page reloads now wait 1 s, 2 s, 4 s (cap 8 s) between tries instead of hammering a recovering proxy/pool flat-out.
 
 ## v1.3.9 — 2026-12-26
 

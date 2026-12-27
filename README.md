@@ -1,6 +1,6 @@
-# Roblox Account Manager (RAM) v1.3.9
+# Roblox Account Manager (RAM) v1.4.0
 
-**Current session-safety, cookie-parser and storage-hardening source candidate — v1.3.9, targeting Windows x64 and ARM64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
+**Current session-safety, cookie-parser and storage-hardening source candidate — v1.4.0, targeting Windows x64 and ARM64.** Earlier local working labels and internal 3.x candidates are not public releases; no public release is asserted here. This source package contains **no EXE**, and no executable is Windows/Roblox-certified by this document.
 
 RAM is a local Tkinter manager for cookies belonging to **your own Roblox accounts**. It validates sessions, stores credentials with Windows DPAPI, and creates Roblox launch requests. The UI is available in **English, Tiếng Việt, 日本語, 한국어, and 中文（简体）**.
 
@@ -10,7 +10,7 @@ RAM is a local Tkinter manager for cookies belonging to **your own Roblox accoun
 
 Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) · Translations: [docs/I18N.md](docs/I18N.md)
 
-## What is included in v1.3.9
+## What is included in v1.4.0
 
 - Expired rows provide an explicit **Re-login** action instead of another blind Launch; the timestamp is labeled **Last check**, not a cookie expiry date.
 - Conflicting duplicate `Set-Cookie` headers, ambiguous Domain/Path scopes, duplicate security attributes, malformed expiry and combined credentials are **inconclusive**, not first/last-wins rotation or proof of expiry. Ambiguity stops validation/launch/maintenance/renewal candidate use; unrelated/out-of-scope headers are ignored using the request URL.
@@ -31,6 +31,7 @@ Tiếng Việt: [README.vi.md](README.vi.md) · Customization: [docs/CUSTOMIZATI
 - **"Expired" now requires two independent proofs (v1.2.1):** toggling a VPN off mid-check used to turn one unlucky moment into a permanently "Expired" row, even though the other nine accounts were fine. A single authoritative rejection is now only a *strike*: the account keeps its last-known status (shown as "Valid · rechecking") and RAM automatically re-probes it in a fresh window a few minutes later; only a repeat rejection confirms expiry, and any successful check/launch clears the strike. Launches also retry the ticket a few times when the identity probe still validates the session (the classic "exit IP just changed" pattern) instead of failing or refreshing into a false expiry. Account avatars now render at proper sizes everywhere (row and details panel) with download backoff, and Input link gained self-healing: a keydown no target accepted is retried by the next auto-repeat, stopping flushes release held keys into the last-known targets, and dropped events are counted in the status line instead of vanishing silently.
 - **Session validity is now network-aware (v1.3.0):** a cookie can be perfectly valid through your VPN yet rejected from your home IP (and vice versa), because Roblox sessions are partly IP-bound. RAM now records the network fingerprint (interfaces + public egress) each cookie last validated on. A rejection from any *other* network — VPN just toggled off, different ISP/country, new VPN exit — is treated as inconclusive ("network/IP changed" in the details), records **no** expiry strike, and simply rechecks periodically; the moment a probe validates, that network becomes the cookie's home context. Expiry can now only be confirmed by repeated rejections on the very network the cookie last validated on, so the classic "log in with VPN on, log out / play with VPN off" workflow can no longer brand accounts Expired. Background maintenance likewise defers accounts while you are on a different network instead of burning probes that can only fail inconclusively.
 - **Web login through the Singapore route no longer spins forever (v1.3.1):** the discovery deadline is now enforced inside the finalist-verification stage too (previously a hanging candidate could stretch "Verifying the fastest Singapore exits..." for many minutes), a dead proxy pool fails CONNECTs fast within a 15-second bridge budget so the WebView shows a reloadable error instead of a black window, the one-minute route tick backs off instead of re-running full discovery endlessly, a stalled page revalidates the cached pool before any full re-discovery, the login dialog shows the real page state (loaded/stalled) above the background search spinner, and the window is no longer opened direct-then-stuck when no bridge exists yet — it waits for (or restarts once with) the real route. Cookie network contexts now also include the active route proxy, so switching proxies counts as a network change rather than repeated rejections.
+- **SG route resilience (v1.4.0):** the local bridge now drains responses properly after a client half-close instead of killing the upstream socket mid-response (a classic cause of ERR_CONNECTION_CLOSED / UNEXPECTED_EOF), probes freshly opened tunnels and retries ones that die instantly, and pre-warms with a tighter 15 s TTL. Launch now retries a ticket mint that failed purely on the network (dropped tunnel) without treating it as an auth problem, custom-proxy tunnel drops are reported in the Activity log, and the login watchdog backs off between error-page reloads instead of hammering a recovering proxy.
 - **Risky-settings audit + one-click safe settings (v1.3.9):** if a saved settings.json turns ON multi-instance, anti-AFK, input mirroring, the 773 fix or a raised CPU priority, startup and every settings save now log a plain-language risk warning, and **Apply safe settings** (Settings → Advanced, or the Windows section) turns them all OFF in one click. The Singapore route is intentionally left unchanged — on blocked networks there is no bare-IP path; you instead get a note that shared/datacenter exits can link accounts using them. All of these remain OFF/normal by default.
 - **Warm tunnels validated before use (v1.3.8):** pre-warmed tunnels are now liveness-checked at pop time (an idle-killed or desynced tunnel is discarded instead of handed to the browser, which previously surfaced as an instant ERR_CONNECTION_CLOSED on first paint), TTL tightened to 30 s. Discovery also fills its measurement sample with other live candidates when geolocation finds only a few SG exits (verification still enforces a real SG exit), and the login dialog stops showing "measuring" once the page itself is loading.
 - **Smoother SG route (v1.3.7):** the local bridge now pre-warms CONNECT tunnels to www.roblox.com/auth.roblox.com so the login page's first connection burst doesn't pay proxy handshake latency per connection, refilling in the background (45 s TTL, failures never count toward the bridge failure streak). Discovery ranking now measures real delivery (time to download the first 16 KB of roblox.com), not just headers — so the pool prefers proxies that actually stream pages fast. The remaining ceiling is the public proxies themselves; for a genuinely fast route use your own SG proxy/VPS in Custom mode.
@@ -77,7 +78,7 @@ RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Sin
 
 ## Install and first run
 
-**The current source package contains no EXE. Any separately supplied v1.3.9 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
+**The current source package contains no EXE. Any separately supplied v1.4.0 candidate must be verified against its own exact hash and is not Windows/Roblox-certified.**
 
 1. Back up your existing `%LOCALAPPDATA%\RobloxAccountManager\` directory before upgrading.
 2. Review `VERIFICATION.md`, install Python 3.12 matching your machine (x64/ARM64) and the pinned requirements, then run the source checks in **Build from source**.
@@ -85,7 +86,7 @@ RAM ships **no VPN or proxy server and no fake IP of its own**. The optional Sin
 4. Open **Settings → Session safety** and read the warning before opting in. Keep `ask` for `/v2` renewal unless you intentionally choose another policy.
 5. Add an account through **Roblox Web login** or manual cookie entry. Use a disposable account for initial testing.
 
-If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the asset from the release (every asset carries a SHA-256 digest on the release page), run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.3.9.
+If a Windows EXE is published later, follow the [release checklist](docs/RELEASE_CHECKLIST.md): download the asset from the release (every asset carries a SHA-256 digest on the release page), run PowerShell `Get-FileHash` on the exact downloaded file, and compare the values before running it. Do not run an executable whose hash does not match, and do not represent an older internal 3.x executable as v1.4.0.
 
 “Launch requested” means RAM sent a request to Roblox; it does not prove that a game server join succeeded.
 
@@ -137,7 +138,7 @@ To build the Windows executable (onedir folder: EXE + `_internal`), run `build_e
 Expected version:
 
 ```text
-1.3.9
+1.4.0
 ```
 
 On Linux with a virtual display, the local source checks are:

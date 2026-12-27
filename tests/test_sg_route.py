@@ -125,8 +125,11 @@ class _FakeOrigin:
 class _FakeSocks5:
     """Minimal SOCKS5 upstream (no-auth or user/pass) forwarding to loopback."""
 
-    def __init__(self, expect_auth=None):
+    def __init__(self, expect_auth=None, drop_first=0):
         self.expect_auth = expect_auth  # (user, password) tuple or None
+        self._drop_left = drop_first
+        self._drop_lock = threading.Lock()
+        self.accepted = 0
         self.port = 0
         self._server = socket.socket()
         self._server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -158,6 +161,12 @@ class _FakeSocks5:
 
     def _handle(self, client):
         upstream = None
+        drop = False
+        with self._drop_lock:
+            self.accepted += 1
+            if self._drop_left > 0:
+                self._drop_left -= 1
+                drop = True
         try:
             client.settimeout(10)
             greeting = _recv_exact(client, 2)
@@ -186,6 +195,12 @@ class _FakeSocks5:
             else:  # pragma: no cover - bridge always sends a domain
                 host = ""
             port = int.from_bytes(_recv_exact(client, 2), "big")
+            if drop:
+                # Hoàn tất bắt tay SOCKS5 rồi đóng ngay: tunnel "mở thành
+                # công" nhưng chết tức thì — đúng kiểu upstream công cộng
+                # accept-rồi-cắt mà bridge phải phát hiện và thử lại.
+                client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                return
             upstream = socket.create_connection((host, port), timeout=5)
             client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
             back = threading.Thread(target=_pump, args=(upstream, client), daemon=True)
@@ -373,6 +388,76 @@ class BridgeTunnelTests(unittest.TestCase):
         finally:
             sock.close()
         self.assertEqual(proxy._accepted_auth[0], expected)
+
+    def test_relay_drains_response_after_client_half_close(self):
+        # Origin chỉ trả lời sau khi nhận EOF (half-close) từ client. Bridge
+        # cũ giết upstream ngay khi pump chiều đi kết thúc nên response bị
+        # cắt cụt — client phải nhận đủ "hello" mới tính là đúng.
+        origin_server = socket.socket()
+        origin_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        origin_server.bind(("127.0.0.1", 0))
+        origin_server.listen(4)
+        origin_port = origin_server.getsockname()[1]
+        self.addCleanup(origin_server.close)
+
+        def _serve() -> None:
+            try:
+                conn, _addr = origin_server.accept()
+            except OSError:
+                return
+            try:
+                conn.settimeout(10)
+                while conn.recv(4096):
+                    pass
+                conn.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n"
+                    b"Connection: close\r\n\r\nhello")
+            except OSError:
+                pass
+            finally:
+                conn.close()
+
+        threading.Thread(target=_serve, daemon=True).start()
+        socks = _FakeSocks5().start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://127.0.0.1:{socks.port}")
+        sock = socket.create_connection(("127.0.0.1", bridge.port), timeout=15)
+        try:
+            sock.sendall(
+                f"CONNECT 127.0.0.1:{origin_port} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{origin_port}\r\n\r\n".encode())
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = sock.recv(4096)
+                self.assertTrue(chunk)
+                response += chunk
+            self.assertIn(b"200", response)
+            sock.sendall(
+                b"GET /half-close HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Connection: close\r\n\r\n")
+            sock.shutdown(socket.SHUT_WR)
+            data = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            self.assertTrue(data.endswith(b"hello"), data)
+        finally:
+            sock.close()
+
+    def test_tunnel_dead_on_arrival_is_retried(self):
+        # Upstream hoàn tất bắt tay rồi cắt tunnel ngay: bridge phải coi đó
+        # là thất bại và mở lại tunnel khác thay vì đưa đường chết vào relay.
+        socks = _FakeSocks5(drop_first=1).start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://127.0.0.1:{socks.port}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+            {"http": bridge.local_url, "https": bridge.local_url}))
+        body = opener.open(
+            f"http://127.0.0.1:{self.origin.port}/", timeout=15).read()
+        self.assertEqual(body, b"hello-origin")
+        self.assertGreaterEqual(socks.accepted, 2)
 
     def test_dead_upstream_gives_502_not_a_hang(self):
         probe = socket.socket()

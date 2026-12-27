@@ -48,7 +48,7 @@ from .network_route import clean_proxy_url, ensure_bridge
 
 APP_NAME = "RobloxAccountManager"
 APP_TITLE = "Roblox Account Manager"
-VERSION = "1.3.9"
+VERSION = "1.4.0"
 COOKIE_NAME = ".ROBLOSECURITY"
 IDENTITY_URL = "https://users.roblox.com/v1/users/authenticated"
 LEGACY_VALIDATION_URL = "https://www.roblox.com/my/account/json"
@@ -2545,6 +2545,25 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
             or result.status == 401
         )
 
+    def ticket_network_failure(result: ApiResult) -> bool:
+        """Ticket mint failed on transport (proxy dropped the tunnel, EOF...).
+
+        Distinct from an auth rejection: no confirmation probe runs and no
+        refresh is attempted — minting again is safe because an unused
+        ticket simply expires, while a dropped connection says nothing
+        about the session. (v1.4.0: flaky SG exits commonly eat the first
+        ticket POST mid-response with UNEXPECTED_EOF, and the launch used
+        to fail right there even though the session itself was fine.)
+        """
+        return bool(
+            not result.ok
+            and result.status == 0
+            and bool(result.error)
+            and not getattr(result, "cookie_ambiguous", False)
+            and not getattr(result, "cookie_invalidated", False)
+            and not getattr(result, "auth_rejected", False)
+        )
+
     def confirm_rejection(result: ApiResult) -> ValidationResult:
         if getattr(result, "cookie_ambiguous", False):
             return ValidationResult(
@@ -2682,18 +2701,24 @@ def perform_launch(request: LaunchRequest, api: RobloxAPI, launcher: RobloxLaunc
     # Ticket rejected while the identity probe still validates the session:
     # the classic transient pattern (exit IP just changed — VPN toggled — or a
     # proxy failed over mid-launch). The session is alive, so retry the ticket
-    # with spacing instead of failing or refreshing from this state.
+    # with spacing instead of failing or refreshing from this state. A pure
+    # network failure at mint time (status 0 — the SG proxy dropped the tunnel
+    # mid-response) takes the same spaced retry; minting again is safe because
+    # an unused ticket simply expires.
     ticket_retries = 0
     ticket_sleep = getattr(api, "sleep", None) or time.sleep
-    while (not ticket_result.ok and confirmation is not None and confirmation.ok
-           and not auth_error and ticket_retries < 2):
+    while (not ticket_result.ok and not auth_error and ticket_retries < 2
+           and ((confirmation is not None and confirmation.ok)
+                or ticket_network_failure(ticket_result))):
         ticket_retries += 1
         ticket_sleep(2.0 if ticket_retries == 1 else 5.0)
-        report(
-            "ticket",
-            f"{request.account_name}: identity probe still validates the session; "
-            "retrying the ticket request...",
-        )
+        if ticket_network_failure(ticket_result):
+            detail = ("ticket request failed on the network (the connection "
+                      "was dropped); retrying the ticket request...")
+        else:
+            detail = ("identity probe still validates the session; "
+                      "retrying the ticket request...")
+        report("ticket", f"{request.account_name}: {detail}")
         ticket_result, confirmation = request_ticket()
         if confirmation is not None and confirmation.status == "unknown":
             return confirmation_failure(ticket_result, confirmation)

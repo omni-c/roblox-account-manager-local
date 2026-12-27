@@ -261,9 +261,13 @@ def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
             window.load_url(url)
         except Exception:  # noqa: S110 - watchdog là best-effort, không được làm hỏng login
             pass
-        if (reload_reason == "error_page" and error_reload_delay > 0
-                and stop.wait(error_reload_delay)):
-            return
+        if reload_reason == "error_page" and error_reload_delay > 0:
+            # Nghỉ tăng dần giữa các lần tải lại trang lỗi: proxy/bridge đang
+            # nghẹt hoặc đang dò lại pool — nạp lại ngay chỉ đốt ngân sách
+            # tải lại vào cùng một cửa chết. Cơ số, gấp đôi, trần 8 giây.
+            delay = min(8.0, error_reload_delay * (2 ** max(0, error_reloads - 1)))
+            if stop.wait(delay):
+                return
 
 
 def _install_edgechromium_proxy_args(proxy_arg: str) -> bool:

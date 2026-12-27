@@ -1212,6 +1212,43 @@ class LaunchWorkflowTests(unittest.TestCase):
         self.assertEqual(api.sleeps, [2.0])
         self.assertEqual(launcher.calls[0][0], "ticket")
 
+    def test_ticket_network_failure_retries_without_probe_or_refresh(self):
+        # v1.4.0: proxy SG ăn mất ticket POST giữa chừng (UNEXPECTED_EOF,
+        # status 0) — session vẫn sống, mint lại là an toàn, không probe
+        # identity, không refresh.
+        api = FakeLaunchAPI(
+            ticket={COOKIE_OLD: [
+                ApiResult(
+                    False, status=0,
+                    error="<urlopen error [SSL: UNEXPECTED_EOF_WHILE_READING] "
+                          "EOF occurred in violation of protocol>"),
+                ApiResult(True, "ticket", 200),
+            ]},
+        )
+        launcher = FakeLauncher()
+        result = perform_launch(request(), api, launcher, auto_refresh="always")
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(api.ticket_calls, [COOKIE_OLD, COOKIE_OLD])
+        self.assertEqual(api.validate_calls, [])
+        self.assertEqual(api.refresh_calls, [])
+        self.assertEqual(api.sleeps, [2.0])
+        self.assertEqual(launcher.calls[0][0], "ticket")
+
+    def test_ticket_network_failure_exhausts_retries_as_ticket_failed(self):
+        api = FakeLaunchAPI(
+            ticket={COOKIE_OLD: ApiResult(
+                False, status=0, error="connection reset by peer")},
+        )
+        launcher = FakeLauncher()
+        result = perform_launch(request(), api, launcher, auto_refresh="always")
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_code, "ticket_failed")
+        self.assertFalse(result.auth_error)
+        self.assertEqual(len(api.ticket_calls), 3)
+        self.assertEqual(api.sleeps, [2.0, 5.0])
+        self.assertEqual(api.refresh_calls, [])
+        self.assertEqual(launcher.calls, [])
+
     def test_ticket_401_with_unknown_identity_probe_is_inconclusive(self):
         api = FakeLaunchAPI(
             validation={COOKIE_OLD: ValidationResult("unknown", 0, error="timeout")},

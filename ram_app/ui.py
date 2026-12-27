@@ -1220,7 +1220,7 @@ class App(tk.Tk):
         self._bridge_failure_event.set()
 
     def _poll_bridge_failure(self) -> None:
-        """Bridge hỏng toàn pool liên tiếp: tự dò lại pool mới ở nền (chỉ auto)."""
+        """Bridge hỏng toàn pool liên tiếp: auto dò pool mới, custom cảnh báo proxy."""
         event = getattr(self, "_bridge_failure_event", None)
         if event is None or not event.is_set():
             return
@@ -1231,6 +1231,18 @@ class App(tk.Tk):
             self.log("Singapore route: every pooled upstream failed; "
                      "searching for a fresh pool in the background.")
             self.ensure_sg_route_async(force=True)
+        elif (self.settings.get("sg_route_enabled")
+                and self.settings.get("sg_route_mode") == "custom"
+                and not self._closing):
+            proxy = redact_proxy_url(self.settings.get("sg_proxy_url", ""))
+            label = f" ({proxy})" if proxy and proxy != "<invalid proxy>" else ""
+            self.log(
+                "Singapore route: your custom proxy" + label + " keeps dropping "
+                "tunnels. That proxy itself is unstable (overloaded, rate-limited, "
+                "or killing idle connections) — wait and retry, switch to Auto "
+                "mode, or use a stabler Singapore proxy/VPS.",
+                "warning",
+            )
 
     def _start_macro_now(self) -> None:
         if self._macro_thread is not None and self._macro_thread.is_alive():

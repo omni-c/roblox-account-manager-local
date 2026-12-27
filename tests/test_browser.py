@@ -142,6 +142,29 @@ class PageWatchdogTests(unittest.TestCase):
         self.assertEqual(states, ["loading", "stalled"])
         self.assertNotIn("loaded", states)
 
+    def test_watchdog_error_reload_delay_escalates(self):
+        window = mock.Mock()
+        loaded = threading.Event()
+        loaded.set()
+        stop = mock.Mock()
+        stop.is_set.return_value = False
+        waits = []
+
+        def _wait(delay=0):
+            waits.append(delay)
+            return False
+
+        stop.wait.side_effect = _wait
+        states = []
+        window.load_url.side_effect = lambda _url: loaded.set()
+        web_login_helper._watch_page_loading(
+            window, loaded, stop, states.append, first_wait=0.01,
+            ready_wait=5.0, ready_poll=0.001, max_error_reloads=3,
+            error_reload_delay=0.01,
+            is_ready=lambda: False, is_error=lambda: True)
+        self.assertEqual(waits, [0.01, 0.02, 0.04])
+        self.assertEqual(states, ["loading", "loading", "loading", "stalled"])
+
     def test_manager_page_state_reads_helper_file(self):
         with tempfile.TemporaryDirectory() as temp:
             manager = BrowserLoginManager(Path(temp), FakeCrypto())
