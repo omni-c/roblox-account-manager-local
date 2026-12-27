@@ -1149,7 +1149,10 @@ class UiIntegrationTests(unittest.TestCase):
             "sg_proxy_url": "socks5://alice:s3cret@203.0.113.9:1080",
         })
         self.app._signal_bridge_failure()
-        self.app._poll_bridge_failure()
+        with mock.patch.object(
+                self.app, "_begin_sg_custom_fallback", return_value=True) as begin:
+            self.app._poll_bridge_failure()
+        begin.assert_called_once()
         logged = "\n".join(message for _stamp, _level, message in self.app.logs)
         self.assertIn("keeps dropping tunnels", logged)
         self.assertIn("203.0.113.9", logged)
@@ -1189,7 +1192,7 @@ class UiIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(bridge)
             self.assertEqual(
                 bridge.upstream_urls,
-                [nr.clean_proxy_url("socks5://203.0.113.9:1080")],
+                (nr.clean_proxy_url("socks5://203.0.113.9:1080"),),
             )
         finally:
             nr.stop_route_bridge()
