@@ -1156,6 +1156,44 @@ class UiIntegrationTests(unittest.TestCase):
         self.assertNotIn("s3cret", logged)
         self.assertIn("alice:***@", logged)
 
+
+    def test_custom_sg_fallback_begins_once_and_settings_restore_custom(self):
+        from ram_app import network_route as nr
+
+        self.app.settings.update({
+            "sg_route_enabled": True,
+            "sg_route_mode": "custom",
+            "sg_proxy_url": "socks5://203.0.113.9:1080",
+        })
+        started = threading.Event()
+
+        def _fake_worker(force=False):
+            started.set()
+
+        with mock.patch.object(
+                self.app, "_sg_discovery_worker", side_effect=_fake_worker) as worker:
+            self.app._signal_bridge_failure()
+            self.app._poll_bridge_failure()
+            self.assertTrue(started.wait(5))
+            self.assertTrue(self.app._sg_fallback_active)
+            self.assertEqual(worker.call_count, 1)
+            # Đang fallback: tín hiệu hỏng tiếp theo không mở thêm vòng dò.
+            self.app._signal_bridge_failure()
+            self.app._poll_bridge_failure()
+            self.assertEqual(worker.call_count, 1)
+        try:
+            # Lưu cài đặt = kết thúc fallback, bridge quay về custom thuần.
+            self.app._apply_network_route()
+            self.assertFalse(self.app._sg_fallback_active)
+            bridge = nr._bridge
+            self.assertIsNotNone(bridge)
+            self.assertEqual(
+                bridge.upstream_urls,
+                [nr.clean_proxy_url("socks5://203.0.113.9:1080")],
+            )
+        finally:
+            nr.stop_route_bridge()
+
     def test_settings_rejects_unknown_combobox_value(self):
         from ram_app.dialogs import SettingsDialog
 

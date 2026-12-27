@@ -364,6 +364,12 @@ class WebLoginDialog(Dialog):
                         ensure()
                     except Exception:  # noqa: S110 - làm mới nền là best-effort
                         pass
+        elif status.get("fallback"):
+            text = self._with_route_spinner(
+                self.tr(
+                    "Your custom proxy is unreachable — using the automatic "
+                    "Singapore pool for this login instead..."))
+            color = "amber"
         elif page_state == "loading" and self.owns_browser and status.get("enabled"):
             # Trang đang tải thật qua route: đừng hiện "đang đo tốc độ" của
             # discovery nền nữa — người dùng tưởng web chưa chạy.

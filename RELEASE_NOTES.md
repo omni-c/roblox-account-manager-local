@@ -1,10 +1,11 @@
-# RAM v1.4.0 — Singapore route upgraded: fewer dropped connections, smarter retries
+# RAM v1.4.1 — if your custom SG proxy is dead, RAM now routes around it automatically
 
-You reported it precisely: when the SG route connects it loads very fast, but errors kept appearing (ERR_CONNECTION_CLOSED in the login window, SSL UNEXPECTED_EOF on ticket requests). This release attacks the three places connections were actually dying:
+Reported: three login attempts in a row, all ending at ERR_CONNECTION_CLOSED — the custom proxy in that report is currently killing nearly every tunnel, and custom mode had exactly one upstream to fail over to: itself.
 
-- **Bridge relay fix:** after a client half-closes, the bridge now lets the response drain (10 s window) instead of slamming the upstream shut mid-flight — a classic cause of both errors above.
-- **Dead-on-arrival detection:** tunnels that open and immediately die (very common on public/custom proxies) are now probed at open time and retried on a fresh tunnel in every path — custom single proxy, preferred try, and the parallel pool race. Pre-warm TTL also tightened from 30 s to 15 s.
-- **Ticket mint network retry:** if the ticket POST itself is eaten by a dropped tunnel, launch now re-mints twice with spacing (2 s / 5 s) instead of failing — no session refresh, no false expiry, because an unused ticket just expires.
-- **Visible custom-proxy failures:** if your own SG proxy (custom mode) keeps dropping tunnels, RAM now tells you in the Activity log (host only, never your proxy password) instead of failing silently. And the login watchdog now backs off 1 s → 2 s → 4 s → 8 s between error-page reloads, giving a recovering proxy/pool room to come back.
+This release removes that dead end:
 
-Honest limit, unchanged: the bridge can survive a flaky exit far better now, but it cannot resurrect a proxy that kills every tunnel — if the Activity log shows your custom proxy dropping tunnels repeatedly, Auto mode (fresh measured pool) or a stable SG proxy/VPS of your own remains the real fix.
+- **Automatic fallback pool:** when your custom proxy repeatedly drops tunnels, RAM searches the automatic measured Singapore pool in the background and temporarily routes the session through it — same loopback port, so the open login window recovers on the watchdog's next reload instead of dying forever. Your saved proxy is not changed (it stays available in the pool, last in line), the login dialog tells you the fallback is active, and saving Settings returns to custom-only routing.
+- **Settle probe:** freshly opened tunnels are watched for 0.25 s; proxies that accept then close a moment later are retried transparently before your browser ever sees the failed tunnel.
+- **Gentler pre-warm:** a failed warm-up now backs off for 20 s instead of repeatedly hammering a struggling proxy.
+
+If your custom proxy is healthy again later, Settings → Save brings routing fully back to it. And if the automatic pool is what you end up on permanently, that is fine too — it is the same measured-exit machinery Auto mode uses.

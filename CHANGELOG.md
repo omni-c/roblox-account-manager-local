@@ -2,8 +2,16 @@
 
 ## Publication boundary
 
-- **v1.4.0 is the current version.** v1.3.9 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.1 is the current version.** v1.4.0 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.1 — 2026-12-27
+
+### Fixed (custom proxy completely unreachable)
+
+- **Automatic pool fallback for a dead custom proxy.** In custom mode a single dead upstream previously meant a permanently dead login window (ERR_CONNECTION_CLOSED on every reload), because there was nothing else to fail over to. After the bridge failure streak triggers, RAM now searches the automatic measured Singapore pool in the background and, when exits verify, temporarily routes the session through that pool on the same loopback port (the saved custom proxy is kept as the last upstream and settings are not modified; saving Settings restores custom-only routing). The login dialog and Activity log say so plainly.
+- **Tunnel settle probe (0.25 s).** The dead-on-arrival check now waits briefly after opening: proxies that accept the handshake and close a few hundred milliseconds later are caught and retried on a fresh tunnel instead of surfacing after the client already saw a 200.
+- **Pre-warm refill backoff.** A failed warm fill now pauses further refills for 20 s, so a struggling proxy is not hammered by continuous warm-up attempts on top of real traffic.
 
 ## v1.4.0 — 2026-12-27
 

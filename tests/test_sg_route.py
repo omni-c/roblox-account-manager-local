@@ -125,9 +125,10 @@ class _FakeOrigin:
 class _FakeSocks5:
     """Minimal SOCKS5 upstream (no-auth or user/pass) forwarding to loopback."""
 
-    def __init__(self, expect_auth=None, drop_first=0):
+    def __init__(self, expect_auth=None, drop_first=0, drop_delay=0.0):
         self.expect_auth = expect_auth  # (user, password) tuple or None
         self._drop_left = drop_first
+        self._drop_delay = drop_delay
         self._drop_lock = threading.Lock()
         self.accepted = 0
         self.port = 0
@@ -200,6 +201,8 @@ class _FakeSocks5:
                 # công" nhưng chết tức thì — đúng kiểu upstream công cộng
                 # accept-rồi-cắt mà bridge phải phát hiện và thử lại.
                 client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                if self._drop_delay > 0:
+                    time.sleep(self._drop_delay)
                 return
             upstream = socket.create_connection((host, port), timeout=5)
             client.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
@@ -458,6 +461,31 @@ class BridgeTunnelTests(unittest.TestCase):
             f"http://127.0.0.1:{self.origin.port}/", timeout=15).read()
         self.assertEqual(body, b"hello-origin")
         self.assertGreaterEqual(socks.accepted, 2)
+
+    def test_tunnel_dying_shortly_after_open_is_retried(self):
+        # Cắt trễ 150ms sau bắt tay: probe tức thì bỏ sót, cửa sổ settle
+        # 0.25s phải bắt được và mở lại tunnel khác trước khi client thấy.
+        socks = _FakeSocks5(drop_first=1, drop_delay=0.15).start()
+        self.upstreams.append(socks)
+        bridge = self._bridge(f"socks5://127.0.0.1:{socks.port}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+            {"http": bridge.local_url, "https": bridge.local_url}))
+        body = opener.open(
+            f"http://127.0.0.1:{self.origin.port}/", timeout=15).read()
+        self.assertEqual(body, b"hello-origin")
+        self.assertGreaterEqual(socks.accepted, 2)
+
+    def test_warm_refill_backs_off_after_fill_failure(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        dead_port = probe.getsockname()[1]
+        probe.close()
+        bridge = self._bridge(f"socks5://127.0.0.1:{dead_port}")
+        self.assertFalse(bridge._warm_fill())
+        self.assertGreater(bridge._warm_retry_after, time.monotonic())
+        bridge._warm_enabled = True
+        bridge._schedule_warm_refill()
+        self.assertFalse(bridge._warm_refilling)
 
     def test_dead_upstream_gives_502_not_a_hang(self):
         probe = socket.socket()

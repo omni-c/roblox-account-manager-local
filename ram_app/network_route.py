@@ -52,6 +52,7 @@ _RACE_FANOUT = 4
 # nhanh để WebView2 hiện trang lỗi và watchdog tải lại, thay vì treo
 # trắng gần nửa phút cho từng CONNECT như trước.
 _FAILOVER_BUDGET_SECONDS = 15.0
+_TUNNEL_SETTLE_SECONDS = 0.25
 # Pre-warm: giữ sẵn vài tunnel CONNECT tới các host trang login hay dùng nhất
 # để burst kết nối đầu tiên của Chromium không phải chờ bắt tay CONNECT qua
 # proxy (thường tốn 0.5-3s mỗi tunnel trên proxy public). Tunnel ấm chỉ sống
@@ -387,6 +388,7 @@ class LocalBridgeProxy:
         self._warm: dict[tuple[str, int], list[tuple[float, socket.socket, bytes]]] = {}
         self._warm_lock = threading.Lock()
         self._warm_refilling = False
+        self._warm_retry_after = 0.0
         self._warm_enabled = False
         self.WARM_TARGETS = _WARM_TARGETS
         self.set_upstreams([proxy_url, *fallback_urls])
@@ -474,8 +476,15 @@ class LocalBridgeProxy:
             self._schedule_warm_refill()
 
     # -- pre-warmed tunnels -------------------------------------------------
+    def set_preferred_index(self, index: int) -> None:
+        with self._upstreams_lock:
+            if self._upstreams:
+                self._preferred = max(
+                    0, min(int(index), len(self._upstreams) - 1))
+
     def _warm_fill(self) -> None:
         """Đồng bộ: dựng đủ tunnel ấm cho từng target (gọi từ thread nền)."""
+        ok = True
         for host, port, count in self.WARM_TARGETS:
             while not self._stopped.is_set():
                 with self._warm_lock:
@@ -489,10 +498,17 @@ class LocalBridgeProxy:
                     sock, leftover = self._open_with_failover(
                         host, port, record_failures=False)
                 except Exception:  # noqa: BLE001 - ấm hỏng thì thôi, đường thường vẫn chạy
+                    # Nạp ấm thất bại: hoãn nhịp nạp lại 20s để không dội
+                    # proxy đang nghẹt bằng các đợt mở tunnel ấm liên tục
+                    # chồng lên lưu lượng thật.
+                    ok = False
+                    with self._warm_lock:
+                        self._warm_retry_after = time.monotonic() + 20.0
                     break
                 with self._warm_lock:
                     self._warm.setdefault((host, port), []).append(
                         (time.monotonic(), sock, leftover))
+        return ok
 
     def warm_async(self) -> None:
         """Bật pre-warm và hẹn nạp tunnel ấm ở nền. Chỉ UI gọi khi bridge
@@ -505,7 +521,8 @@ class LocalBridgeProxy:
         if not self._warm_enabled:
             return
         with self._warm_lock:
-            if self._warm_refilling or self._stopped.is_set():
+            if self._warm_refilling or self._stopped.is_set() \
+                    or time.monotonic() < self._warm_retry_after:
                 return
             self._warm_refilling = True
         def _run() -> None:
@@ -515,6 +532,23 @@ class LocalBridgeProxy:
                 with self._warm_lock:
                     self._warm_refilling = False
         threading.Thread(target=_run, name="ram-sg-bridge-warm", daemon=True).start()
+
+    @staticmethod
+    def _tunnel_settled_alive(sock: socket.socket) -> bool:
+        """Chờ ngắn sau khi mở tunnel rồi mới khẳng định nó sống.
+
+        Origin TLS im lặng tuyệt đối trước ClientHello nên readable trong
+        cửa sổ này nghĩa là EOF/chết hoặc rác lệch giao thức. Chờ 0.25s
+        bắt được cả proxy accept-rồi-cắt trễ vài trăm ms — loại mà probe
+        tức thì (kiểu _warm_socket_alive) bỏ sót và để client thấy
+        ERR_CONNECTION_CLOSED sau khi bridge đã trả 200.
+        """
+        try:
+            readable, _, _ = select.select(
+                [sock], [], [], _TUNNEL_SETTLE_SECONDS)
+        except (OSError, ValueError):
+            return False
+        return not readable
 
     @staticmethod
     def _warm_socket_alive(sock: socket.socket) -> bool:
@@ -626,8 +660,8 @@ class LocalBridgeProxy:
                 except Exception as exc:  # noqa: BLE001 - thử lại upstream duy nhất
                     last_error = exc
                     continue
-                if not self._warm_socket_alive(sock):
-                    # Tunnel chết ngay khi mở (proxy accept rồi cắt ngay):
+                if not self._tunnel_settled_alive(sock):
+                    # Tunnel chết ngay sau khi mở (proxy accept rồi cắt):
                     # tính là một lần thất bại và thử lại lượt kế tiếp thay
                     # vì đưa một đường chết vào relay cho client.
                     try:
@@ -666,7 +700,7 @@ class LocalBridgeProxy:
                     upstreams[preferred], target_host, target_port,
                     timeout=min(phase_a_timeout,
                                 max(0.5, budget_end - time.monotonic())))
-                if not self._warm_socket_alive(sock):
+                if not self._tunnel_settled_alive(sock):
                     try:
                         sock.close()
                     except OSError:
@@ -698,7 +732,7 @@ class LocalBridgeProxy:
                     results.put((index, None, None, 0.0))
                     return
                 duration = time.monotonic() - opened_at
-                if not self._warm_socket_alive(wsock):
+                if not self._tunnel_settled_alive(wsock):
                     try:
                         wsock.close()
                     except OSError:

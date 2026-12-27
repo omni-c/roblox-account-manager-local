@@ -172,6 +172,9 @@ class App(tk.Tk):
         self._sg_cache = load_sg_cache(self.sg_cache_path)
         self._sg_status: dict = {}
         self._sg_discovery_running = False
+        self._sg_fallback_active = False
+        self._sg_fallback_at = 0.0
+        self._sg_fallback_logged = False
         self._sg_pending_callbacks: list = []
         self._sg_last_attempt_at = 0.0
         self.api = RobloxAPI(proxy_url=self._active_proxy_url())
@@ -1234,15 +1237,24 @@ class App(tk.Tk):
         elif (self.settings.get("sg_route_enabled")
                 and self.settings.get("sg_route_mode") == "custom"
                 and not self._closing):
-            proxy = redact_proxy_url(self.settings.get("sg_proxy_url", ""))
-            label = f" ({proxy})" if proxy and proxy != "<invalid proxy>" else ""
-            self.log(
-                "Singapore route: your custom proxy" + label + " keeps dropping "
-                "tunnels. That proxy itself is unstable (overloaded, rate-limited, "
-                "or killing idle connections) — wait and retry, switch to Auto "
-                "mode, or use a stabler Singapore proxy/VPS.",
-                "warning",
-            )
+            if getattr(self, "_sg_fallback_active", False):
+                self.log(
+                    "Singapore route: the automatic fallback pool is also "
+                    "failing; searching for fresh exits in the background.",
+                    "warning",
+                )
+            else:
+                proxy = redact_proxy_url(self.settings.get("sg_proxy_url", ""))
+                label = f" ({proxy})" if proxy and proxy != "<invalid proxy>" else ""
+                self.log(
+                    "Singapore route: your custom proxy" + label + " keeps dropping "
+                    "tunnels. That proxy itself is unstable (overloaded, rate-limited, "
+                    "or killing idle connections) — searching the automatic "
+                    "Singapore pool to cover for it this session; your saved "
+                    "proxy setting is not changed.",
+                    "warning",
+                )
+            self._begin_sg_custom_fallback()
 
     def _start_macro_now(self) -> None:
         if self._macro_thread is not None and self._macro_thread.is_alive():
@@ -1705,6 +1717,7 @@ class App(tk.Tk):
         status = {
             "enabled": enabled,
             "mode": mode,
+            "fallback": bool(getattr(self, "_sg_fallback_active", False)),
             "state": "off",
             "proxy_url": self._active_proxy_url(),
             "exit_ip": "",
@@ -1771,6 +1784,8 @@ class App(tk.Tk):
             set_network_context_extra("")
             stop_route_bridge()
             self._sg_status = {"state": "off"}
+            self._sg_fallback_active = False
+            self._sg_fallback_logged = False
             return
         if proxy_url:
             try:
@@ -1782,6 +1797,17 @@ class App(tk.Tk):
                     bridge = ensure_bridge_pool(pool_urls)
                 else:
                     bridge = ensure_bridge(proxy_url)
+                if getattr(self, "_sg_fallback_active", False):
+                    # Lưu cài đặt = quay về đúng cấu hình đã lưu: custom
+                    # thuần (hoặc pool auto) thay pool fallback tạm thời.
+                    self._sg_fallback_active = False
+                    self._sg_fallback_logged = False
+                    if not pool_urls:
+                        try:
+                            bridge.set_upstreams([proxy_url])
+                        except Exception:  # noqa: S110 - bridge vừa dựng bởi ensure_*
+                            pass
+                    self.log("Singapore route: back to your saved proxy settings.")
                 bridge.set_failure_callback(self._signal_bridge_failure)
                 bridge.warm_async()
                 # Helper (tiến trình riêng) phải dùng cổng bridge pool của
@@ -1855,6 +1881,42 @@ class App(tk.Tk):
             name="ram-sg-discovery", daemon=True,
         ).start()
 
+    def _begin_sg_custom_fallback(self) -> bool:
+        """Proxy custom hỏng liên tiếp: dò pool SG tự động và dùng tạm.
+
+        Custom mode chỉ có một upstream — nó chết là cửa sổ login chết
+        theo (ERR_CONNECTION_CLOSED mọi lần tải lại). Fallback đặt pool
+        tự động lên trước trên cùng cổng bridge (custom giữ ở cuối pool,
+        settings không đổi); lưu Settings sẽ khôi phục custom thuần.
+        Throttle 120s/lần dò và single-flight với discovery đang chạy.
+        """
+        if self._closing or getattr(self, "_sg_fallback_active", False):
+            return False
+        if not (self.settings.get("sg_route_enabled")
+                and self.settings.get("sg_route_mode") == "custom"
+                and str(self.settings.get("sg_proxy_url", "") or "")):
+            return False
+        now = time.time()
+        if now - float(getattr(self, "_sg_fallback_at", 0.0) or 0.0) < 120:
+            return False
+        if self._sg_discovery_running:
+            return False
+        self._sg_fallback_active = True
+        self._sg_fallback_at = now
+        self._sg_fallback_logged = False
+        self._sg_discovery_running = True
+        self._sg_last_attempt_at = now
+        self._sg_pending_callbacks = []
+        self._sg_status = {"state": "searching", "updated_at": now}
+        self.log(
+            "Singapore route: searching the automatic pool to cover for your "
+            "unreachable custom proxy (saved settings are not changed)...")
+        threading.Thread(
+            target=self._sg_discovery_worker, args=(False,),
+            name="ram-sg-fallback-discovery", daemon=True,
+        ).start()
+        return True
+
     def _sg_discovery_worker(self, force: bool) -> None:
         """Chạy ở worker thread: đua validate pool cache trước (nhanh), không
         được mới dò mới toàn bộ với tiến trình từng bước."""
@@ -1906,22 +1968,40 @@ class App(tk.Tk):
         ngay để dialog mở cửa sổ login thay vì chờ discovery trọn vòng."""
         if self._closing or not urls:
             return
-        if not (self.settings.get("sg_route_enabled")
+        fallback = bool(
+            getattr(self, "_sg_fallback_active", False)
+            and self.settings.get("sg_route_enabled")
+            and self.settings.get("sg_route_mode") != "auto")
+        if not fallback and not (self.settings.get("sg_route_enabled")
                 and self.settings.get("sg_route_mode") == "auto"):
             return
         key = tuple(urls)
         if key == getattr(self, "_sg_partial_urls", ()):
             return
         self._sg_partial_urls = key
+        apply_urls = list(urls)
+        if fallback:
+            custom_url = str(self.settings.get("sg_proxy_url", "") or "")
+            if custom_url and custom_url not in apply_urls:
+                apply_urls.append(custom_url)
         try:
-            bridge = ensure_bridge_pool(list(urls))
+            bridge = ensure_bridge_pool(apply_urls)
+            bridge.set_preferred_index(0)
             bridge.set_failure_callback(self._signal_bridge_failure)
             bridge.warm_async()
             self.browser.set_proxy_url(bridge.local_url)
             self.api.set_proxy_url(urls[0])
             set_network_context_extra(urls[0])
-            self.log("Singapore route: first verified exit ready — "
-                     "the login window can open now while more backups are searched.")
+            if fallback:
+                if not getattr(self, "_sg_fallback_logged", False):
+                    self._sg_fallback_logged = True
+                    self.log(
+                        "Singapore route: first automatic exit ready — this "
+                        "session is using the automatic Singapore pool while "
+                        "your custom proxy is unreachable.")
+            else:
+                self.log("Singapore route: first verified exit ready — "
+                         "the login window can open now while more backups are searched.")
         except Exception as exc:
             self.log(f"Singapore route early bridge: {safe_exception(exc)}", "warning")
 
@@ -1965,6 +2045,11 @@ class App(tk.Tk):
         still_auto = bool(
             self.settings.get("sg_route_enabled")
             and self.settings.get("sg_route_mode") == "auto"
+        )
+        fallback = bool(
+            getattr(self, "_sg_fallback_active", False)
+            and self.settings.get("sg_route_enabled")
+            and self.settings.get("sg_route_mode") != "auto"
         )
         ok = bool(outcome.get("ok") and outcome.get("url"))
         message = str(outcome.get("message") or "")
@@ -2038,6 +2123,57 @@ class App(tk.Tk):
             }
             if message:
                 self.log(message, "success")
+        elif fallback:
+            if ok:
+                pool = [
+                    entry for entry in (outcome.get("pool") or [])
+                    if getattr(entry, "url", "")
+                ]
+                discovered = outcome.get("discovered")
+                if discovered is not None and discovered not in pool:
+                    pool = [discovered, *pool]
+                urls = [entry.url for entry in pool]
+                custom_url = str(self.settings.get("sg_proxy_url", "") or "")
+                if custom_url and custom_url not in urls:
+                    urls.append(custom_url)
+                if urls:
+                    try:
+                        bridge = ensure_bridge_pool(urls)
+                        bridge.set_preferred_index(0)
+                        bridge.set_failure_callback(self._signal_bridge_failure)
+                        bridge.warm_async()
+                        self.browser.set_proxy_url(bridge.local_url)
+                    except Exception:  # noqa: S110 - request đầu tiên sẽ lộ lỗi thật
+                        pass
+                    self.api.set_proxy_url(urls[0])
+                    set_network_context_extra(urls[0])
+                    try:
+                        save_sg_pool(self.sg_cache_path, pool)
+                    except OSError:
+                        pass
+                    self._sg_status = {
+                        "state": "ready",
+                        "exit_ip": str(outcome.get("exit_ip", "") or ""),
+                        "country_code": str(outcome.get("country_code", "") or ""),
+                        "latency_ms": int(outcome.get("latency_ms", 0) or 0),
+                        "updated_at": time.time(),
+                    }
+                    self.log(
+                        "Singapore route: automatic pool is covering for your "
+                        "unreachable custom proxy this session. Save Settings "
+                        "to go back to using only your custom proxy.",
+                        "success",
+                    )
+            else:
+                self._sg_fallback_active = False
+                self._sg_fallback_logged = False
+                self._sg_status = {"state": "ready", "updated_at": time.time()}
+                self.log(
+                    "Singapore route: could not find a working automatic "
+                    "Singapore pool either — check your custom proxy or your "
+                    "connection, then retry.",
+                    "warning",
+                )
         elif still_auto:
             self._sg_status = {
                 "state": "error", "updated_at": time.time(), "message": message,
