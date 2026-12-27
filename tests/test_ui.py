@@ -1197,6 +1197,43 @@ class UiIntegrationTests(unittest.TestCase):
         finally:
             nr.stop_route_bridge()
 
+
+    def test_web_login_loading_with_bridge_failures_begins_custom_fallback(self):
+        # v1.4.3: trang đang tải mà bridge hỏng liên tiếp (fail_streak>=1)
+        # -> dialog khởi động fallback ngay, không chờ watchdog hết lượt.
+        from ram_app.dialogs import WebLoginDialog
+
+        dialog = object.__new__(WebLoginDialog)
+        dialog.owns_browser = True
+        dialog.busy = False
+        dialog._sg_stalled_refreshed = False
+
+        class _Var:
+            def __init__(self):
+                self.value = ""
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        dialog.route_var = _Var()
+        dialog.route_label = mock.Mock()
+        dialog.colors = {"muted": "#888888", "amber": "#cc8800"}
+        dialog.tr = lambda text, **values: (
+            text.format(**values) if values else text)
+        dialog._with_route_spinner = lambda text: text
+        app = mock.Mock()
+        app.webview_page_state.return_value = "loading"
+        app.sg_route_status.return_value = {
+            "enabled": True, "mode": "custom", "fallback": False,
+            "state": "ready", "proxy_url": "", "fail_streak": 2,
+        }
+        dialog.app = app
+        dialog._refresh_route_status()
+        app._begin_sg_custom_fallback.assert_called_once_with()
+
     def test_settings_rejects_unknown_combobox_value(self):
         from ram_app.dialogs import SettingsDialog
 

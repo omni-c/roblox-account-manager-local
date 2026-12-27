@@ -1,10 +1,10 @@
-# RAM v1.4.2 — dead custom proxy detected and routed around within seconds
+# RAM v1.4.3 — mislabelled proxies rescued, fallback starts instantly
 
-The v1.4.1 fallback worked, but too slowly for a completely dead custom proxy: it needed four consecutive all-upstream failures before even starting the pool search, while the login window was already showing ERR_TUNNEL_CONNECTION_FAILED.
+Second report in a row with ERR_TUNNEL_CONNECTION_FAILED — this time on a different custom proxy (socks5://43.134.48.140:443). Two different endpoints dying at tunnel-open pointed at two gaps, both fixed here:
 
-- Failure signal for a single custom upstream now fires after 2 dead opens instead of 4.
-- Failed pre-warm fills also count toward that signal for one-upstream pools — a dead custom proxy is now detected at app start, before you open the login window.
-- Single-upstream connect attempts time out after 4 s instead of 8 s.
-- A stalled login page now starts the automatic fallback search immediately.
+- **Wrong-protocol endpoints:** port-443 proxies are frequently mislabelled — the URL says socks5:// but the server speaks HTTP CONNECT (or the reverse). The bridge now recognises a genuine protocol mismatch from the first reply bytes and retries the same host:port with the other protocol automatically. Real refusals (bad credentials, proxy says no) are not retried cross-protocol — they fail as before.
+- **Fallback no longer waits for the watchdog:** the moment the login page is loading/stalled while the bridge is failing, the dialog starts the automatic pool search (with the usual throttling), instead of burning through reload attempts first.
+- **More reload attempts:** watchdog error-page budget 8 → 12.
+- **Visible last error:** the custom-proxy warning in the Activity log now ends with the actual last tunnel error (connection refused, auth rejected, ...), so you can see whether the proxy is down, misconfigured, or rejecting credentials.
 
-Net effect: proxy death → automatic pool covering in tens of seconds (often already done by the time you click Web login), instead of minutes of error pages.
+Update, watch the Activity log for a "Last tunnel error" line if it still fails — that line now tells us exactly which of those three it is.

@@ -344,6 +344,18 @@ class WebLoginDialog(Dialog):
         page_state = self._browser_page_state()
         if page_state != "stalled":
             self._sg_stalled_refreshed = False
+        if (self.owns_browser and page_state in ("loading", "stalled")
+                and int(status.get("fail_streak", 0) or 0) >= 1
+                and not status.get("fallback")):
+            # Trang đang tải/kẹt mà bridge liên tục hỏng: khởi động fallback
+            # ngay (đã có throttle/active guard bên trong) thay vì chờ
+            # watchdog hết lượt tải lại mới bắt đầu tìm pool.
+            begin_fallback = getattr(self.app, "_begin_sg_custom_fallback", None)
+            if callable(begin_fallback):
+                try:
+                    begin_fallback()
+                except Exception:  # noqa: S110 - làm mới nền là best-effort
+                    pass
         if page_state == "loaded":
             text = self.tr(
                 "Roblox page loaded. Sign in and finish 2FA in the "

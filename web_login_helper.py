@@ -167,7 +167,7 @@ def _watch_page_loading(window, loaded: threading.Event, stop: threading.Event,
                         first_wait: float = 20.0, max_reloads: int = 3,
                         ready_wait: float = 30.0, ready_poll: float = 2.0,
                         is_ready=None, is_error=None,
-                        max_error_reloads: int = 8, error_reload_delay: float = 0.0) -> None:
+                        max_error_reloads: int = 12, error_reload_delay: float = 0.0) -> None:
     """Tự tải lại trang nếu WebView chưa sẵn sàng để đăng nhập.
 
     Sự kiện ``loaded`` của pywebview chỉ có nghĩa document đã tải xong. Qua

@@ -2,8 +2,17 @@
 
 ## Publication boundary
 
-- **v1.4.2 is the current version.** v1.4.1 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
+- **v1.4.3 is the current version.** v1.4.2 is the previous public release; v1.3.0, v1.2.1, v1.1.1 and v1.0.0 are earlier public releases (v1.2.0 was superseded before publication). Earlier local working labels and internal 3.x candidates are not public releases.
 - Internal 3.x artifacts predate the public repository and are not certified by, or automatically compatible with, this source candidate.
+
+## v1.4.3 — 2026-12-27
+
+### Fixed (second proxy, same dead end)
+
+- **Protocol-mismatch rescue.** A custom endpoint that answers in a different proxy protocol than its URL claims (socks5:// URL on an HTTP-speaking port-443 server, or the reverse) previously failed every tunnel with ERR_TUNNEL_CONNECTION_FAILED and no hint why. The bridge now detects a genuine protocol mismatch from the first reply bytes and retries the same host:port with the other protocol (HTTP, then HTTPS-wrapped HTTP for SOCKS; SOCKS5 for HTTP). Proper-protocol refusals (auth rejected, CONNECT refused) are not retried cross-protocol.
+- **Fallback starts from the login dialog immediately.** When the WebView page is loading/stalled while the bridge failure streak is non-zero, the dialog now starts the automatic fallback search right away (throttled inside the starter) instead of waiting for the watchdog reload budget to burn down first.
+- **Watchdog error-reload budget 8 → 12**, giving pool discovery more room to land within a single login window session.
+- **Last tunnel error in the Activity log.** When the custom-proxy failure warning fires, it now includes the bridge last open error (e.g. SOCKS5 auth rejection, connection refused), so a dead or misconfigured proxy is diagnosable without guessing.
 
 ## v1.4.2 — 2026-12-27
 

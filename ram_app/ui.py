@@ -77,6 +77,8 @@ from .i18n import localize_tree as localize_widget_tree
 from .network_route import (
     SG_CACHE_BACKUPS,
     SG_POOL_TARGET,
+    bridge_last_open_error,
+    current_bridge,
     discover_singapore_proxy,
     ensure_bridge,
     ensure_bridge_pool,
@@ -1254,6 +1256,9 @@ class App(tk.Tk):
                     "proxy setting is not changed.",
                     "warning",
                 )
+            detail = bridge_last_open_error()
+            if detail:
+                self.log(f"Last tunnel error: {detail}", "warning")
             self._begin_sg_custom_fallback()
 
     def _start_macro_now(self) -> None:
@@ -1714,10 +1719,18 @@ class App(tk.Tk):
         """Trạng thái route để hiển thị trực tiếp dưới hộp WebView2 login."""
         enabled = bool(self.settings.get("sg_route_enabled"))
         mode = self.settings.get("sg_route_mode", "custom")
+        bridge = current_bridge()
+        fail_streak = 0
+        if bridge is not None:
+            try:
+                fail_streak = bridge.failure_streak
+            except Exception:  # trạng thái là hiển thị phụ
+                fail_streak = 0
         status = {
             "enabled": enabled,
             "mode": mode,
             "fallback": bool(getattr(self, "_sg_fallback_active", False)),
+            "fail_streak": fail_streak,
             "state": "off",
             "proxy_url": self._active_proxy_url(),
             "exit_ip": "",

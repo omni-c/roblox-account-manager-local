@@ -171,6 +171,13 @@ class _UpstreamError(OSError):
     pass
 
 
+class _SchemeMismatchError(_UpstreamError):
+    """Endpoint trả lời bằng giao thức khác hẳn giao thức đã cấu hình
+    (URL ghi socks5:// nhưng server nói HTTP CONNECT, hoặc ngược lại —
+    rất hay gặp với proxy cổng 443). Chỉ mismatch thật mới bắn loại này;
+    từ chối xác thực đúng giao thức vẫn là _UpstreamError thường."""
+
+
 class _BufferedSocket:
     """Đọc socket theo nhu cầu, giữ lại phần dư sau header để relay không mất byte."""
 
@@ -246,6 +253,9 @@ def _open_http_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
         sock.sendall(request.encode("utf-8", "ignore"))
         reader = _BufferedSocket(sock)
         head = reader.read_until()
+        if not head.startswith(b"HTTP/"):
+            raise _SchemeMismatchError(
+                "Upstream endpoint did not speak HTTP CONNECT.")
         status_line = head.split(b"\r\n", 1)[0].decode("iso-8859-1", "ignore")
         parts = status_line.split()
         if len(parts) < 2 or parts[1] != "200":
@@ -277,7 +287,9 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
         sock.sendall(bytes([0x05, len(methods), *methods]))
         reader = _BufferedSocket(sock)
         greeting = reader.read_exact(2)
-        if greeting[0] != 0x05 or greeting[1] == 0xFF:
+        if greeting[0] != 0x05:
+            raise _SchemeMismatchError("Upstream endpoint did not speak SOCKS5.")
+        if greeting[1] == 0xFF:
             raise _UpstreamError("Upstream SOCKS5 proxy rejected authentication methods.")
         if greeting[1] == 0x02:
             user = parsed.username.encode("utf-8", "ignore")[:255]
@@ -292,6 +304,8 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
         sock.sendall(b"\x05\x01\x00\x03" + bytes([len(domain)]) + domain
                      + target_port.to_bytes(2, "big"))
         head = reader.read_exact(4)
+        if head[0] != 0x05:
+            raise _SchemeMismatchError("Upstream endpoint did not speak SOCKS5.")
         if head[1] != 0x00:
             raise _UpstreamError(f"Upstream SOCKS5 proxy refused CONNECT (code {head[1]}).")
         atyp = head[3]
@@ -316,9 +330,36 @@ def _open_socks5_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
 
 def _open_tunnel(parsed: ParsedProxy, target_host: str, target_port: int,
                    timeout: float = _HANDSHAKE_TIMEOUT):
+    """Mở tunnel theo giao thức của URL. Endpoint trả lời bằng giao thức
+    khác hẳn (mismatch — hay gặp ở proxy cổng 443 ghi sai scheme) thì thử
+    lại cùng host:port bằng giao thức còn lại trước khi bỏ cuộc. Chỉ
+    mismatch mới thử chéo; refuse/auth đúng giao thức không thử lại."""
+    retry_timeout = min(timeout, 4.0)
     if parsed.is_socks:
-        return _open_socks5_tunnel(parsed, target_host, target_port, timeout=timeout)
-    return _open_http_tunnel(parsed, target_host, target_port, timeout=timeout)
+        try:
+            return _open_socks5_tunnel(
+                parsed, target_host, target_port, timeout=timeout)
+        except _SchemeMismatchError:
+            pass
+        alt = ParsedProxy(
+            "http", parsed.host, parsed.port, parsed.username, parsed.password)
+        try:
+            return _open_http_tunnel(
+                alt, target_host, target_port, timeout=retry_timeout)
+        except _SchemeMismatchError:
+            alt_tls = ParsedProxy(
+                "https", parsed.host, parsed.port,
+                parsed.username, parsed.password)
+            return _open_http_tunnel(
+                alt_tls, target_host, target_port, timeout=retry_timeout)
+    try:
+        return _open_http_tunnel(parsed, target_host, target_port, timeout=timeout)
+    except _SchemeMismatchError:
+        pass
+    alt_socks = ParsedProxy(
+        "socks5", parsed.host, parsed.port, parsed.username, parsed.password)
+    return _open_socks5_tunnel(
+        alt_socks, target_host, target_port, timeout=retry_timeout)
 
 
 def _pump(source: socket.socket, destination: socket.socket, initial: bytes = b"") -> str:
@@ -382,6 +423,7 @@ class LocalBridgeProxy:
         self._conn_semaphore = threading.BoundedSemaphore(_BRIDGE_MAX_CONNECTIONS)
         self._fail_lock = threading.Lock()
         self._fail_streak = 0
+        self._last_open_error = ""
         self._last_failure_notify = 0.0
         self._failure_callback = None
         self._open_ema: dict[int, float] = {}
@@ -429,6 +471,7 @@ class LocalBridgeProxy:
     def _record_tunnel_success(self) -> None:
         with self._fail_lock:
             self._fail_streak = 0
+            self._last_open_error = ""
 
     def _record_tunnel_failure(self) -> None:
         callback = None
@@ -689,6 +732,8 @@ class LocalBridgeProxy:
                 return sock, leftover
             if record_failures:
                 self._record_tunnel_failure()
+            self._last_open_error = (
+                str(last_error)[:240] if last_error is not None else "")
             raise _UpstreamError(
                 "All Singapore upstreams failed to open a tunnel.") from last_error
 
@@ -827,8 +872,11 @@ class LocalBridgeProxy:
             return winner[1], winner[2]
         if record_failures:
             self._record_tunnel_failure()
+        self._last_open_error = (
+            str(last_error)[:240] if last_error is not None else "")
         raise _UpstreamError(
             "All Singapore upstreams failed to open a tunnel.") from last_error
+
     def start(self) -> LocalBridgeProxy:
         if self._server is not None:
             return self
@@ -1044,6 +1092,21 @@ def set_bridge_failure_callback(callback) -> None:
         bridge = _bridge
     if bridge is not None:
         bridge.set_failure_callback(callback)
+
+
+def current_bridge() -> LocalBridgeProxy | None:
+    """Bridge loopback dùng chung hiện tại (None nếu route đang tắt)."""
+    with _bridge_lock:
+        return _bridge
+
+
+def bridge_last_open_error() -> str:
+    """Mô tả lỗi mở tunnel gần nhất của bridge (để hiện trong Activity log)."""
+    bridge = current_bridge()
+    if bridge is None:
+        return ""
+    with bridge._fail_lock:
+        return bridge._last_open_error
 
 
 def stop_route_bridge() -> None:

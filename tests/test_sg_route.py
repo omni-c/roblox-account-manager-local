@@ -520,6 +520,76 @@ class BridgeTunnelTests(unittest.TestCase):
         self.assertFalse(bridge._warm_fill())
         self.assertEqual(notified, [1])
 
+    def test_socks_url_to_http_endpoint_falls_back_to_http_connect(self):
+        # Endpoint trả lời HTTP cho SOCKS5 greeting (proxy ghi sai scheme,
+        # hay gặp ở cổng 443): bridge phải thử lại bằng HTTP CONNECT cùng
+        # host:port thay vì hỏng toàn bộ tunnel.
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(8)
+        server.settimeout(0.2)
+        port = server.getsockname()[1]
+        stop = threading.Event()
+
+        def _cleanup() -> None:
+            stop.set()
+            server.close()
+
+        self.addCleanup(_cleanup)
+
+        def _handle(conn) -> None:
+            upstream = None
+            try:
+                conn.settimeout(10)
+                first = conn.recv(4096)
+                if not first:
+                    return
+                if first[:1] == b"\x05":
+                    conn.sendall(
+                        b"HTTP/1.1 400 Bad Request\r\n"
+                        b"Content-Length: 0\r\n\r\n")
+                    return
+                first_line = first.split(b"\r\n", 1)[0]
+                if not first_line.upper().startswith(b"CONNECT"):
+                    conn.sendall(
+                        b"HTTP/1.1 405 Method Not Allowed\r\n"
+                        b"Content-Length: 0\r\n\r\n")
+                    return
+                authority = first_line.split()[1].decode()
+                host, _, port_text = authority.rpartition(":")
+                upstream = socket.create_connection(
+                    (host, int(port_text)), timeout=5)
+                conn.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                back = threading.Thread(
+                    target=_pump, args=(upstream, conn), daemon=True)
+                back.start()
+                _pump(conn, upstream)
+                back.join(timeout=5)
+            except (OSError, EOFError):
+                pass
+            finally:
+                conn.close()
+                if upstream is not None:
+                    upstream.close()
+
+        def _serve() -> None:
+            while not stop.is_set():
+                try:
+                    conn, _addr = server.accept()
+                except (TimeoutError, OSError):
+                    continue
+                threading.Thread(
+                    target=_handle, args=(conn,), daemon=True).start()
+
+        threading.Thread(target=_serve, daemon=True).start()
+        bridge = self._bridge(f"socks5://127.0.0.1:{port}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(
+            {"http": bridge.local_url, "https": bridge.local_url}))
+        body = opener.open(
+            f"http://127.0.0.1:{self.origin.port}/", timeout=15).read()
+        self.assertEqual(body, b"hello-origin")
+
     def test_dead_upstream_gives_502_not_a_hang(self):
         probe = socket.socket()
         probe.bind(("127.0.0.1", 0))
